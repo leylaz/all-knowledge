@@ -20,6 +20,7 @@ section({
 <li><a href="#/mdp-ssit">Store Sets in Hardware</a>: the SSIT and LFST, assigning and merging sets, clearing stale entries, and table sizes.</li>
 <li><a href="#/mdp-limits">Where Store Sets Fall Short</a>: dependences between specific loop iterations, which PC-indexed sets serialize.</li>
 <li><a href="#/mdp-takeaways">Takeaways</a>: the region in six points.</li>
+<li><a href="#/mdp-ssit-design">Design Problem: Tagged vs. Larger Untagged SSIT</a>: spending extra SSIT bits on more entries or on partial tags, worked for an FP and an integer workload.</li>
 </ul>`,
   practice: {
     guided: [
@@ -1014,5 +1015,204 @@ for (b = 0; b &lt; 256; b++)
       }
     ]
   }
+},
+
+{
+  id: "mdp-ssit-design",
+  region: "mdep",
+  title: "Design Problem: Tagged vs. Larger Untagged SSIT",
+  noPractice: true,
+  sections: [
+    { id: "problem", label: "Problem" },
+    { id: "workload-x", label: "Workload X" },
+    { id: "overwrite", label: "The Overwrite Failure" },
+    { id: "workload-y", label: "Workload Y" },
+    { id: "followups", label: "Interview Follow-Ups" }
+  ],
+  body: `
+<p>A design problem built on <a href="#/mdp-ssit">Store Sets in Hardware</a>: spend extra SSIT bits on more entries or on partial tags, and see which choice fits two very different workloads.</p>
+
+<h3 id="sec-problem">Problem</h3>
+<p><strong>Background</strong> (store sets, Chrysos and Emer, ISCA 1998):</p>
+<ul>
+<li><strong>SSIT (Store Set Identifier Table):</strong> indexed by load/store PC, direct-mapped, untagged in the paper. Entry = valid bit + SSID.</li>
+<li><strong>LFST (Last Fetched Store Table):</strong> indexed by SSID. Entry = valid bit + inum of the most recently fetched store in that set.</li>
+<li><strong>Load rename:</strong> read SSIT[PC]. If valid, read LFST[SSID]. If that is valid, the load waits on that store's inum.</li>
+<li><strong>Store rename:</strong> the same reads. The store chains behind the store it finds (in-order store chain), then writes its own inum into LFST[SSID].</li>
+<li><strong>Store issue:</strong> invalidate LFST[SSID] only if it still holds this store's inum.</li>
+<li><strong>Assignment rules on a violation:</strong>
+<ol>
+<li>Neither has a set: allocate one for both.</li>
+<li>The load has a set, the store doesn't: the store joins.</li>
+<li>The store has a set, the load doesn't: the load joins.</li>
+<li>Both have sets: the smaller SSID wins, and the instruction in the loser's set moves to the winner.</li>
+</ol></li>
+<li><strong>Untagged aliasing:</strong> a PC that indexes an entry trained by another PC uses that SSID as its own. It joins the set without ever violating, adding false dependences. Cyclic clearing (every 1,000,000 cycles in the paper) is the only thing that removes stale or aliased entries.</li>
+<li><strong>Paper's final design:</strong> 4K-entry SSIT, 128-entry LFST, 7-bit SSIDs. A 4K SSIT costs essentially nothing versus perfect, 1K is still acceptable, and much smaller tables lose most of the benefit. fpppp is the most sensitive program because of aliasing.</li>
+<li><strong>Indexing:</strong> 4-byte instructions, so a 2<sup>N</sup>-entry SSIT uses PC bits [N+1:2] and covers 2<sup>N</sup> × 4 bytes of code before wrapping.</li>
+</ul>
+<p><strong>Options:</strong></p>
+<ul>
+<li><strong>Baseline:</strong> 4K-entry untagged SSIT, 7-bit SSID + valid bit = 32 Kbit.</li>
+<li><strong>Option A:</strong> 8K-entry untagged SSIT = 64 Kbit.</li>
+<li><strong>Option B:</strong> 4K entries + 6-bit partial tag from PC bits [19:14] = 56 Kbit. A tag mismatch reads as "no set." A violation writes SSID + tag, overwriting the entry.</li>
+</ul>
+<p><strong>Workloads:</strong></p>
+<ul>
+<li><strong>Workload X (FP, fpppp-like):</strong> ~7,000 hot static memory PCs, ~40 true store-load pairs, a few huge mostly contiguous basic blocks. Memory ops are ~1/3 of instructions.</li>
+<li><strong>Workload Y (integer, interpreter/compiler-like):</strong> ~2,500 hot static memory PCs, ~400 true store-load pairs, code spread across hundreds of functions in a large binary. Store operands are often pointer loads that miss in L1D.</li>
+</ul>
+<p><strong>Costs:</strong></p>
+<ul>
+<li><strong>Violation:</strong> flush and refetch from the load, ~15-20 cycles of refill plus discarded younger work (hundreds of instructions in a 500+ entry window).</li>
+<li><strong>False dependence:</strong> 0 cycles up to the store's slowest operand latency:
+<ul>
+<li>L2: ~15 cycles</li>
+<li>DRAM: ~100 ns = ~350-400+ cycles at 3.5-4 GHz</li>
+</ul></li>
+</ul>
+<p><strong>Question:</strong> which option fits each workload, and why?</p>
+
+<details class="ex"><summary>Setup notes vs. the paper and real systems</summary>
+<ul>
+<li>The paper confirms 4K/128/7-bit, million-cycle clearing, smaller-SSID-wins merging, conditional LFST invalidation, in-order stores within a set, and an untagged SSIT. It notes tags would cut entries needed at the cost of a tag array and compare logic.</li>
+<li>The paper allocates a new SSID as an XOR hash of the load PC, so two unrelated sets can share an SSID. That is LFST-level aliasing that no SSIT tag fixes.</li>
+<li>The paper's machine: 8-wide Alpha, 128-entry instruction queue, refetch from the violating load the cycle after detection. The 500+ window and 15-20 cycle refill here reflect a modern wide core.</li>
+<li>False-dependence cost depends on store issue semantics: a unified store op waits for address and data, while split STA/STD can wait on the address only.</li>
+<li>The 6-bit tag is partial: index + tag cover PC bits [19:2], so PCs exactly a multiple of 1 MB apart still collide.</li>
+</ul>
+</details>
+
+<details class="ex"><summary>Step 1: Storage cost of each option</summary>
+<p>Each total is entries times bits per entry. All three match the stated sizes.</p>
+<div class="math chain"><span>\\(\\displaystyle B_{\\text{base}} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 32{,}768\\ \\text{bits} = \\mathbf{32}\\ \\textbf{Kbit} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle B_{A} = 8{,}192\\ \\text{entries} \\times \\frac{8\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 65{,}536\\ \\text{bits} = \\mathbf{64}\\ \\textbf{Kbit} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle B_{B} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1 + 6)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 57{,}344\\ \\text{bits} = \\mathbf{56}\\ \\textbf{Kbit} \\)</span></div>
+<p>Not included in the totals:</p>
+<ul>
+<li>The LFST (shared by all three, so it cancels in the comparison).</li>
+<li>Option B: a 6-bit tag read and a 6-bit equality compare against PC bits [19:14] on every load/store lookup, one comparator per rename lane. The compare sits in series between the SSIT read and the LFST read.</li>
+<li>Option A: a 2× larger SRAM with one read port per rename lane, so area and energy grow with both entries and rename width.</li>
+</ul>
+</details>
+
+<h3 id="sec-workload-x">Workload X</h3>
+
+<details class="ex"><summary>Step 2a: Where the hot code lands in each table</summary>
+<p>The hot code size follows from the memory PC count, since memory ops are ~1/3 of instructions.</p>
+<div class="math chain"><span>\\(\\displaystyle S_{\\text{code}} = 7{,}000\\ \\text{memory PCs} \\times \\frac{3\\ \\text{instructions}}{1\\ \\text{memory PC}} \\times \\frac{4\\ \\text{B}}{1\\ \\text{instruction}} \\)</span><span>\\(\\displaystyle = 84{,}000\\ \\text{B} \\approx 84\\ \\text{KB} \\)</span></div>
+<ul>
+<li>The 4K SSIT covers 4,096 entries × 4 B = 16 KB, so the code wraps it 5-6 times. The 8K SSIT covers 32 KB, so it wraps 2-3 times.</li>
+<li>Wrap count counts all instruction slots. Only ~1/3 are memory PCs, so per-entry crowding is lower than the wrap count.</li>
+<li>Option B: two PCs falsely match only if PC bits [19:2] are equal, which means they're a multiple of 1 MB apart. A contiguous 84 KB region has no such pair, so the tag tells apart every wrapped copy.</li>
+</ul>
+</details>
+
+<details class="ex"><summary>Step 2b: Expected aliasing (probability)</summary>
+<p><strong>Model.</strong> ~80 trained PCs (40 pairs) sit on 80 distinct entries. The ~6,920 other PCs each land uniformly and independently. (Contiguous code makes this an approximation, but the average is right.)</p>
+<p><strong>Tiny example.</strong> 4 slots, 1 trained, 3 untrained PCs (64 outcomes).</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{hits}] = 3\\ \\text{PCs} \\times \\frac{1}{4} \\)</span><span>\\(\\displaystyle = \\frac{3}{4}\\ \\text{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle P(\\ge 1) = 1 - \\left(\\frac{3}{4}\\right)^{3} \\)</span><span>\\(\\displaystyle = \\frac{37}{64} \\approx 58\\% \\)</span></div>
+<p><strong>Expected count vs. probability.</strong> Summing per-PC probabilities gives an <em>expected count</em> (linearity of expectation, no independence needed). P(at least one) needs the complement plus independence. The sum is only a valid probability approximation when it is much less than 1.</p>
+<p><strong>Derivation.</strong> For small p, the power turns into an exponential:</p>
+<div class="math chain"><span>\\(\\displaystyle (1 - p)^{k} = e^{k \\ln(1 - p)} \\)</span><span>\\(\\displaystyle = e^{k(-p - p^{2}/2 - \\cdots)} \\)</span><span>\\(\\displaystyle \\approx e^{-kp} \\)</span></div>
+<p>Then \\(1 - e^{-x} \\approx x\\) with relative error ~x/2, so the linear form is good to ~5% when \\(kp \\lesssim 0.1\\).</p>
+<p><strong>Option A.</strong></p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}] = 6{,}920\\ \\text{PCs} \\times \\frac{80\\ \\text{trained entries}}{8{,}192\\ \\text{entries}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{68}\\ \\textbf{aliased PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle P(\\ge 1) \\approx 1 - e^{-67.6} \\)</span><span>\\(\\displaystyle \\approx 1 \\)</span></div>
+<p>So P(at least one) carries no information here. The expected count is the useful metric.</p>
+<p><strong>Option B.</strong> ~135 untrained PCs land on trained entries, but every one is a tag miss, so there are no false dependences.</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{landings}] = 6{,}920\\ \\text{PCs} \\times \\frac{80\\ \\text{trained entries}}{4{,}096\\ \\text{entries}} \\)</span><span>\\(\\displaystyle \\approx 135\\ \\text{PCs} \\)</span></div>
+</details>
+
+<details class="ex"><summary>Step 2c: Quantifying the harm of aliased PCs</summary>
+<p>Each aliased PC inherits an SSID and can pay a false dependence on every execution until the next cyclic clear. Expected stall cycles per clearing interval:</p>
+<div class="math chain"><span>\\(\\displaystyle C_{\\text{stall}} \\approx \\sum_{i \\in \\text{aliased}} N_i \\, q_i \\, d_i \\)</span></div>
+<ul>
+<li>N<sub>i</sub>: dynamic executions.</li>
+<li>q<sub>i</sub>: P(LFST[SSID] is valid at rename, i.e. a store in that set is fetched but not yet issued).</li>
+<li>d<sub>i</sub>: extra wait beyond when PC i would issue anyway.</li>
+</ul>
+<p>Divide by instructions to get added CPI. This is an upper bound, since stalls off the critical path are partly hidden.</p>
+<p>Second-order effects: aliased stores join the in-order store chain (serializing independent stores), and later violations by aliased PCs widen sets via rules 3 and 4.</p>
+</details>
+
+<details class="ex"><summary>Step 2d: Trained-vs-trained collisions (pairs vs. PCs affected)</summary>
+<ul>
+<li>Indicator per pair: X<sub>ij</sub> = 1 if PCs i and j share a slot, so E[X<sub>ij</sub>] = 1/m.</li>
+<li>Indicator per PC: Y<sub>i</sub> = 1 if PC i shares its slot with at least one other PC.</li>
+</ul>
+<p><strong>Tiny example</strong> (4 slots, 3 trained PCs):</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}] = \\binom{3}{2}\\ \\text{pairs} \\times \\frac{1}{4} \\)</span><span>\\(\\displaystyle = \\frac{3}{4}\\ \\text{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{PCs affected}] = 3\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{3}{4}\\right)^{2}\\right) \\)</span><span>\\(\\displaystyle = \\frac{21}{16}\\ \\text{PCs} \\)</span></div>
+<p><strong>80 trained PCs in 4,096 entries:</strong></p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}] = \\binom{80}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{0.77}\\ \\textbf{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{PCs affected}] = 80\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{79}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.53}\\ \\textbf{PCs} \\)</span></div>
+<p>When collisions are rare, almost all of them are pairs, not triples, so PCs affected ≈ 2 × colliding pairs.</p>
+</details>
+
+<details class="ex"><summary>Step 2e: Verdict for Workload X</summary>
+<ul>
+<li><strong>Option B fits:</strong> it removes the ~68 aliased PCs' false dependences, uses fewer bits (56 vs. 64 Kbit), and expects only ~0.77 trained-trained conflicting pairs.</li>
+<li><strong>Risk:</strong> if one of those pairs sits in the hot loop, it triggers the Step 3 failure.</li>
+</ul>
+</details>
+
+<h3 id="sec-overwrite">The Overwrite Failure</h3>
+
+<details class="ex"><summary>Step 3: The failure overwrite-on-violation creates</summary>
+<p><strong>Scenario.</strong> Trained PCs P and Q from different true pairs share an SSIT index with different tags, and both run repeatedly.</p>
+<ul>
+<li><strong>Untagged:</strong> pair A trains first. Pair B's PC reads SSID<sub>A</sub> without violating (aliasing). Pair B's true violation pulls it into A's set via rule 2 or 3. Steady state: one stable merged set and no further violations. The cost is false dependences only. The failure is over-constraint, and it converges.</li>
+<li><strong>Option B:</strong> each violation writes the violator's tag and evicts the other PC, which now reads "no set" while its partner (at another index) still has a set, so rule 2 or 3 applies on its next violation. In an alternating a, b, a, b pattern, the PC about to run has always just been evicted. Steady state: about one violation (flush + hundreds of discarded instructions) per iteration, forever. The failure is under-constraint that never converges.</li>
+</ul>
+<p><strong>Key property.</strong> Untagged aliasing only <em>adds</em> constraints (monotone: every violation makes the table more conservative). Overwrite can send a trained PC back to "no set," which breaks that monotonicity.</p>
+<p><strong>Cyclic clearing doesn't help:</strong> the ping-pong re-forms within one iteration after a clear.</p>
+</details>
+
+<h3 id="sec-workload-y">Workload Y</h3>
+
+<details class="ex"><summary>Step 4a: Trained PCs and the probability model</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Step 4b: Expected collisions in each option</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Step 4c: What each option's collision costs</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Step 4d: Verdict for Workload Y</summary>
+<p>To be filled in.</p>
+</details>
+
+<h3 id="sec-followups">Interview Follow-Ups</h3>
+
+<details class="ex"><summary>Hashing higher PC bits into the index</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Tag width and false-match rate</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Set associativity and replacement</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Not overwriting on a violation</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>Interaction with cyclic clearing</summary>
+<p>To be filled in.</p>
+</details>
+
+<details class="ex"><summary>How BTB, TLB and TAGE partial tags handle the same tradeoff</summary>
+<p>To be filled in.</p>
+</details>
+<p class="refs">References: Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</p>`
 }
 ]);
