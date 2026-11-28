@@ -1173,19 +1173,65 @@ for (b = 0; b &lt; 256; b++)
 <h3 id="sec-workload-y">Workload Y</h3>
 
 <details class="ex"><summary>Step 4a: Trained PCs and the probability model</summary>
-<p>To be filled in.</p>
+<p><strong>Trained and untrained PCs.</strong> Assume each of the ~400 pairs has its own load PC and store PC. That is an upper bound, since in integer code one load often pairs with several stores.</p>
+<div class="math chain"><span>\\(\\displaystyle k = 400\\ \\text{pairs} \\times \\frac{2\\ \\text{PCs}}{1\\ \\text{pair}} \\)</span><span>\\(\\displaystyle = 800\\ \\text{trained PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle u = 2{,}500\\ \\text{PCs} - 800\\ \\text{PCs} \\)</span><span>\\(\\displaystyle = 1{,}700\\ \\text{untrained PCs} \\)</span></div>
+<p><strong>Code footprint.</strong> With memory ops ~1/3 of instructions:</p>
+<div class="math chain"><span>\\(\\displaystyle S_{\\text{code}} = 2{,}500\\ \\text{memory PCs} \\times \\frac{3\\ \\text{instructions}}{1\\ \\text{memory PC}} \\times \\frac{4\\ \\text{B}}{1\\ \\text{instruction}} \\)</span><span>\\(\\displaystyle = 30{,}000\\ \\text{B} \\approx 30\\ \\text{KB} \\)</span></div>
+<p>That is less than the 8K SSIT's 32 KB of coverage, but it doesn't help. The hot code is scattered across hundreds of functions in a large binary, not one contiguous region, so its index bits don't fill the table in order the way Workload X's do.</p>
+<p><strong>Model.</strong> Assume the binary is much larger than 1 MB, so each hot PC's bits [19:2] (index and Option B's tag) look uniform and independent. The uniform model fits Workload Y better than it fit Workload X. It also takes away Option B's guarantee from Step 2a: a landing on another PC's entry now matches the tag with probability 1/64 instead of never.</p>
+<p><strong>What changes from Workload X.</strong> With 80 trained PCs, it was safe to put them on 80 distinct entries. With 800, enough of them share entries that the count of trained entries is no longer k. The expected number of entries holding at least one trained PC, in a table of m entries, is:</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{trained entries}] = m \\left(1 - \\left(1 - \\frac{1}{m}\\right)^{k}\\right) \\)</span></div>
+<p>That is about 727 entries of 4,096 and 762 of 8,192. An untrained PC lands on a trained entry with probability E[trained entries] / m, so Step 4b uses \\(1 - (1 - 1/m)^{k}\\) directly.</p>
 </details>
 
 <details class="ex"><summary>Step 4b: Expected collisions in each option</summary>
-<p>To be filled in.</p>
+<p><strong>Untrained PCs on trained entries.</strong> Each untrained PC lands on a trained entry with probability \\(1 - (1 - 1/m)^{800}\\). In the untagged tables every landing is an aliased PC. In Option B it also has to match the 6-bit tag.</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{\\text{base}} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{800}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{302}\\ \\textbf{aliased PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{A} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{8{,}191}{8{,}192}\\right)^{800}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{158}\\ \\textbf{aliased PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{B} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{800}\\right) \\times \\frac{1}{64} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{4.7}\\ \\textbf{aliased PCs} \\)</span></div>
+<p>Using k/m instead (as if the 800 trained PCs sat on 800 distinct entries) would give 332 and 166, an overcount of about 10% and 5%.</p>
+<p><strong>Trained-vs-trained collisions.</strong> Same method as Step 2d, with k = 800:</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}]_{4\\text{K}} = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{78.0}\\ \\textbf{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}]_{8\\text{K}} = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{8{,}192} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{39.0}\\ \\textbf{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{PCs affected}]_{4\\text{K}} = 800\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{799}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{142}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{PCs affected}]_{8\\text{K}} = 800\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{8{,}191}{8{,}192}\\right)^{799}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{74}\\ \\textbf{PCs} \\)</span></div>
+<p>Here 2 × 78.0 pairs = 156 is well above 142 PCs, so collisions are no longer rare. Some entries hold three or more trained PCs, unlike in Workload X.</p>
+<p><strong>Option B splits its 78.0 pairs by tag.</strong> A pair with equal tags behaves like an untagged collision. A pair with different tags is the overwrite case from Step 3.</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{different tags}] = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\times \\frac{63}{64} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{76.8}\\ \\textbf{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{same tag}] = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\times \\frac{1}{64} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.2}\\ \\textbf{pairs} \\)</span></div>
+<div class="tbl"><table>
+<tr><th>Option</th><th>Aliased untrained PCs</th><th>Trained-trained pairs</th><th>How those pairs behave</th></tr>
+<tr><td>Baseline (4K untagged)</td><td>~302</td><td>~78.0</td><td>Merge into one set and converge</td></tr>
+<tr><td>A (8K untagged)</td><td>~158</td><td>~39.0</td><td>Merge into one set and converge</td></tr>
+<tr><td>B (4K tagged)</td><td>~4.7</td><td>~76.8 + ~1.2</td><td>76.8 ping-pong (Step 3), 1.2 merge</td></tr>
+</table></div>
 </details>
 
 <details class="ex"><summary>Step 4c: What each option's collision costs</summary>
-<p>To be filled in.</p>
+<p><strong>False dependences cost more in Workload Y.</strong> Each aliased PC pays about q<sub>i</sub> × d<sub>i</sub> per execution (Step 2c), and Workload Y's stores push up both factors:</p>
+<ul>
+<li>d<sub>i</sub>: store operands are often pointer loads that miss in L1D, so the wait runs to L2 (~15 cycles) or DRAM (~350-400 cycles).</li>
+<li>q<sub>i</sub>: a store that waits that long sits fetched but unissued for longer, so LFST[SSID] stays valid for longer, and more lookups find it.</li>
+</ul>
+<p><strong>Baseline and Option A.</strong> ~302 and ~158 aliased PCs each pay q<sub>i</sub> × d<sub>i</sub>, and aliased stores also join their set's in-order store chain. The ~78.0 and ~39.0 trained-trained pairs merge through rules 2 to 4 into larger sets. The cost is over-constraint only, and it converges: no violations after training.</p>
+<p><strong>Option B.</strong> Only ~4.7 aliased PCs, but ~76.8 pairs where each violation evicts the other PC. Whether a pair ping-pongs depends on how its two PCs interleave:</p>
+<ul>
+<li>Interleaved (P, Q, P, Q): about one violation per execution, forever, as in Step 3.</li>
+<li>Phase-separated (P for a while, then Q): one violation per phase change.</li>
+</ul>
+<p>Interpreters and compilers interleave at fine grain. A dispatch loop runs many handlers per interpreted instruction, and a compiler pass calls many functions per IR node. So expect most of the ~76.8 pairs to be interleaved.</p>
+<p><strong>A violation on a true dependence costs more than a false dependence.</strong> The load still ends up waiting for the store, because it re-executes after the store issues. On top of that wait, the core pays the ~15-20 cycle refill and re-executes the discarded younger work. In Workload Y the store waits on a pointer miss, so the load runs up to ~350-400 cycles ahead, and a 500+ entry window can fill behind it before the store issues and detects the violation. A flush then throws away close to a full window. A false dependence costs at most d<sub>i</sub>, and only on the q<sub>i</sub> fraction of executions that find the store in flight.</p>
+<p><strong>A cost all three share.</strong> ~400 sets on 128 SSIDs means, before merging, about 400 sets / 128 SSIDs ≈ 3.1 sets per SSID. That LFST-level aliasing (setup notes) adds false dependences in every option, and no SSIT tag removes it. So Option B's precision buys less than the 302-vs-4.7 count suggests.</p>
 </details>
 
 <details class="ex"><summary>Step 4d: Verdict for Workload Y</summary>
-<p>To be filled in.</p>
+<ul>
+<li><strong>Option A fits.</strong> It halves both error counts against the baseline (~39.0 vs. ~78.0 trained-trained pairs, ~158 vs. ~302 aliased PCs), and every error it leaves is a false dependence that converges.</li>
+<li><strong>Option B loses</strong> despite cutting aliased PCs to ~4.7. Its ~76.8 different-tag pairs are mostly interleaved, so each one causes about a violation per execution, and each violation costs more than the worst false dependence. Cyclic clearing doesn't help (Step 3).</li>
+<li><strong>What flips the answer from Workload X</strong> is the number of trained PCs. Trained-trained pairs grow as k², so going from 80 to 800 trained PCs takes them from ~0.77 to ~78.0 pairs. Aliasing grows only as k × u, and it is what tags fix.</li>
+<li><strong>Risk:</strong> ~158 aliased PCs remain in Option A, with expensive false dependences behind pointer-miss stores. B would win instead if its colliding pairs were phase-separated, or with a policy that doesn't overwrite a trained entry on a violation (see the follow-ups).</li>
+</ul>
 </details>
 
 <h3 id="sec-followups">Interview Follow-Ups</h3>
