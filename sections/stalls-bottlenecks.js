@@ -1019,7 +1019,7 @@ On a Zen 4 core (320-entry ROB) at 10 MPKI, the window holds about 3.2 misses. M
 <ol>
 <li><strong>Histogram the miss buffers.</strong> The L1D buffers are all busy in 86% of busy cycles, so they're pinned at their maximum. The L2 entries average 19.6 of 64 and are almost never full.</li>
 <li><strong>Count the full events.</strong> In 41% of cycles a load finds no free L1D buffer and has to replay.</li>
-<li><strong>Measure bandwidth and loaded latency.</strong> Little's law: 19.4 × 64 B / 112 ns ≈ 11.1 GB/s, matching the measured bandwidth. The socket's theoretical peak is 12 × 44.8 = 537.6 GB/s, so the core uses about 2% of it. Loaded latency (112 ns) is only 7% above idle (105 ns), so requests aren't queueing. Buffers full, bandwidth tiny, latency near idle: <strong>concurrency-bound</strong>.</li>
+<li><strong>Measure bandwidth and loaded latency.</strong> Little's law: 19.4 × 64 B / 112 ns ≈ 11.1 GB/s, matching the measured bandwidth. The socket's theoretical peak is 12 × 44.8 = 537.6 GB/s, so the core uses about 2% of it. Loaded latency (112 ns) is only 7% above idle (105 ns), so requests aren't queueing (<a href="#/math-util/loaded">Loaded-Latency Curves</a>). Buffers full, bandwidth tiny, latency near idle: <strong>concurrency-bound</strong>.</li>
 <li><strong>Find which level runs out.</strong> The L1D runs out first, with 64 − 19.6 ≈ 44 L2 entries still free. Its cap is 20 × 64 B / 105 ns ≈ 12.2 GB/s at idle latency, and the core already gets 11.1 GB/s, or 91% of it.</li>
 <li><strong>Check what holds the entries.</strong> 97% are demand loads, so the buffers aren't being wasted on prefetches or on secondary misses that should have merged.</li>
 <li><strong>Prove it.</strong>

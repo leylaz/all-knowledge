@@ -634,7 +634,7 @@ READY  __________________|‾‾‾‾‾|____
 <p class="eq">HBM3: 1,024 bits × 6.4 Gb/s per pin ÷ 8 ≈ 819 GB/s per stack</p>
 <p>HBM3E pushes per-pin rates higher (over 1 TB/s per stack), and a GPU with eight stacks reaches several TB/s. That bandwidth is what keeps GPU and AI accelerator compute units fed (see <a href="#/gen-gpus">GPUs for generative AI</a>), at the cost of high price, limited capacity, and an advanced package.</p>
 <h3 id="sec-controller">The Memory Controller</h3>
-<p>The controller sits between the cache hierarchy and these interfaces. It maps addresses onto channels and banks, reorders requests to favor open rows, batches writes, schedules refresh and low-power states, and checks ECC. Loaded latency rises well above idle latency as bandwidth use grows, because requests queue. All of it is covered in <a href="#/dram-ctrl">DRAM Controllers and Scheduling</a>.</p>`,
+<p>The controller sits between the cache hierarchy and these interfaces. It maps addresses onto channels and banks, reorders requests to favor open rows, batches writes, schedules refresh and low-power states, and checks ECC. Loaded latency rises well above idle latency as bandwidth use grows, because requests queue (<a href="#/math-util">Utilization and Latency</a>). All of it is covered in <a href="#/dram-ctrl">DRAM Controllers and Scheduling</a>.</p>`,
   practice: {
     guided: [
       {

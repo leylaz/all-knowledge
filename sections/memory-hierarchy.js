@@ -402,7 +402,7 @@ section({
 </ul>
 
 <h3 id="sec-loaded">Loaded Latency</h3>
-<p>As bandwidth use rises, requests queue behind each other and bank conflicts multiply, so latency rises sharply as utilization approaches the practical peak, usually 70 to 90% of the theoretical bandwidth. The shape is the classic queueing curve: flat at low load, then a steep knee. Tools like Intel's Memory Latency Checker measure it by running a latency probe while other threads generate controlled bandwidth.</p>
+<p>As bandwidth use rises, requests queue behind each other and bank conflicts multiply, so latency rises sharply as utilization approaches the practical peak, usually 70 to 90% of the theoretical bandwidth. The shape is the classic queueing curve (<a href="#/math-util/loaded">Loaded-Latency Curves</a>): flat at low load, then a steep knee. Tools like Intel's Memory Latency Checker measure it by running a latency probe while other threads generate controlled bandwidth.</p>
 <p>The consequence for modeling: a fixed DRAM latency is right for latency-bound code at low load and badly wrong for bandwidth-heavy code, which sees both the bandwidth ceiling and the inflated latency at the same time.</p>
 
 <h3 id="sec-model">Modeling DRAM</h3>
