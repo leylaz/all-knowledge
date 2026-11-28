@@ -613,7 +613,7 @@ ${FP_BARS}
 <p>These steps pipeline into about 4 cycles at high frequency: Intel Skylake runs FP add, multiply, and FMA all at 4 cycles. AMD Zen 4 runs add and multiply at 3 and FMA at 4, using separate add pipes next to its FMA pipes. Divide and square root use a separate iterative unit (radix-4 SRT or Newton–Raphson style), which is why they take 10–30 cycles and usually aren’t fully pipelined.</p>
 
 <h3 id="sec-latency">Latency, Throughput, and Accumulators</h3>
-<p>A pipelined FMA unit with latency L accepts a new operation every cycle, but a dependent chain (such as a running sum <code>acc = fma(a[i], b[i], acc)</code>) issues only once every L cycles. By Little’s law, keeping P pipes busy needs</p>
+<p>A pipelined FMA unit with latency L accepts a new operation every cycle, but a dependent chain (such as a running sum <code>acc = fma(a[i], b[i], acc)</code>) issues only once every L cycles. By <a href="#/math-little">Little’s law</a>, keeping P pipes busy needs</p>
 <p class="eq">independent accumulators = L × P</p>
 <p>On Skylake (L = 4, P = 2) that’s 8 vector accumulators. With fewer, the loop is latency bound: throughput = accumulators / L FMAs per cycle. This is why BLAS kernels keep a register tile of accumulators, and why a performance model must track FP dependency chains, not just port counts.</p>
 <ul>

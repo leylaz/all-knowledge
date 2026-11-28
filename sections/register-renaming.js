@@ -1141,7 +1141,7 @@ s5: r2 = r3 + r1</code></pre><p class="given">Assume the RAT holds r1→p3, r2�
   body: `
 <p>The physical register file (PRF) holds every renamed value. Its size limits how many instructions with destinations can be in flight.</p>
 <h3 id="sec-math">The Math</h3>
-<p>Registers needed ≈ architectural registers + in-flight destinations. By Little's law, in-flight destinations = rename rate × average lifetime (from rename until the next writer of the same architectural register commits). A practical target: PRF ≥ arch regs + (ROB size × fraction of instructions with a destination of that class).</p>
+<p>Registers needed ≈ architectural registers + in-flight destinations. By <a href="#/math-little">Little's law</a>, in-flight destinations = rename rate × average lifetime (from rename until the next writer of the same architectural register commits). A practical target: PRF ≥ arch regs + (ROB size × fraction of instructions with a destination of that class).</p>
 <h3 id="sec-benefit">Benefit</h3>
 <p>More registers let the window grow before rename stalls, exposing more memory-level parallelism. Once the PRF stops being the first resource to fill, extra registers buy nothing. IPC versus PRF size is a saturating curve, and the knee depends on the workload.</p>
 <h3 id="sec-cost-power-performance">Cost: Power, Performance, Area</h3>

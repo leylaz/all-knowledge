@@ -381,7 +381,7 @@ One instruction cache miss:
 <div class="tbl"><table>
 <tr><th>Kind</th><th>Bound (cycles/iteration)</th><th>Why</th><th>What helps</th></tr>
 <tr><td>1. Bandwidth</td><td>\\(N / W\\)</td><td>A stage handles at most W items per cycle, so N items per iteration take at least N / W cycles.</td><td>A wider stage, or fewer items</td></tr>
-<tr><td>2. Capacity (Little's law)</td><td>\\(E_s R_s / C_s\\)</td><td>Average occupancy = throughput × residency. If each iteration holds E entries of a C-entry structure for R cycles, then E × R × (iterations per cycle) ≤ C.</td><td>More entries, or shorter residency</td></tr>
+<tr><td>2. Capacity (<a href="#/math-little">Little's law</a>)</td><td>\\(E_s R_s / C_s\\)</td><td>Average occupancy = throughput × residency. If each iteration holds E entries of a C-entry structure for R cycles, then E × R × (iterations per cycle) ≤ C.</td><td>More entries, or shorter residency</td></tr>
 <tr><td>3. Latency (dependency)</td><td>\\(\\sum L_i\\) over the loop-carried critical path</td><td>The next iteration's chain can't start until this one's finishes.</td><td>Only shorter latencies or a restructured dependency; no width or window size helps</td></tr>
 </table></div>
 <p>Notation, all per iteration:</p><ul><li>\\(N_i\\) and \\(N_u\\) instructions and micro-ops</li><li>\\(N_{ld}\\), \\(N_{st}\\), \\(N_{br}\\), \\(N_{tk}\\) loads, stores, branches, and taken branches</li><li>\\(N_k\\) micro-ops that can only run on port class k</li><li>\\(W_x\\) the width of stage x</li><li>\\(P_k\\) the number of ports or units of class k</li><li>\\(C_s\\) the entries in structure s, \\(E_s\\) the entries one iteration uses, and \\(R_s\\) the cycles each entry stays</li><li>\\(L_x\\) a latency and \\(m_x\\) a miss rate per access</li></ul>
@@ -928,7 +928,7 @@ MLP divides by <em>busy</em> cycles (cycles with at least one miss in flight), f
 <li>Count demand misses separately from prefetches. Prefetches raise N(t) but say nothing about the program's own MLP.</li>
 <li>Pick the level where the stalling loads miss. MLP at the L1 fill buffers, L2, and DRAM can all differ.</li>
 </ul>
-If the model can't afford per-cycle work, Little's law gives the same sum: Σ N(t) equals the sum of every miss's fill cycle minus its issue cycle. Only the busy-cycle counter still has to run every cycle.</li>
+If the model can't afford per-cycle work, <a href="#/math-little">Little's law</a> gives the same sum: Σ N(t) equals the sum of every miss's fill cycle minus its issue cycle. Only the busy-cycle counter still has to run every cycle.</li>
 <li><strong>Compare measured MLP with the structural bounds.</strong>
 <div class="tbl"><table>
 <tr><th>Limit</th><th>Most misses it allows in flight</th></tr>

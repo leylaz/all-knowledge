@@ -307,7 +307,7 @@ section({
 <ul>
 <li><strong>Steps per second:</strong> 2,400 tokens/s / 400 tokens/step = 6 steps/s per GPU.</li>
 <li><strong>CPU demand:</strong> 6 steps/s × 3 core-seconds/step = 18 cores busy per GPU, more than the 14 cores/GPU in a DGX H100, before any host overhead.</li>
-<li><strong>Agents in flight (Little's law):</strong> each step takes 400 tokens / 30 tokens/s ≈ 13.3 s on the GPU plus 3 s in the tool, so 6 steps/s × 16.3 s ≈ 98 agents must be active to keep the GPU busy. About 80 of them are decoding and 18 are running tools at any moment.</li>
+<li><strong>Agents in flight (<a href="#/math-little">Little's law</a>):</strong> each step takes 400 tokens / 30 tokens/s ≈ 13.3 s on the GPU plus 3 s in the tool, so 6 steps/s × 16.3 s ≈ 98 agents must be active to keep the GPU busy. About 80 of them are decoding and 18 are running tools at any moment.</li>
 </ul>
 <p>If the CPUs fall short, tools queue, agents wait, fewer sequences are decoding, and the GPU's batch shrinks. The GPU then runs at lower throughput even though it's the expensive part. Two things make it worse: tools vary widely (a lint run takes milliseconds, a full test suite takes minutes), and every returning agent brings a longer context that must be prefilled or restored (see <a href="#/cpu-ai-memory/kv">KV-cache offload</a>).</p>
 <h3 id="sec-sandbox">Sandboxes and Isolation</h3>

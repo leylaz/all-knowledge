@@ -27,7 +27,7 @@ section({
 <p><strong>On-chip</strong> protocols use wide parallel buses (128 to 512 bits or more) at the chip's clock, because wires inside a die are short, cheap, and plentiful. <strong>Off-chip</strong> links have few pins and long, noisy channels, so they send data serially over a small number of very fast differential lanes (SerDes, serializer/deserializer), with encoding, error checking, and retry. Between the two, chiplet links inside one package use many short, slower wires for high bandwidth at low energy.</p>
 <h3 id="sec-metrics">The Numbers That Matter</h3>
 <p class="eq">Bandwidth = width × transfer rate × efficiency</p>
-<p>Efficiency accounts for overhead: encoding, packet headers, and turnaround. Latency matters just as much, and the two are tied by Little's law: to keep a link busy, enough requests must be in flight to cover the round-trip latency.</p>
+<p>Efficiency accounts for overhead: encoding, packet headers, and turnaround. Latency matters just as much, and the two are tied by <a href="#/math-little">Little's law</a>: to keep a link busy, enough requests must be in flight to cover the round-trip latency.</p>
 <p class="eq">Requests in flight = <span class="frac"><span>bandwidth × latency</span><span>bytes per request</span></span></p>
 <p>Energy per bit also matters: moving data off-chip costs far more energy than moving it across a die, which is a major reason designs moved to chiplets and to memory stacked next to the processor.</p>
 <h3 id="sec-compare">The Standards at a Glance</h3>
@@ -123,7 +123,7 @@ READY  __________________|‾‾‾‾‾|____
 </ul>
 <h3 id="sec-fabric">Interconnect Fabrics</h3>
 <p>Managers and subordinates are joined by an interconnect fabric: a <strong>crossbar</strong> (any manager to any subordinate, with arbitration when two want the same one) for smaller systems, or a <strong>network-on-chip</strong> (NoC) that packetizes transactions and routes them across a ring or mesh for larger ones. The fabric decodes each address to find the right subordinate, arbitrates between competing managers, converts between bus widths and clock domains, and often enforces quality-of-service priorities, so that, for example, display refresh traffic is never starved.</p>
-<p><strong>Performance angle:</strong> peak bandwidth is width × clock, but sustained bandwidth depends on how many requests each manager can keep outstanding (Little's law), arbitration fairness, and contention at popular subordinates such as the memory controller.</p>`,
+<p><strong>Performance angle:</strong> peak bandwidth is width × clock, but sustained bandwidth depends on how many requests each manager can keep outstanding (<a href="#/math-little">Little's law</a>), arbitration fairness, and contention at popular subordinates such as the memory controller.</p>`,
   practice: {
     guided: [
       {

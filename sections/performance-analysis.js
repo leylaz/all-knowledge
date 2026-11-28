@@ -457,7 +457,7 @@ for (int z = 0; z &lt; NZ; z++)
 <tr><td>One dependence chain</td><td>4</td><td>8</td><td>A reduction with a single accumulator</td></tr>
 </table></div>
 <ul>
-<li><strong>Instruction-level parallelism:</strong> an FMA takes 4 cycles on Golden Cove, so a loop whose FMAs form one chain (<code>s += x[i] * y[i]</code> with one vector accumulator) issues one FMA every 4 cycles instead of two per cycle. Little's law gives the fix: latency × throughput = 4 × 2 = 8 independent accumulators.</li>
+<li><strong>Instruction-level parallelism:</strong> an FMA takes 4 cycles on Golden Cove, so a loop whose FMAs form one chain (<code>s += x[i] * y[i]</code> with one vector accumulator) issues one FMA every 4 cycles instead of two per cycle. <a href="#/math-little">Little's law</a> gives the fix: latency × throughput = 4 × 2 = 8 independent accumulators.</li>
 <li><strong>Clock licenses:</strong> scalar and AVX2 code runs at a higher clock than AVX-512 code, so the lower ceilings sit somewhat higher than this table shows. Measure each ceiling at the clock the code actually runs at.</li>
 <li><strong>Bandwidth ceilings:</strong> a single thread can't reach the socket's 240 GB/s. Its bandwidth is bounded by Little's law on the misses it can keep in flight. Golden Cove's L2 tracks 48 outstanding misses, and DRAM latency is about 115 ns, so one core sustains at most 48 × 64 B / 115 ns ≈ 27 GB/s. Roughly 9 cores saturate the socket. Remote NUMA memory and a single-channel DIMM population give lower bandwidth ceilings too.</li>
 </ul>
