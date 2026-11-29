@@ -3364,7 +3364,7 @@ Q(`<p>You are evaluating a new server core and your team proposes SPEC CPU 2017 
 <li><strong>Instruction footprint:</strong> SPEC programs mostly have small hot code. Google’s fleet-wide profiling (Kanev et al., ISCA 2015) found front-end stalls in 15 to 30% of cycles, from code footprints far larger than the L1I and BTB. SPEC would undervalue a larger BTB, op cache, or L2 instruction prefetching.</li>
 <li><strong>The datacenter tax:</strong> the same study found that common library code (RPC, serialization, compression, memory allocation, hashing) takes nearly 30% of cycles. These short, branchy routines appear in every service but in no SPEC benchmark.</li>
 <li><strong>System behavior:</strong> SPEC runs mostly in user mode with little I/O. Servers spend significant time in the kernel and networking stack, context switch often, and share cores with other tenants, so caches and predictors are often cold.</li>
-<li><strong>Tail latency:</strong> services are judged by p99 latency at a load level, not by average throughput.</li>
+<li><strong>Tail latency:</strong> services are judged by p99 latency at a load level, not by average throughput (<a href="#/math-mm1/tails">Percentiles and Why Tails Outrun Means</a>).</li>
 </ul>
 <p>Add traces or binaries of representative services (a web search leaf, a key-value store, a database, a JIT runtime), microbenchmarks for the tax routines, and tools that replay instruction footprints. Keep SPEC for comparability and for the compute-heavy parts of the mix.</p>`, "hard") +
 M(`<p>A new memory-system feature makes a program’s memory-bound phase 1.5 times faster but costs a 3% slowdown everywhere else, from a longer L2 hit latency. The memory-bound phase is 40% of the original run time. What is the overall speedup? How large must the memory-bound share be for the feature to pay off at all?</p><p class="given">Assume the phases don’t overlap and the 3% slowdown applies to the whole non-memory-bound phase.</p>`,
@@ -3582,7 +3582,7 @@ M(`<p>Sixteen threads each request a lock after an average of 10 µs of their ow
 <li>What fraction of each thread’s time is useful work in each case?</li>
 </ol>`,
 `<ol>
-<li>Arrival rate λ = 16 requests / 10 µs = 1.6 requests per µs. Utilization ρ = λ × 0.5 µs = <strong>0.8</strong>. M/M/1 waiting time = ρ × s / (1 − ρ) = 0.8 × 0.5 µs / 0.2 = <strong>2.0 µs</strong>.</li>
+<li>Arrival rate λ = 16 requests / 10 µs = 1.6 requests per µs. Utilization ρ = λ × 0.5 µs = <strong>0.8</strong>. <a href="#/math-mm1/wait">M/M/1 waiting time</a> = ρ × s / (1 − ρ) = 0.8 × 0.5 µs / 0.2 = <strong>2.0 µs</strong>.</li>
 <li>Each lock gets 1.6 / 4 = 0.4 requests per µs, so ρ = 0.4/µs × 0.5 µs = 0.2 and the wait is 0.2 × 0.5 µs / 0.8 = <strong>0.125 µs</strong>.</li>
 <li>One lock: 10 µs / (10 µs + 0.5 µs + 2.0 µs) = <strong>80%</strong>. Four locks: 10 µs / (10 µs + 0.5 µs + 0.125 µs) ≈ <strong>94%</strong>.</li>
 </ol>
