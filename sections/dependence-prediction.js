@@ -1237,28 +1237,146 @@ for (b = 0; b &lt; 256; b++)
 <h3 id="sec-followups">Interview Follow-Ups</h3>
 
 <details class="ex"><summary>Hashing higher PC bits into the index</summary>
-<p>To be filled in.</p>
+<p><strong>Mechanism.</strong> Instead of taking PC bits [13:2] straight as the 12-bit index of a 4K SSIT, XOR-fold the bits above them into it, for example index = PC[13:2] ⊕ PC[25:14]. Every PC still maps to exactly one entry. What changes is which PCs share an entry: PCs that are a multiple of 16 KB apart no longer collide automatically, and other pairs collide instead.</p>
+<p><strong>Cost.</strong></p>
+<ul>
+<li>0 storage bits.</li>
+<li>12 two-input XOR gates per rename lane, one gate delay. The SSIT is indexed by PC, which is known at fetch, so the hash and the SSIT read itself can run during decode, off the rename path. Only the LFST read has to wait for rename.</li>
+<li>The violation path has to write the same entries the lookups read, so the load and store queue entries carry the 12-bit hashed index (no more bits than the PC slice they would carry anyway).</li>
+<li>Option B only: folding PC[25:20] into the index breaks the Step 2a guarantee that a false match needs PC bits [19:2] equal. Fold only the tag bits (for example PC[19:14] into both 6-bit halves of the index) and (index, tag) still determines PC[19:2], so the guarantee holds.</li>
+</ul>
+<p><strong>Workload X.</strong> The hot code is one contiguous 84 KB region. XOR with PC[25:14] flips each 16 KB chunk's index bits by that chunk's own constant, which only permutes that chunk's entries one-to-one. Each chunk still covers all 4,096 entries, so the number of collisions is unchanged. Option A's ~68 aliased PCs come from capacity (84 KB of code over 32 KB of coverage), not from a bad mapping, and a hash can't fix capacity. The verdict stays B.</p>
+<p><strong>Workload Y.</strong> Step 4a assumed each hot PC's bits [19:2] look uniform. A hash is what makes that true when the layout isn't. Suppose 200 of the 800 trained PCs sit at the same offset in 200 hot functions (a callee-saved register spill in the prologue, say), and the linker aligns every function to 64 B. Then PC bits [5:2] are the same for all 200, and a plain index reaches only:</p>
+<div class="math chain"><span>\\(\\displaystyle m_{\\text{reach}} = 4{,}096\\ \\text{entries} \\times \\frac{4\\ \\text{B}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{256}\\ \\textbf{entries} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}]_{\\text{plain}} = \\binom{200}{2}\\ \\text{pairs} \\times \\frac{1}{256} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{77.7}\\ \\textbf{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}]_{\\text{hashed}} = \\binom{200}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{4.9}\\ \\textbf{pairs} \\)</span></div>
+<p>So without the hash, Workload Y would see far more trained-trained pairs than Step 4b's ~78.0, and in Option B most of them would ping-pong. The hash is free, so both options should use it. It doesn't change the verdict, it makes the page's model hold.</p>
 </details>
 
 <details class="ex"><summary>Tag width and false-match rate</summary>
-<p>To be filled in.</p>
+<p><strong>Mechanism.</strong> With a w-bit tag, a PC that lands on another PC's entry falsely matches only if its tag bits are equal. Under Workload Y's uniform model that happens with probability 2<sup>−w</sup>, so each extra bit halves the aliased PCs.</p>
+<p><strong>Cost.</strong></p>
+<ul>
+<li>4,096 entries × w bits of storage.</li>
+<li>A w-bit equality compare per rename lane: w XNOR gates and a w-input AND, 3 levels of 2-input gates for w = 6 or 8.</li>
+</ul>
+<p>At w = 8 Option B costs exactly as much as Option A:</p>
+<div class="math chain"><span>\\(\\displaystyle B_{w=8} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1 + 8)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 65{,}536\\ \\text{bits} = \\mathbf{64}\\ \\textbf{Kbit} \\)</span></div>
+<p><strong>Workload X needs only 3 bits.</strong> Two PCs that share an index differ by j × 16 KB. If j is between 1 and 7, adding j × 16 KB changes PC bits [16:14], so a 3-bit tag from those bits separates every pair of PCs less than 8 × 16 KB = 128 KB apart. Workload X's contiguous region spans:</p>
+<div class="math chain"><span>\\(\\displaystyle n_{\\text{chunks}} = \\frac{84{,}000\\ \\text{B}}{4{,}096\\ \\text{entries} \\times 4\\ \\text{B/entry}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{5.1}\\ \\textbf{chunks} \\)</span></div>
+<p>That is less than 8 chunks, so 3 bits give zero false matches, the same as 6 bits.</p>
+<div class="math chain"><span>\\(\\displaystyle B_{w=3} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1 + 3)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 45{,}056\\ \\text{bits} = \\mathbf{44}\\ \\textbf{Kbit} \\)</span></div>
+<p>The other 3 bits of Option B buy Workload X nothing.</p>
+<p><strong>Workload Y.</strong> Width moves the aliased count, but it barely touches the different-tag pairs, and those are what sink Option B.</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{w} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{800}\\right) \\times \\frac{1}{2^{w}} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{different tags}]_{w} = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\times \\left(1 - \\frac{1}{2^{w}}\\right) \\)</span></div>
+<div class="tbl"><table>
+<tr><th>Tag width</th><th>SSIT size</th><th>Aliased untrained PCs</th><th>Different-tag pairs (ping-pong)</th></tr>
+<tr><td>3 bits</td><td>44 Kbit</td><td>~37.7</td><td>~68.3</td></tr>
+<tr><td>4 bits</td><td>48 Kbit</td><td>~18.9</td><td>~73.2</td></tr>
+<tr><td>6 bits (Option B)</td><td>56 Kbit</td><td>~4.7</td><td>~76.8</td></tr>
+<tr><td>8 bits</td><td>64 Kbit</td><td>~1.2</td><td>~77.7</td></tr>
+</table></div>
+<p>A wider tag makes slightly <em>more</em> pairs ping-pong, since fewer pairs share a tag and merge. No width rescues Option B in Workload Y. The verdict stays A, and it turns on the overwrite policy (see Not Overwriting on a Violation), not on width.</p>
 </details>
 
 <details class="ex"><summary>Set associativity and replacement</summary>
-<p>To be filled in.</p>
+<p><strong>Mechanism.</strong> Keep 4,096 entries but organize them as 1,024 sets × 4 ways. The index shrinks to PC bits [11:2] and the tag grows to PC bits [19:12] (8 bits), so index and tag still cover PC bits [19:2]. A lookup reads all 4 ways and picks the one whose tag matches. Two trained PCs now displace each other only if 5 or more of them map to the same set.</p>
+<p>An SSIT differs from a cache in one way that matters: entries are allocated only on violations. Untrained PCs look up but never allocate, so only trained PCs compete for ways.</p>
+<p><strong>Cost.</strong> 8-bit tags plus 1 useful bit per entry for replacement:</p>
+<div class="math chain"><span>\\(\\displaystyle B_{4\\text{-way}} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1 + 8 + 1)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 69{,}632\\ \\text{bits} = \\mathbf{68}\\ \\textbf{Kbit} \\)</span></div>
+<ul>
+<li>4 tag comparators and a 4:1 SSID mux per rename lane.</li>
+<li>About 4× the read energy of a direct-mapped lookup, since every lookup reads 4 ways.</li>
+<li>The added compare and mux latency hides in decode, since the SSIT read can start once the PC is known (see Hashing Higher PC Bits into the Index).</li>
+</ul>
+<p><strong>Workload Y.</strong> The number of trained PCs in a set is binomial with 800 trials and probability 1/1,024. A PC is displaced only for each trained PC beyond 4 in its set:</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{overflow}] = 1{,}024\\ \\text{sets} \\times \\sum_{n=5}^{800} (n - 4)\\ \\text{PCs} \\binom{800}{n} \\left(\\frac{1}{1{,}024}\\right)^{n} \\left(\\frac{1{,}023}{1{,}024}\\right)^{800-n} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.5}\\ \\textbf{PCs} \\)</span></div>
+<p>An untrained PC compares against the ~800/1,024 trained PCs in its set, each matching an 8-bit tag with probability 1/256:</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{4\\text{-way}} = 1{,}700\\ \\text{PCs} \\times \\frac{800\\ \\text{trained PCs}}{1{,}024\\ \\text{sets}} \\times \\frac{1}{256} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{5.2}\\ \\textbf{aliased PCs} \\)</span></div>
+<p>Against Option A's ~158 aliased PCs and ~39.0 converging pairs, the 4-way design has ~5.2 aliased PCs and ~1.5 displaced PCs, for 68 Kbit instead of 64 Kbit. That flips Workload Y to the tagged design, provided replacement doesn't turn the few overflowing sets into ping-pong:</p>
+<ul>
+<li><strong>LRU</strong> fails in the worst way. Five interleaved trained PCs cycling through a 4-way set always find the next one just evicted, so all five violate on every execution.</li>
+<li><strong>A useful bit</strong> (set when the entry's prediction was needed, cleared by a failed allocation, the way TAGE does it) keeps the 4 resident PCs and leaves only the fifth violating. Better still is the merge policy in Not Overwriting on a Violation for a full set.</li>
+</ul>
+<p><strong>Workload X.</strong> 80 trained PCs over 1,024 sets give ~2.1 × 10<sup>−5</sup> expected displaced PCs by the same sum, and the contiguous 84 KB still gives no false matches. Option B was already right for X, so associativity only removes the ~0.77-pair risk from Step 2e, at 68 Kbit instead of 56 Kbit and 4× the read energy. For X that is not worth it.</p>
 </details>
 
 <details class="ex"><summary>Not overwriting on a violation</summary>
-<p>To be filled in.</p>
+<p><strong>What has to be fixed.</strong> In Step 3, trained PCs P and Q from different pairs share one entry with different tags and run interleaved (P, Q, P, Q). Both dependences are real, and the entry can hold only one SSID under one tag. Compare the candidate policies on that pattern:</p>
+<div class="tbl"><table>
+<tr><th>Policy</th><th>Extra bits</th><th>Steady state for interleaved P, Q</th><th>Converges?</th></tr>
+<tr><td>1. Overwrite (Option B)</td><td>0</td><td>One violation per execution of either PC</td><td>No</td></tr>
+<tr><td>2. Keep the old entry</td><td>0</td><td>P never violates, Q violates on every execution</td><td>No, until the next clear</td></tr>
+<tr><td>3. Useful bit, allocate only over u = 0</td><td>1 per entry</td><td>P sets u on every use, and each Q violation only clears it, so Q never gets in. Same as policy 2</td><td>No</td></tr>
+<tr><td>4. Allocate on the second violation (confidence counter)</td><td>1 or 2 per entry</td><td>P's uses keep restoring confidence, so Q never reaches two. Same as policy 2</td><td>No</td></tr>
+<tr><td>5. Merge on conflict</td><td>1 per entry</td><td>P and Q read the same SSID, one stable set</td><td>Yes</td></tr>
+</table></div>
+<p>Policies 2 to 4 pick a winner. They halve the violation rate for that entry but leave the loser violating forever, because Q's dependence is real and has nowhere to live. Their real use is a different job: letting a dead or cold entry be reclaimed after a phase change without a hot one being stolen.</p>
+<p><strong>Merge on conflict</strong> fixes the ping-pong. A violation whose PC finds a valid entry with a different tag doesn't overwrite it. It sets a shared bit that turns off the tag compare for that entry, and the violating pair joins the resident SSID through rules 2 to 4. From then on the entry behaves exactly like an untagged one. That restores Step 3's monotonicity (a violation only ever adds constraints), so the entry converges. The tag keeps filtering untrained PCs on every entry that holds a single trained PC, and only the conflicting entries fall back to untagged.</p>
+<p><strong>Cost.</strong></p>
+<div class="math chain"><span>\\(\\displaystyle B_{\\text{merge}} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1 + 6 + 1)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 61{,}440\\ \\text{bits} = \\mathbf{60}\\ \\textbf{Kbit} \\)</span></div>
+<p>Plus a gate on the write path: the tag compare that already exists decides between "write SSID and tag" and "set shared bit".</p>
+<p><strong>Workload Y: does it flip to B?</strong> The shared entries are the ones holding two or more trained PCs (nearly all of them with different tags, Step 4b's ~1.2 same-tag pairs aside):</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{shared}] = 4{,}096\\ \\text{entries} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{800} - 800 \\times \\frac{1}{4{,}096} \\left(\\frac{4{,}095}{4{,}096}\\right)^{799}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{68.6}\\ \\textbf{entries} \\)</span></div>
+<p>An untrained PC aliases on any shared entry, and on a single-PC entry only with a tag match:</p>
+<div class="math chain"><span>\\(\\displaystyle a_{\\text{shared}} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{800} - \\frac{800}{4{,}096} \\left(\\frac{4{,}095}{4{,}096}\\right)^{799}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{28.5}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle a_{\\text{single}} = 1{,}700\\ \\text{PCs} \\times \\frac{800}{4{,}096} \\left(\\frac{4{,}095}{4{,}096}\\right)^{799} \\times \\frac{1}{64} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{4.3}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{\\text{merge}} = a_{\\text{shared}} + a_{\\text{single}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{32.7}\\ \\textbf{aliased PCs} \\)</span></div>
+<p>The trained-trained collisions now all merge, as in the 4K baseline (~142 PCs affected, Step 4b). Count PCs that carry a false dependence in each design, with Option A's ~74 PCs affected from Step 4b:</p>
+<div class="math chain"><span>\\(\\displaystyle F_{A} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{8{,}191}{8{,}192}\\right)^{800}\\right) + 800\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{8{,}191}{8{,}192}\\right)^{799}\\right) \\)</span><span>\\(\\displaystyle \\approx 158.2\\ \\text{PCs} + 74.3\\ \\text{PCs} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{232.5}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle F_{\\text{merge}} \\approx 32.7\\ \\text{PCs} + 800\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{799}\\right) \\)</span><span>\\(\\displaystyle \\approx 32.7\\ \\text{PCs} + 141.8\\ \\text{PCs} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{174.5}\\ \\textbf{PCs} \\)</span></div>
+<p>Both converge with no violations after training. So the verdict flips to B with merge-on-conflict, ~175 vs. ~233 PCs with false dependences, at 60 Kbit instead of 64 Kbit. The margin is narrow, though:</p>
+<ul>
+<li>A merged trained-trained pair can cost more than an aliased untrained PC, since both PCs' stores end up in one in-order store chain behind pointer-miss stores.</li>
+<li>LFST-level aliasing (Step 4c) is the same in both and dilutes the difference.</li>
+</ul>
+<p>Merge-on-conflict combined with 4-way associativity (see Set Associativity and Replacement) makes the flip decisive, because the ~68.6 shared entries mostly disappear.</p>
+<p><strong>Workload X.</strong> By the same formula with 80 trained PCs, ~0.76 entries become shared, which lets ~1.3 of the ~6,920 untrained PCs alias. In exchange, the Step 2e risk (a ping-ponging pair in the hot loop) is gone. B stays the verdict, and merge-on-conflict makes it safe.</p>
 </details>
 
 <details class="ex"><summary>Interaction with cyclic clearing</summary>
-<p>To be filled in.</p>
+<p><strong>Mechanism.</strong> In the paper, every 1,000,000 cycles the SSIT is invalidated. Every true pair then has to violate once to retrain (rule 1 allocates both PCs in one violation).</p>
+<p><strong>What clearing fixes and what it doesn't.</strong></p>
+<ul>
+<li><strong>Steady-state aliasing</strong> (baseline and A) re-forms the moment a pair retrains, because an untrained PC aliases as soon as the entry it lands on is valid. In a stationary workload, clearing barely reduces it.</li>
+<li><strong>Accumulated over-constraint</strong> is what clearing really removes: sets that grew through rule 4 merges (sets only grow) and entries left over from earlier phases. Workload Y's compiler passes and interpreted programs change phase, so clearing matters more there than in Workload X's single hot loop.</li>
+<li><strong>Option B's ping-pong</strong> re-forms within one execution of each PC (Step 3). Clearing does nothing for it.</li>
+<li><strong>Merge-on-conflict shared bits</strong> (see Not Overwriting on a Violation) only ever get set, so they need the clear too, or they slowly turn the tagged table into an untagged one.</li>
+</ul>
+<p><strong>Cost of retraining.</strong> Bound the cost of one violation by the refill plus re-dispatching a full window. Take a modern wide core: Intel's Golden Cove has a 512-entry ROB and renames 6 µops/cycle (Intel Architecture Day 2021), and the refill is the ~20-cycle upper end from the Problem.</p>
+<div class="math chain"><span>\\(\\displaystyle c_{\\text{viol}} \\le 20\\ \\text{cycles} + 512\\ \\text{µops} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{µops}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{105}\\ \\textbf{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle O_{Y} \\le \\frac{400\\ \\text{violations} \\times \\left(20\\ \\text{cycles} + 512\\ \\text{µops} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{µops}}\\right)}{1{,}000{,}000\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{4.2\\%} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle O_{X} \\le \\frac{40\\ \\text{violations} \\times \\left(20\\ \\text{cycles} + 512\\ \\text{µops} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{µops}}\\right)}{1{,}000{,}000\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{0.42\\%} \\)</span></div>
+<p>These are upper bounds, since not every flush discards a full window. Still, Workload Y pays 10× Workload X, because the cost scales with the number of true pairs. And it is the same in every option, since all of them retrain the same ~400 pairs. Clearing doesn't flip either verdict.</p>
+<p><strong>What tags change.</strong> In an untagged table, the whole-table clear is the only way to drop a stale entry. A tagged table with useful bits can age them instead (TAGE periodically resets its u counters so that dead entries become replaceable) and reclaim stale entries one at a time. That lets the whole-table clear run much less often. A clear every 10,000,000 cycles would cut Workload Y's bound tenfold, to ~0.42%. It is a real, if second-order, argument for a tagged SSIT with useful bits and merge-on-conflict in Workload Y.</p>
 </details>
 
 <details class="ex"><summary>How BTB, TLB and TAGE partial tags handle the same tradeoff</summary>
-<p>To be filled in.</p>
+<p>Every PC- or address-indexed table weighs the same two errors: a false match (using another entry's contents) and a miss (no entry). How many tag bits a design spends, and how carefully it allocates, follows from what each error costs.</p>
+<div class="tbl"><table>
+<tr><th>Structure</th><th>Cost of a false match</th><th>Cost of a miss</th><th>Tags</th><th>Allocation and replacement</th></tr>
+<tr><td>TLB</td><td>A wrong translation, which is a correctness and isolation failure</td><td>A page walk</td><td>Full VPN plus address-space ID (x86 PCID is 12 bits)</td><td>Allocate on every miss, LRU-like within a set</td></tr>
+<tr><td>BTB</td><td>A wrong target or a phantom branch, caught at decode or execute and redirected</td><td>A taken branch fetched as fall-through, redirected at decode</td><td>Partial tags in real designs. H&amp;P's textbook BTB compares the full PC</td><td>Allocate on a taken-branch miss, set-associative with LRU-like replacement</td></tr>
+<tr><td>TAGE</td><td>One wrong direction prediction</td><td>Falls back to a shorter-history table or the base bimodal predictor</td><td>Partial tags hashed from PC and folded history, wider for longer histories</td><td>Allocate on a misprediction, only over an entry whose u counter is 0. Otherwise decrement u and skip. u counters are periodically reset</td></tr>
+<tr><td>SSIT (store sets)</td><td>A false dependence, bounded by the store's operand latency</td><td>A violation and a flush</td><td>None in the paper</td><td>Allocate on a violation, cyclic clear</td></tr>
+</table></div>
+<p><strong>TLB: the false match is unaffordable.</strong> Skylake's second-level TLB has 1,536 entries, 12-way, for 4 KB and 2 MB pages (Intel 64 and IA-32 Architectures Optimization Reference Manual). With a 48-bit virtual address and 4 KB pages, and assuming it indexes with the low VPN bits:</p>
+<div class="math chain"><span>\\(\\displaystyle t_{\\text{STLB}} = (48 - 12)\\ \\text{bits} - \\log_{2}\\!\\left(\\frac{1{,}536\\ \\text{entries}}{12\\ \\text{entries/set}}\\right)\\ \\text{bits} \\)</span><span>\\(\\displaystyle = \\mathbf{29}\\ \\textbf{bits} \\)</span></div>
+<p>That is 29 tag bits plus a 12-bit PCID per entry, against Option B's 6. A TLB can't trade any false-match rate for capacity.</p>
+<p><strong>BTB: both errors are cheap, so partial tags are fine.</strong> A false hit costs a redirect, not a wrong result, so real BTBs keep only part of the tag. Fagin and Russell (MICRO 1995) showed that a few tag bits recover most of the accuracy of full tags. BTBs also overwrite on a miss with LRU, and that is safe there for a reason that doesn't carry over to the SSIT: losing an entry costs one cheap redirect, and the entry comes back the next time the branch is taken.</p>
+<p><strong>TAGE: the closest analogue.</strong> Seznec and Michaud (JILP 2006) use partial tags because a false match costs only one misprediction. They protect entries the way Not Overwriting on a Violation needs:</p>
+<ul>
+<li>A tag miss falls back to a shorter-history prediction, never to "no prediction".</li>
+<li>Allocation never evicts an entry whose u counter says it is still useful. A failed allocation only ages it.</li>
+<li>Tags are hashed from PC and history, so wrapped or aligned contexts spread out (see Hashing Higher PC Bits into the Index).</li>
+</ul>
+<p><strong>Why the SSIT is the odd one out.</strong> Its errors are the most lopsided of the four. A false match costs at most the store's operand latency, but a miss can cost a near-full-window flush. In an SSIT, a tag miss reads as "no set", the most aggressive default, unlike TAGE, which falls back to another prediction. So Chrysos and Emer's untagged table is the safe default, because aliasing only ever errs toward the cheap error. Tags pay off only with TAGE-style protection on allocation.</p>
+<ul>
+<li><strong>Workload X</strong> looks like a BTB whose working set fits: few trained PCs, contiguous code, almost no conflicts. Plain partial tags (Option B, or a 3-bit tag) win.</li>
+<li><strong>Workload Y</strong> looks like TAGE under capacity pressure: many trained PCs competing for entries. Tags win there only with TAGE's discipline, meaning a hashed index, an allocation that never strands a true dependence (merge-on-conflict), and ideally associativity. Without it, Option A wins.</li>
+</ul>
 </details>
-<p class="refs">References: Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</p>`
+<p class="refs">References:</p><ul class="refs"><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (branch-target buffers, tagged hybrid predictors) and Appendix B (TLBs)</li><li>Seznec and Michaud, "A case for (partially) TAgged GEometric history length branch prediction," JILP 2006</li><li>Fagin and Russell, "Partial resolution in branch target buffers," MICRO 1995</li><li>Intel 64 and IA-32 Architectures Optimization Reference Manual (Skylake TLB organization)</li><li>Intel Architecture Day 2021 (Golden Cove ROB size and rename width)</li></ul>`
 }
 ]);
