@@ -1165,6 +1165,12 @@ for (b = 0; b &lt; 256; b++)
 <ul>
 <li><strong>Untagged:</strong> pair A trains first. Pair B's PC reads SSID<sub>A</sub> without violating (aliasing). Pair B's true violation pulls it into A's set via rule 2 or 3. Steady state: one stable merged set and no further violations. The cost is false dependences only. The failure is over-constraint, and it converges.</li>
 <li><strong>Option B:</strong> each violation writes the violator's tag and evicts the other PC, which now reads "no set" while its partner (at another index) still has a set, so rule 2 or 3 applies on its next violation. In an alternating a, b, a, b pattern, the PC about to run has always just been evicted. Steady state: about one violation (flush + hundreds of discarded instructions) per iteration, forever. The failure is under-constraint that never converges.</li>
+<li><strong>Why either eviction causes a violation:</strong>
+<ul>
+<li>Store evicted: it reads "no set", so it never writes LFST[SSID], and the load finds no store to wait on.</li>
+<li>Load evicted: it reads "no set", so it never reads the LFST and issues early.</li>
+<li>Either way the result is a violation whenever the dependence actually occurs while the store is still in flight.</li>
+</ul></li>
 </ul>
 <p><strong>Key property.</strong> Untagged aliasing only <em>adds</em> constraints (monotone: every violation makes the table more conservative). Overwrite can send a trained PC back to "no set," which breaks that monotonicity.</p>
 <p><strong>Cyclic clearing doesn't help:</strong> the ping-pong re-forms within one iteration after a clear.</p>
@@ -1183,6 +1189,30 @@ for (b = 0; b &lt; 256; b++)
 <p><strong>What changes from Workload X.</strong> With 80 trained PCs, it was safe to put them on 80 distinct entries. With 800, enough of them share entries that the count of trained entries is no longer k. The expected number of entries holding at least one trained PC, in a table of m entries, is:</p>
 <div class="math chain"><span>\\(\\displaystyle E[\\text{trained entries}] = m \\left(1 - \\left(1 - \\frac{1}{m}\\right)^{k}\\right) \\)</span></div>
 <p>That is about 727 entries of 4,096 and 762 of 8,192. An untrained PC lands on a trained entry with probability E[trained entries] / m, so Step 4b uses \\(1 - (1 - 1/m)^{k}\\) directly.</p>
+<p><strong>Tiny example: why the complement.</strong> 4 slots, 2 trained PCs (T1, T2), and 1 untrained PC U. By symmetry, fix U in slot 0. T1 and T2 land independently and uniformly, so there are 16 equally likely outcomes. Event E: at least one trained PC is in slot 0.</p>
+<div class="tbl"><table>
+<tr><th>T1's slot</th><th>T2 in 0</th><th>T2 in 1</th><th>T2 in 2</th><th>T2 in 3</th></tr>
+<tr><td>T1 in 0</td><td>both</td><td>one</td><td>one</td><td>one</td></tr>
+<tr><td>T1 in 1</td><td>one</td><td>miss</td><td>miss</td><td>miss</td></tr>
+<tr><td>T1 in 2</td><td>one</td><td>miss</td><td>miss</td><td>miss</td></tr>
+<tr><td>T1 in 3</td><td>one</td><td>miss</td><td>miss</td><td>miss</td></tr>
+</table></div>
+<p>1 "both" cell, 6 "one" cells, and 9 "miss" cells, so E covers 7 of 16 outcomes.</p>
+<ul>
+<li><strong>Direct way</strong> (inclusion-exclusion): add the two single events, then subtract the overlap, which both of them counted.</li>
+</ul>
+<div class="math chain"><span>\\(\\displaystyle P(E) = P(T_1 \\text{ in } 0) + P(T_2 \\text{ in } 0) - P(\\text{both in } 0) \\)</span><span>\\(\\displaystyle = \\frac{1}{4} + \\frac{1}{4} - \\frac{1}{16} \\)</span><span>\\(\\displaystyle = \\mathbf{\\frac{7}{16}} \\)</span></div>
+<p>With k trained PCs this needs 2<sup>k</sup> − 1 terms, so it doesn't scale.</p>
+<ul>
+<li><strong>Complement:</strong> "none in slot 0" happens only one way, every trained PC misses, and independent misses multiply.</li>
+</ul>
+<div class="math chain"><span>\\(\\displaystyle P(E) = 1 - P(T_1 \\text{ misses}) \\times P(T_2 \\text{ misses}) \\)</span><span>\\(\\displaystyle = 1 - \\left(\\frac{3}{4}\\right)^{2} \\)</span><span>\\(\\displaystyle = \\mathbf{\\frac{7}{16}} \\)</span></div>
+<p>With k = 800 it is still one line: \\(1 - (1 - 1/m)^{k}\\).</p>
+<ul>
+<li><strong>Linear form</strong> u × k/m:</li>
+</ul>
+<div class="math chain"><span>\\(\\displaystyle u \\times \\frac{k}{m} = 1\\ \\text{PC} \\times \\frac{2\\ \\text{trained PCs}}{4\\ \\text{slots}} \\)</span><span>\\(\\displaystyle = \\frac{8}{16} \\)</span></div>
+<p>That is the direct sum without subtracting the overlap, so it counts the "both" outcome twice. It is why k/m overcounts in Step 4b (166 vs. 158, 332 vs. 302), and the overcount grows with k/m: relative error ~(k/m)/2 (Step 2b).</p>
 </details>
 
 <details class="ex"><summary>Step 4b: Expected collisions in each option</summary>
@@ -1206,6 +1236,22 @@ for (b = 0; b &lt; 256; b++)
 <tr><td>A (8K untagged)</td><td>~158</td><td>~39.0</td><td>Merge into one set and converge</td></tr>
 <tr><td>B (4K tagged)</td><td>~4.7</td><td>~76.8 + ~1.2</td><td>76.8 ping-pong (Step 3), 1.2 merge</td></tr>
 </table></div>
+<p><strong>Refinement: a binary of finite size.</strong> Two PCs that share an index already have equal bits [13:2], so they match the tag only if bits [19:14] are equal too. Split on whether they sit in the same 1 MB region (law of total probability):</p>
+<ul>
+<li>Same region: bits [19:2] are unique within 1 MB, so P(match | same region) = 0.</li>
+<li>Different regions: the tag bits look uniform, so P(match | different region) = 1/64.</li>
+</ul>
+<div class="math chain"><span>\\(\\displaystyle P(\\text{match}) = 0 \\times P(\\text{same}) + \\frac{1}{64} \\times \\left(1 - P(\\text{same})\\right) \\)</span><span>\\(\\displaystyle = \\frac{1}{64} \\left(1 - P(\\text{same})\\right) \\)</span></div>
+<p>With hot code uniform over a B MB binary, P(same) ≈ 1 MB / B. For B = 4 MB:</p>
+<div class="math chain"><span>\\(\\displaystyle P(\\text{match}) \\approx \\frac{1}{64} \\left(1 - \\frac{1\\ \\text{MB}}{4\\ \\text{MB}}\\right) \\)</span><span>\\(\\displaystyle = \\frac{3}{256} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.2\\%} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{aliased}]_{B,\\,4\\text{ MB}} = 1{,}700\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{800}\\right) \\times \\frac{3}{256} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{3.5}\\ \\textbf{aliased PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{different tags}]_{4\\text{ MB}} = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\times \\left(1 - \\frac{3}{256}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{77.1}\\ \\textbf{pairs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{same tag}]_{4\\text{ MB}} = \\binom{800}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\times \\frac{3}{256} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{0.9}\\ \\textbf{pairs} \\)</span></div>
+<ul>
+<li>That is 3.5 aliased PCs vs. 4.7, and 77.1 / 0.9 pairs vs. 76.8 / 1.2, in the B ≫ 1 MB limit.</li>
+<li>Note: 2<sup>(address bits used above bit 19)</sup> is how many PCs can share one (index, tag), for example 2<sup>2</sup> = 4 PCs in a 4 MB binary. That is a count. The probability above is what scales the expected number of aliased PCs.</li>
+<li>The rest of the page keeps the B ≫ 1 MB numbers. The verdict doesn't change.</li>
+</ul>
 </details>
 
 <details class="ex"><summary>Step 4c: What each option's collision costs</summary>
