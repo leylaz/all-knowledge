@@ -87,20 +87,22 @@ section({
 </ul>
 <p class="eq">Normal value = (−1)<sup>S</sup> × 1.F × 2<sup>E − bias</sup></p>
 <p><strong>Mantissa vs. significand vs. fraction.</strong></p><ul><li>IEEE 754 calls the full number 1.F the <em>significand</em></li><li>The stored field F is the <em>fraction</em></li><li>“mantissa” is the older word and people use it for either</li></ul><p>The leading 1 is not stored (the <strong>hidden bit</strong>): any normalized binary number starts with 1, so storing it would waste a bit. So the <strong>precision</strong> is <em>p</em> = <em>f</em> + 1 bits. FP32 stores 23 fraction bits but has 24 bits of precision. Hardware re-inserts the hidden bit when it unpacks an operand, so an FP32 multiplier is 24 × 24 bits, not 23 × 23.</p>
-<p><strong>Example 1: a positive exponent.</strong> Take the FP32 pattern <code>0 | 10000011 | 10101000000000000000000</code> (<code>0x41D40000</code>).</p>
+<div class="ex"><p class="ex-label">Example 1: A Positive Exponent</p>
+<p>Take the FP32 pattern <code>0 | 10000011 | 10101000000000000000000</code> (<code>0x41D40000</code>).</p>
 <ol>
 <li>Sign: S = 0, so the value is positive.</li>
 <li>Exponent: the field is 10000011<sub>2</sub> = 131, so the exponent is 131 − 127 = 4.</li>
 <li>Significand: the hidden bit plus the fraction gives 1.10101<sub>2</sub> = 1 + 1/2 + 1/8 + 1/32 = 1.65625.</li>
 <li>Value: (−1)<sup>0</sup> × 1.65625 × 2<sup>4</sup> = <strong>26.5</strong>.</li>
-</ol>
-<p><strong>Example 2: a negative exponent.</strong> Take <code>1 | 01111101 | 01000000000000000000000</code> (<code>0xBEA00000</code>).</p>
+</ol></div>
+<div class="ex"><p class="ex-label">Example 2: A Negative Exponent</p>
+<p>Take <code>1 | 01111101 | 01000000000000000000000</code> (<code>0xBEA00000</code>).</p>
 <ol>
 <li>Sign: S = 1, so the value is negative.</li>
 <li>Exponent: the field is 01111101<sub>2</sub> = 125, so the exponent is 125 − 127 = −2. The stored field is still an ordinary unsigned number. Any field below 127 means a negative exponent, and the bias is what makes that work without a sign bit for the exponent.</li>
 <li>Significand: 1.01<sub>2</sub> = 1 + 1/4 = 1.25.</li>
 <li>Value: (−1)<sup>1</sup> × 1.25 × 2<sup>−2</sup> = <strong>−0.3125</strong>.</li>
-</ol>
+</ol></div>
 <p>Because the exponent sits above the fraction and is biased, positive floats sort the same way as their bit patterns read as unsigned integers. That’s why a float compare can reuse much of an integer comparator, and why radix sorts work on floats after flipping the sign handling.</p>
 
 <h3 id="sec-special">Zeros, Subnormals, Infinities, and NaNs</h3>
