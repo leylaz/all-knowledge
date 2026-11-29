@@ -87,7 +87,7 @@ section({
 </ul>
 <p class="eq">Normal value = (−1)<sup>S</sup> × 1.F × 2<sup>E − bias</sup></p>
 <p><strong>Mantissa vs. significand vs. fraction.</strong></p><ul><li>IEEE 754 calls the full number 1.F the <em>significand</em></li><li>The stored field F is the <em>fraction</em></li><li>“mantissa” is the older word and people use it for either</li></ul><p>The leading 1 is not stored (the <strong>hidden bit</strong>): any normalized binary number starts with 1, so storing it would waste a bit. So the <strong>precision</strong> is <em>p</em> = <em>f</em> + 1 bits. FP32 stores 23 fraction bits but has 24 bits of precision. Hardware re-inserts the hidden bit when it unpacks an operand, so an FP32 multiplier is 24 × 24 bits, not 23 × 23.</p>
-<details class="ex aqua"><summary>Example 1: A Positive Exponent</summary>
+<details class="ex"><summary>Example 1: A Positive Exponent</summary>
 <p>Take the FP32 pattern <code>0 | 10000011 | 10101000000000000000000</code> (<code>0x41D40000</code>).</p>
 <ol>
 <li>Sign: S = 0, so the value is positive.</li>
@@ -95,7 +95,7 @@ section({
 <li>Significand: the hidden bit plus the fraction gives 1.10101<sub>2</sub> = 1 + 1/2 + 1/8 + 1/32 = 1.65625.</li>
 <li>Value: (−1)<sup>0</sup> × 1.65625 × 2<sup>4</sup> = <strong>26.5</strong>.</li>
 </ol></details>
-<details class="ex aqua"><summary>Example 2: A Negative Exponent</summary>
+<details class="ex"><summary>Example 2: A Negative Exponent</summary>
 <p>Take <code>1 | 01111101 | 01000000000000000000000</code> (<code>0xBEA00000</code>).</p>
 <ol>
 <li>Sign: S = 1, so the value is negative.</li>

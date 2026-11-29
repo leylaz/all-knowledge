@@ -19,7 +19,6 @@
   --rule: #1B3F4B; --trace: #F4A9BF; --trace-soft: #123642; --pad: #E3699A;
   --pad-soft: #2A1424; --code-bg: #082029; --code-comment: #6FD6C8; --redirect: #3FB8C4;
   --accent-red: #E3699A; --accent-green: #5FD3C8;
-  --aqua-bg: rgba(63, 184, 196, .13); --aqua-edge: #3FB8C4;
   --n-aqua: #3FB8C4; --n-blue: #6FA8DC; --n-glow-aqua: rgba(63, 184, 196, .10); --n-glow-pink: rgba(227, 105, 154, .09);
   --sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --serif: "Literata", Georgia, "Times New Roman", serif;
@@ -39,7 +38,6 @@
   --p-blush: #FFDFE3; --p-heart: #FF6A7E; --p-lav: #DFDDFB; --p-lilac: #E7E7F7; --p-sky: #D2E9F9;
   --p-ice: #E6F5FF; --p-aqua: #DFF8FA; --p-sage: #EDF3EC; --p-mint: #A5D6A7; --p-peach: #FBE8E3;
   --p-cream: #F4F2DF; --p-orchid: #D1B7EC;
-  --aqua-bg: #DFF8FA; --aqua-edge: #5CC3CC;
 }
 *, *::before, *::after { box-sizing: inherit; }
 html { scroll-padding-top: env(safe-area-inset-top, 0px); }
@@ -274,8 +272,6 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
 .body h4[id] { scroll-margin-top: 16px; }
 .bookref { font-size: .86rem; color: var(--muted); margin: -12px 0 24px; }
 .body .callout { font-family: var(--sans); font-size: .93rem; line-height: 1.55; background: var(--trace-soft); border-left: 3px solid var(--trace); border-radius: 3px; padding: 10px 14px; margin: 0 0 16px; }
-.ex.aqua { background: var(--aqua-bg); border-color: var(--aqua-edge); border-left-color: var(--aqua-edge); }
-.ex.aqua code { background: var(--surface); overflow-wrap: anywhere; }
 .body li { margin-bottom: 6px; }
 .body code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
 .body pre { background: var(--code-bg); padding: 14px 16px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; line-height: 1.55; margin: 0 0 16px; }
@@ -746,7 +742,7 @@ window.MathJax = {
 <script src="sections/scheduling-execution.js?v=b582ea49"></script>
 <script src="sections/memory-ordering.js?v=e209d840"></script>
 <script src="sections/dependence-prediction.js?v=ffaffbae"></script>
-<script src="sections/computer-arithmetic.js?v=968e58c5"></script>
+<script src="sections/computer-arithmetic.js?v=4e92c46c"></script>
 <script src="sections/memory-hierarchy.js?v=50e6369a"></script>
 <script src="sections/sram.js?v=8e740ec9"></script>
 <script src="sections/dram.js?v=3554e7dd"></script>
