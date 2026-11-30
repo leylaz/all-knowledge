@@ -21,6 +21,7 @@ section({
 <li><a href="#/mdp-limits">Where Store Sets Fall Short</a>: dependences between specific loop iterations, which PC-indexed sets serialize.</li>
 <li><a href="#/mdp-takeaways">Takeaways</a>: the region in six points.</li>
 <li><a href="#/mdp-ssit-design">Design Problem: Tagged vs. Larger Untagged SSIT</a>: spending extra SSIT bits on more entries or on partial tags, worked for an FP and an integer workload.</li>
+<li><a href="#/mdp-wait-design">Design Problem: Wait Bits vs. Store Sets</a>: whether a 1-bit wait table is enough on a 512-entry window, decided by how many slow stores are in flight.</li>
 </ul>`,
   practice: {
     guided: [
@@ -1424,5 +1425,189 @@ for (b = 0; b &lt; 256; b++)
 </ul>
 </details>
 <p class="refs">References:</p><ul class="refs"><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (branch-target buffers, tagged hybrid predictors) and Appendix B (TLBs)</li><li>Seznec and Michaud, "A case for (partially) TAgged GEometric history length branch prediction," JILP 2006</li><li>Fagin and Russell, "Partial resolution in branch target buffers," MICRO 1995</li><li>Intel 64 and IA-32 Architectures Optimization Reference Manual (Skylake TLB organization)</li><li>Intel Architecture Day 2021 (Golden Cove ROB size and rename width)</li></ul>`
+},
+
+{
+  id: "mdp-wait-design",
+  region: "mdep",
+  title: "Design Problem: Wait Bits vs. Store Sets",
+  noPractice: true,
+  sections: [
+    { id: "problem", label: "Problem" },
+    { id: "workload-x", label: "Workload X" },
+    { id: "workload-y", label: "Workload Y" },
+    { id: "followups", label: "Interview Follow-Ups" }
+  ],
+  body: `
+<p>A design problem built on <a href="#/mdp-early">Early Predictors</a> and <a href="#/mdp-ssit">Store Sets in Hardware</a>: is a 1-bit wait table, about 1/8 the storage of store sets, good enough on a modern wide core? The answer turns on a number the problem doesn't give: how many slow stores are in flight when a flagged load wants to issue.</p>
+
+<h3 id="sec-problem">Problem</h3>
+<p><strong>Background:</strong></p>
+<ul>
+<li><strong>Wait table (Alpha 21264 style):</strong> 1 bit per entry, indexed by load PC. A violation sets the load's bit. A load whose bit is set doesn't issue while any older store is still unissued.</li>
+<li><strong>Store sets:</strong> the SSIT and LFST from <a href="#/mdp-ssit/impl">The SSIT and LFST</a>. A load in a set waits only for the last fetched store of its set.</li>
+<li><strong>Clearing:</strong> in this problem both options clear their tables every 1,000,000 cycles, so retraining costs the same in both and drops out of the comparison. (The follow-ups revisit the 21264's much shorter interval.)</li>
+</ul>
+<p><strong>Options:</strong></p>
+<ul>
+<li><strong>Option W:</strong> 4,096-entry wait table, 1 bit per entry.</li>
+<li><strong>Option S:</strong> store sets with:
+<ul>
+<li>A 4,096-entry untagged SSIT, each entry a 7-bit SSID + valid bit.</li>
+<li>A 128-entry LFST, each entry a valid bit + 9-bit inum (enough to name any of 512 ROB entries).</li>
+</ul></li>
+</ul>
+<p><strong>Machine</strong> (Golden Cove-like, Intel Architecture Day 2021):</p>
+<ul>
+<li>512-entry ROB, 6-wide rename, 114-entry store queue.</li>
+<li>A store issues once both its address and its data are ready.</li>
+<li>Average cost of one violation: 80 cycles (refill plus discarded younger work).</li>
+</ul>
+<p><strong>Modeling assumptions:</strong></p>
+<ul>
+<li>Stores rename as a Poisson process at the program's store rate (IPC × store fraction), and slow stores are a random fraction of them.</li>
+<li>A slow store stays unissued for exactly its rename-to-issue time. A fast store issues within a few cycles.</li>
+<li>Every flagged load truly depends on a fast store a few instructions earlier, on every execution. Measure a flagged load's wait from its rename and ignore the few cycles any fast store adds, since its own producer delays it by about that much in both options.</li>
+</ul>
+<p><strong>Workloads:</strong></p>
+<ul>
+<li><strong>Workload X (FP stencil, lbm-like):</strong>
+<ul>
+<li>IPC 2.5, stores are 10% of instructions.</li>
+<li>1% of stores are slow: their data waits on an L2 hit because the prefetcher fell behind. Rename to issue: 40 cycles.</li>
+<li>Flagged-load executions (mostly reloads of spilled values) are 0.3% of instructions.</li>
+<li>The ROB rarely fills, so count a flagged load's extra wait fully as stall cycles (an upper bound).</li>
+</ul></li>
+<li><strong>Workload Y (integer, pointer-chasing, mcf/omnetpp-like):</strong>
+<ul>
+<li>IPC 0.8, stores are 12% of instructions.</li>
+<li>5% of stores are slow: an address or data operand waits on a DRAM miss. Rename to issue: 400 cycles.</li>
+<li>Flagged-load executions (mostly reads of a field written just before) are 0.8% of instructions.</li>
+<li>15% of flagged-load executions produce a value that a later load in the window uses as an address, and that later load misses to DRAM.</li>
+</ul></li>
+</ul>
+<p><strong>Decision rule:</strong> the team takes the cheaper predictor for a workload if its IPC loss against store sets is under 2%.</p>
+<p><strong>Question:</strong> which option fits each workload, and why?</p>
+
+<details class="ex"><summary>Setup notes vs. the 21264 and real systems</summary>
+<ul>
+<li>The 21264's stWait table had 1,024 entries and was cleared every 16,384 cycles (or 65,536 with a control bit), and its window held 80 instructions (Alpha 21264/EV67 hardware reference manual). The 4,096-entry, 1,000,000-cycle version here is scaled up to match Option S so that only the waiting rule differs.</li>
+<li>A flagged load waits for every older store, which is Moshovos et al.'s WAIT policy (ISCA 1997), the subject of <a href="#/mdp-metrics/window">Why Window Size Matters</a>.</li>
+<li>Stores don't really rename as a Poisson process. A DRAM miss fills the ROB and stops rename, so arrivals come in bursts. The Poisson model gets the mean right (Little's law needs no distribution) and gives a usable estimate of the spread.</li>
+<li>With split store-address and store-data µops, a load can wait for older store addresses only. The follow-ups price that variant.</li>
+</ul>
+</details>
+
+<details class="ex"><summary>Step 1: Storage and timing cost of each option</summary>
+<p>Each total is entries times bits per entry.</p>
+<div class="math chain"><span>\\(\\displaystyle B_{W} = 4{,}096\\ \\text{entries} \\times \\frac{1\\ \\text{bit}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 4{,}096\\ \\text{bits} = \\mathbf{4}\\ \\textbf{Kbit} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle B_{S} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1)\\ \\text{bits}}{1\\ \\text{entry}} + 128\\ \\text{entries} \\times \\frac{(1 + 9)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 32{,}768\\ \\text{bits} + 1{,}280\\ \\text{bits} \\)</span><span>\\(\\displaystyle = 34{,}048\\ \\text{bits} \\approx \\mathbf{33.25}\\ \\textbf{Kbit} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\frac{B_{S}}{B_{W}} = \\frac{34{,}048\\ \\text{bits}}{4{,}096\\ \\text{bits}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{8.3} \\)</span></div>
+<p>Timing and logic, not in the totals:</p>
+<ul>
+<li><strong>Option W</strong> reads one bit, indexed by PC, so the read can happen at decode. The scheduler then needs "every older store has issued", which an age-ordered store queue gives as one comparison of the oldest unissued store's position against the load's store-queue position.</li>
+<li><strong>Option S</strong> reads the SSIT, then the LFST indexed by what the SSIT returned, then has stores write the LFST. Loads and stores in the same rename group need bypassing between those reads and writes. Stores also invalidate LFST entries at issue.</li>
+</ul>
+</details>
+
+<h3 id="sec-workload-x">Workload X</h3>
+
+<details class="ex"><summary>Step 2a: How many slow stores are in flight</summary>
+<p>The question gives no count of in-flight stores. It follows from Little's law (<a href="#/math-little">Little's Law</a>): the mean number in a system is the arrival rate times the mean time spent in it. Slow stores arrive at IPC × store fraction × slow fraction, and each stays unissued for its rename-to-issue time.</p>
+<div class="math chain"><span>\\(\\displaystyle \\mu_{X} = \\frac{2.5\\ \\text{instructions}}{1\\ \\text{cycle}} \\times \\frac{0.10\\ \\text{stores}}{1\\ \\text{instruction}} \\times 0.01 \\times 40\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = \\mathbf{0.1}\\ \\textbf{slow stores} \\)</span></div>
+<p><strong>The distribution, not just the mean.</strong> Slow stores arrive as a Poisson process (a random fraction of a Poisson process is still Poisson), each stays a fixed time, and there's no limit on how many can be in flight at once. That is an M/G/∞ queue, and its occupancy at a random moment is Poisson with mean μ (<a href="#/math-dist/poisson">The Poisson Distribution</a>). So the chance that a flagged load finds at least one slow store ahead of it is:</p>
+<div class="math chain"><span>\\(\\displaystyle P_{X}(\\ge 1) = 1 - e^{-0.1} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{9.5\\%} \\)</span></div>
+<p>Every in-flight store is older than a load being renamed now, so all of them block a flagged load.</p>
+</details>
+
+<details class="ex"><summary>Step 2b: How long the slowest one holds the load</summary>
+<p><strong>One slow store.</strong> Seen at a random moment, a store that stays W cycles is equally likely to be at any point of its stay, so its remaining time is uniform on [0, W], with mean W/2.</p>
+<p><strong>n slow stores.</strong> The load waits for the last of them, the maximum of n independent uniform remaining times. The maximum is at most x only if all n are:</p>
+<div class="math chain"><span>\\(\\displaystyle P(\\max \\le x) = \\left(\\frac{x}{W}\\right)^{n} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\max] = \\int_{0}^{W} \\left(1 - \\left(\\frac{x}{W}\\right)^{n}\\right) dx \\)</span><span>\\(\\displaystyle = W - \\frac{W}{n + 1} \\)</span><span>\\(\\displaystyle = \\frac{n}{n + 1}\\, W \\)</span></div>
+<p><strong>Tiny example.</strong> With W = 40 cycles: 1 slow store gives 20 cycles, 2 give about 26.7, 3 give 30. The second store adds less than the first, and the wait creeps toward W.</p>
+<p><strong>Averaging over the Poisson count.</strong> With n Poisson with mean μ:</p>
+<div class="math chain"><span>\\(\\displaystyle E\\left[\\frac{1}{n + 1}\\right] = \\sum_{n=0}^{\\infty} \\frac{e^{-\\mu} \\mu^{n}}{n!\\,(n + 1)} \\)</span><span>\\(\\displaystyle = \\frac{e^{-\\mu}}{\\mu} \\sum_{n=0}^{\\infty} \\frac{\\mu^{n+1}}{(n + 1)!} \\)</span><span>\\(\\displaystyle = \\frac{1 - e^{-\\mu}}{\\mu} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{wait}] = W \\left(1 - E\\left[\\frac{1}{n + 1}\\right]\\right) \\)</span><span>\\(\\displaystyle = W \\left(1 - \\frac{1 - e^{-\\mu}}{\\mu}\\right) \\)</span></div>
+<p>Check the small-μ end: expanding \\(e^{-\\mu}\\) to second order gives \\(E[\\text{wait}] \\approx \\mu W / 2\\), the chance of one slow store times its mean remaining time. The large-μ end tends to W: with many slow stores in flight, a flagged load waits almost the whole miss.</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{wait}]_{X} = 40\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.1}}{0.1}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.93}\\ \\textbf{cycles} \\)</span></div>
+<p>Under Option S the flagged load waits only for its own fast producer, so this whole wait is extra.</p>
+</details>
+
+<details class="ex"><summary>Step 2c: Verdict for Workload X</summary>
+<p>Count the extra wait fully as stall cycles, as the problem allows for X:</p>
+<div class="math chain"><span>\\(\\displaystyle \\Delta\\text{CPI}_{X} \\le \\frac{0.003\\ \\text{flagged loads}}{1\\ \\text{instruction}} \\times 40\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.1}}{0.1}\\right) \\)</span><span>\\(\\displaystyle \\approx 0.0058\\ \\frac{\\text{cycles}}{\\text{instruction}} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\frac{\\Delta\\text{CPI}_{X}}{\\text{CPI}_{X}} \\le \\frac{0.003 \\times 40\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.1}}{0.1}\\right)}{1\\ \\text{cycle} / 2.5} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.45\\%} \\)</span></div>
+<ul>
+<li><strong>Option W fits.</strong> Even the upper bound is under the 2% rule, for about 1/8 of the storage and a simpler rename stage.</li>
+<li><strong>Why it's cheap:</strong> μ is 0.1, so most of the time no slow store is in flight at all. X's stores are fast because their operands come from prefetched streams.</li>
+<li><strong>Risk:</strong> for small μ the loss grows linearly with μ, so if the prefetcher falls behind 40% more often (slow fraction 1.4%) the bound reaches the 2% line.</li>
+</ul>
+</details>
+
+<h3 id="sec-workload-y">Workload Y</h3>
+
+<details class="ex"><summary>Step 3a: Slow stores in flight and the expected wait</summary>
+<div class="math chain"><span>\\(\\displaystyle \\mu_{Y} = \\frac{0.8\\ \\text{instructions}}{1\\ \\text{cycle}} \\times \\frac{0.12\\ \\text{stores}}{1\\ \\text{instruction}} \\times 0.05 \\times 400\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = \\mathbf{1.92}\\ \\textbf{slow stores} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle P_{Y}(\\ge 1) = 1 - e^{-1.92} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{85.3\\%} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{wait}]_{Y} = 400\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-1.92}}{1.92}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{222}\\ \\textbf{cycles} \\)</span></div>
+<p>μ is 19.2× X's, but the wait is about 115× X's: the miss is 10× longer, and with nearly two slow stores in flight the load waits for the later of them, not an average one.</p>
+</details>
+
+<details class="ex"><summary>Step 3b: How much of that wait the core actually pays</summary>
+<p><strong>The naive bound is impossible.</strong> Counting every waited cycle as a stall:</p>
+<div class="math chain"><span>\\(\\displaystyle \\frac{\\Delta\\text{CPI}_{Y}}{\\text{CPI}_{Y}} \\le \\frac{0.008 \\times 400\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-1.92}}{1.92}\\right)}{1\\ \\text{cycle} / 0.8} \\)</span><span>\\(\\displaystyle \\approx 142\\% \\)</span></div>
+<p>That is more than doubling the run time from 0.8% of instructions, so most of the wait must overlap with something the core is already waiting for.</p>
+<p><strong>What it overlaps with.</strong> A slow store waits on a DRAM miss that is older than it, so older than the flagged load too. Once that miss reaches the head of the ROB, rename keeps filling the ROB:</p>
+<div class="math chain"><span>\\(\\displaystyle t_{\\text{fill}} = \\frac{512\\ \\text{entries}}{6\\ \\text{entries} / 1\\ \\text{cycle}} \\)</span><span>\\(\\displaystyle \\approx 85.3\\ \\text{cycles} \\)</span></div>
+<p>That is far less than the 400-cycle miss, so the ROB fills and the core stalls on the older miss whether or not the flagged load waits. A wait that ends when that miss returns costs nothing by itself.</p>
+<p><strong>What it really costs is memory-level parallelism.</strong> If the flagged load's value is the address of a later load that misses, that miss would have overlapped with the older one. Behind the wait it starts about E[wait] later, and its whole delay shows up at retirement. That happens on 15% of flagged executions:</p>
+<div class="math chain"><span>\\(\\displaystyle \\frac{\\Delta\\text{CPI}_{Y}}{\\text{CPI}_{Y}} \\approx \\frac{0.008 \\times 0.15 \\times 400\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-1.92}}{1.92}\\right)}{1\\ \\text{cycle} / 0.8} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{21.3\\%} \\)</span></div>
+<p>This is still an estimate: it treats each serialized miss as fully exposed and ignores that some flagged loads would have been delayed by other waits anyway.</p>
+</details>
+
+<details class="ex"><summary>Step 3c: Verdict for Workload Y</summary>
+<ul>
+<li><strong>Option S fits.</strong> Even after removing the wait that hides behind the ROB stall, Option W loses about 21%, ten times the 2% limit. Store sets make each flagged load wait only for its own fast producer.</li>
+<li><strong>What flips the answer from Workload X</strong> is the product μ = store rate × slow fraction × slow latency. X's prefetched operands keep it at 0.1, and Y's pointer misses push it to 1.92. Past μ ≈ 1 a flagged load almost always finds a slow store ahead of it and waits for the latest one.</li>
+<li><strong>The cost is serialized misses, not stall cycles.</strong> The question to ask of a WAIT-style policy in a memory-bound program is how often it delays the start of a miss, not how long loads sit in the scheduler.</li>
+</ul>
+</details>
+
+<h3 id="sec-followups">Interview Follow-Ups</h3>
+
+<details class="ex"><summary>Why the 21264 got away with it</summary>
+<p><strong>Setup.</strong> Keep Workload Y's IPC, store mix, slow fraction, and flagged loads, but put it on a 1998-class machine. Assume about 120 ns of DRAM latency at the 21264's 600 MHz plus a few cycles of issue delay, so a slow store's rename to issue is 80 cycles.</p>
+<div class="math chain"><span>\\(\\displaystyle \\mu_{1998} = \\frac{0.8\\ \\text{instructions}}{1\\ \\text{cycle}} \\times \\frac{0.12\\ \\text{stores}}{1\\ \\text{instruction}} \\times 0.05 \\times 80\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = 0.384\\ \\text{slow stores} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{wait}]_{1998} = 80\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.384}}{0.384}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{13.6}\\ \\textbf{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\frac{\\Delta\\text{CPI}}{\\text{CPI}} \\le \\frac{0.008 \\times 80\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.384}}{0.384}\\right)}{1\\ \\text{cycle} / 0.8} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{8.7\\%} \\)</span></div>
+<p>With the memory-level parallelism correction of Step 3b (15% of flagged executions), that is about 1.3%. The 21264's 80-instruction window also fills in about 20 cycles at 4-wide rename, so the overlap argument holds there too.</p>
+<p>Miss latency in cycles grew 5× (80 to 400 cycles), but the expected wait grew about 16× (13.6 to 222 cycles), because μ grew with it and the load waits for the latest of more slow stores. Wait bits were a good trade for an 80-instruction window and 1998 memory latency. The memory wall and big windows made them obsolete.</p>
+</details>
+
+<details class="ex"><summary>Loads that depend only sometimes</summary>
+<p><strong>Setup.</strong> A load in Workload Y truly depends on its store on only 5% of its executions, and it executes once every 400 cycles. When it waits under Option W, it pays Step 3b's exposed cost:</p>
+<div class="math chain"><span>\\(\\displaystyle c_{\\text{wait}} = 0.15 \\times 400\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-1.92}}{1.92}\\right) \\)</span><span>\\(\\displaystyle \\approx 33.3\\ \\text{cycles} \\)</span></div>
+<p><strong>No predictor at all.</strong> It violates on 5% of executions:</p>
+<div class="math chain"><span>\\(\\displaystyle c_{\\text{none}} = 0.05 \\times 80\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = \\mathbf{4}\\ \\textbf{cycles per execution} \\)</span></div>
+<p><strong>Option W with clear interval T.</strong> After a clear the load runs free until its first conflict, on average 1 / 0.05 = 20 executions (the 20th one violates), and then waits on every execution until the next clear.</p>
+<div class="math chain"><span>\\(\\displaystyle c_{W}(T) = \\frac{80\\ \\text{cycles} + \\left(\\frac{T}{400\\ \\text{cycles}} - \\frac{1}{0.05}\\right) \\times 33.3\\ \\text{cycles}}{T / 400\\ \\text{cycles}} \\)</span></div>
+<ul>
+<li>T = 1,000,000 cycles (this problem): 2,500 executions per interval, about <strong>33.1 cycles per execution</strong>.</li>
+<li>T = 16,384 cycles (the 21264): 40.96 executions per interval, about <strong>19.0 cycles per execution</strong>. This slightly understates the cost, since 0.95<sup>41</sup> ≈ 12% of intervals end before the first conflict and the 20-execution average assumes the interval is long.</li>
+</ul>
+<p>A 1-bit table can't say "sometimes". Once set, the bit makes this load wait every time, which costs 8× more than never predicting. The 21264's short clear interval was the patch: it lets such a load speculate for about half of each interval. It still loses to no prediction for this load, and it makes every always-dependent load violate again every 16,384 cycles.</p>
+<p><strong>Option S</strong> also makes this load wait on every execution, but only for its own fast store, which costs a few cycles. Store sets survive "sometimes" because naming the store keeps the false dependence cheap.</p>
+</details>
+
+<details class="ex"><summary>Waiting only for store addresses</summary>
+<p><strong>Mechanism.</strong> With split store-address (STA) and store-data (STD) µops, a flagged load can wait only until every older store's address is known. It then checks the store queue and either forwards, waits for the one matching store's data, or reads the cache. Only stores whose <em>address</em> waits on a miss now block it.</p>
+<p><strong>Setup.</strong> In Workload Y, 2% of stores (not 5%) have an address that waits on a DRAM miss. The rest is unchanged.</p>
+<div class="math chain"><span>\\(\\displaystyle \\mu_{\\text{STA}} = \\frac{0.8\\ \\text{instructions}}{1\\ \\text{cycle}} \\times \\frac{0.12\\ \\text{stores}}{1\\ \\text{instruction}} \\times 0.02 \\times 400\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = 0.768\\ \\text{slow stores} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{wait}]_{\\text{STA}} = 400\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.768}}{0.768}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{121}\\ \\textbf{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\frac{\\Delta\\text{CPI}}{\\text{CPI}} \\approx \\frac{0.008 \\times 0.15 \\times 400\\ \\text{cycles} \\times \\left(1 - \\frac{1 - e^{-0.768}}{0.768}\\right)}{1\\ \\text{cycle} / 0.8} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{11.6\\%} \\)</span></div>
+<p>Splitting the store nearly halves the loss but leaves it at almost 6× the limit. In pointer-chasing code, store addresses themselves come from missing loads (<code>p-&gt;next-&gt;field = v</code>), so the address-only wait is still long. It helps Workload X more in relative terms, since prefetch-late stores there are late on data, not address.</p>
+</details>
+<p class="refs">References:</p><ul class="refs"><li>Compaq, Alpha 21264/EV67 Microprocessor Hardware Reference Manual (stWait table)</li><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Moshovos, Breach, Vijaykumar, and Sohi, "Dynamic Speculation and Synchronization of Data Dependences," ISCA 1997</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (dynamic scheduling and memory disambiguation)</li><li>Intel Architecture Day 2021 (Golden Cove ROB, rename width, and store queue size)</li></ul>`
 }
 ]);
