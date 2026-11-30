@@ -23,6 +23,7 @@ section({
 <li><a href="#/mdp-ssit-design">Design Problem: Tagged vs. Larger Untagged SSIT</a>: spending extra SSIT bits on more entries or on partial tags, worked for an FP and an integer workload.</li>
 <li><a href="#/mdp-wait-design">Design Problem: Wait Bits vs. Store Sets</a>: whether a 1-bit wait table is enough on a 512-entry window, decided by how many slow stores are in flight.</li>
 <li><a href="#/mdp-distance-design">Design Problem: Store Sets vs. Store Distance</a>: naming the producer by PC or by how many stores back, worked for a fixed-distance and a branchy loop.</li>
+<li><a href="#/mdp-smt-design">Design Problem: Sharing an SSIT Between SMT Threads</a>: shared, partitioned, or thread-tagged, for forked workers and for unrelated programs.</li>
 </ul>`,
   practice: {
     guided: [
@@ -1799,5 +1800,192 @@ for (b = 0; b &lt; 256; b++)
 <p>in the worst case, against 3 indexed reads. That is the real reason to want exact instances: store sets can only schedule, while distance can also forward. The price is the Workload Y failure, which then costs a wrong forwarded value and a replay instead of only a violation.</p>
 </details>
 <p class="refs">References:</p><ul class="refs"><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Sha, Martin, and Roth, "NoSQ: Store-Load Communication without a Store Queue," MICRO 2006</li><li>Subramaniam and Loh, "Store Vectors for Scalable Memory Dependence Prediction and Scheduling," HPCA 2006</li><li>Moshovos, Breach, Vijaykumar, and Sohi, "Dynamic Speculation and Synchronization of Data Dependences," ISCA 1997</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (memory disambiguation)</li><li>Intel Architecture Day 2021 (Golden Cove store queue and load ports)</li></ul>`
+},
+{
+  id: "mdp-smt-design",
+  region: "mdep",
+  title: "Design Problem: Sharing an SSIT Between SMT Threads",
+  noPractice: true,
+  sections: [
+    { id: "problem", label: "Problem" },
+    { id: "pair-1", label: "Pair 1: Forked Workers" },
+    { id: "pair-2", label: "Pair 2: Unrelated Programs" },
+    { id: "followups", label: "Interview Follow-Ups" }
+  ],
+  body: `
+<p>A design problem built on <a href="#/mdp-ssit-design">Tagged vs. Larger Untagged SSIT</a>: two SMT threads share one core's SSIT. Should they share it, split it, or tag entries with the thread ID? The problem never says whether the two threads' code sits at the same addresses, and that one fact decides it.</p>
+
+<h3 id="sec-problem">Problem</h3>
+<p><strong>Background:</strong></p>
+<ul>
+<li><strong>Store sets:</strong> the SSIT and LFST from <a href="#/mdp-ssit/impl">The SSIT and LFST</a>, with the four assignment rules from <a href="#/mdp-ssit/assignment">Store Set Assignment and Merging</a>.</li>
+<li><strong>Untagged aliasing:</strong> a PC that reads an entry trained by other PCs uses that SSID and waits on that set's stores, without ever violating.</li>
+<li><strong>Overwrite on a tag mismatch:</strong> in a tagged SSIT, a violation writes the SSID and the violator's tag, evicting whatever was there. Two PCs that both need one entry can evict each other forever (<a href="#/mdp-ssit-design/overwrite">The Overwrite Failure</a>).</li>
+<li><strong>SMT-2 core:</strong> two hardware threads. In every option the LFST is per thread (128 entries each), so a load only ever waits on its own thread's stores.</li>
+</ul>
+<p><strong>Options</strong> (all with 7-bit SSID + valid bit per entry, all cleared every 1,000,000 cycles):</p>
+<ul>
+<li><strong>Option S (shared):</strong> one 4,096-entry untagged SSIT, indexed by PC bits [13:2], used by both threads.</li>
+<li><strong>Option P (partitioned):</strong> two 2,048-entry halves, indexed by thread ID and PC bits [12:2].</li>
+<li><strong>Option T (thread tag):</strong> 4,096 entries indexed by PC bits [13:2], each with a 1-bit thread-ID tag. A thread-ID mismatch reads as "no set." A violation overwrites the entries of both the load and the store with the violator's SSID and thread ID.</li>
+</ul>
+<p><strong>Both pairs:</strong></p>
+<ul>
+<li>Each thread runs at IPC 1.0, so 1,000 instructions of a thread take about 1,000 cycles.</li>
+<li>Memory operations are 40% of instructions in both programs, spread evenly over each program's hot static memory PCs.</li>
+<li>Each true store-load pair has its own load PC and store PC, and it conflicts on every execution.</li>
+<li>An aliased PC costs 3 cycles per execution on average (it finds a store of its borrowed set in flight on 25% of executions and then waits 12 cycles).</li>
+<li>A violation costs 80 cycles.</li>
+<li>Hot code is scattered over large binaries, so the index bits of different hot PCs look uniform and independent, except where two threads run the same code at the same addresses.</li>
+<li>When both threads use one entry, their executions of it interleave in random order.</li>
+</ul>
+<p><strong>Pair 1:</strong> two worker processes of a web server, both forked from one master process after it started the server binary. They run the same request-handling code. Each has 2,000 hot memory PCs and 120 true pairs.</p>
+<p><strong>Pair 2:</strong></p>
+<ul>
+<li><strong>Thread 0:</strong> one worker of that web server (2,000 hot memory PCs, 120 true pairs).</li>
+<li><strong>Thread 1:</strong> a compression job, started separately, built position-independent and loaded with ASLR. It has 600 hot memory PCs and 20 true pairs.</li>
+</ul>
+<p><strong>Question:</strong> which option fits each pair, and which one should ship if the same core must run both?</p>
+
+<details class="ex"><summary>Setup notes vs. real systems</summary>
+<ul>
+<li>Vendors don't publish how their memory dependence predictors are shared between SMT threads, so these options are illustrative, not a description of a shipping core.</li>
+<li>Linux applies ASLR when a program is loaded (exec), not at fork. A forked child keeps its parent's address space layout, including where the code is.</li>
+<li>The per-thread LFST is a given here. The follow-ups explain why a shared LFST would be wrong in every option.</li>
+<li>The 3-cycle aliasing cost and the 80-cycle violation cost are averages. The comparison only needs them to be the same across options.</li>
+</ul>
+</details>
+
+<details class="ex"><summary>Step 1: Storage and per-PC execution rates</summary>
+<div class="math chain"><span>\\(\\displaystyle B_{S} = B_{P} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 32{,}768\\ \\text{bits} = \\mathbf{32}\\ \\textbf{Kbit} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle B_{T} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1 + 1)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 36{,}864\\ \\text{bits} = \\mathbf{36}\\ \\textbf{Kbit} \\)</span></div>
+<p><strong>How often each hot PC runs.</strong> The problem gives a memory-op fraction, not per-PC frequencies. With memory ops spread evenly over the hot PCs:</p>
+<div class="math chain"><span>\\(\\displaystyle r_{\\text{server}} = \\frac{400\\ \\text{memory ops}}{1{,}000\\ \\text{instructions}} \\times \\frac{1}{2{,}000\\ \\text{PCs}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{0.2}\\ \\textbf{executions}}{\\mathbf{1{,}000}\\ \\textbf{instructions}}\\ \\text{per PC} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle r_{\\text{zip}} = \\frac{400\\ \\text{memory ops}}{1{,}000\\ \\text{instructions}} \\times \\frac{1}{600\\ \\text{PCs}} \\)</span><span>\\(\\displaystyle \\approx \\frac{\\mathbf{0.667}\\ \\textbf{executions}}{\\mathbf{1{,}000}\\ \\textbf{instructions}}\\ \\text{per PC} \\)</span></div>
+<p>The compressor's hot PCs each run about 3.3× as often, because the same memory traffic is spread over fewer PCs.</p>
+<p><strong>Trained and untrained PCs.</strong> The server has 120 pairs × 2 = 240 trained PCs and 2,000 − 240 = 1,760 untrained ones. The compressor has 40 trained and 560 untrained.</p>
+</details>
+
+<h3 id="sec-pair-1">Pair 1: Forked Workers</h3>
+
+<details class="ex"><summary>Step 2a: Where the two threads' PCs land</summary>
+<p>fork copies the parent's address space, so both workers' code sits at the same virtual addresses. Thread 0's PC for a given instruction equals thread 1's, so <strong>both threads index the same entry for the same instruction</strong>. That changes each option completely:</p>
+<ul>
+<li><strong>Option S:</strong> the table holds one copy of the 240 trained PCs, used by both threads. When thread 1 reads an SSID that thread 0 trained, it then reads its own LFST and waits on its own copy of the same store. The sharing is exactly right, and each pair trains once for both threads.</li>
+<li><strong>Option P:</strong> each thread trains its own copy in half the entries.</li>
+<li><strong>Option T:</strong> every trained instruction needs one entry under two different tags.</li>
+</ul>
+</details>
+
+<details class="ex"><summary>Step 2b: Options S and P</summary>
+<p>Each untrained PC aliases if it lands on an entry holding any of the 240 trained PCs (the complement form from <a href="#/mdp-ssit-design/workload-y">Workload Y</a> of the earlier design problem):</p>
+<div class="math chain"><span>\\(\\displaystyle A_{S} = 1{,}760\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{240}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{100.2}\\ \\textbf{aliased PCs per thread} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle A_{P} = 1{,}760\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{2{,}047}{2{,}048}\\right)^{240}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{194.7}\\ \\textbf{aliased PCs per thread} \\)</span></div>
+<p>Cost per thread, in cycles per 1,000 instructions:</p>
+<div class="math chain"><span>\\(\\displaystyle C_{S} = 100.2\\ \\text{PCs} \\times \\frac{0.2\\ \\text{executions}}{1{,}000\\ \\text{instructions}} \\times \\frac{3\\ \\text{cycles}}{1\\ \\text{execution}} \\)</span><span>\\(\\displaystyle \\approx \\frac{\\mathbf{60.1}\\ \\textbf{cycles}}{\\mathbf{1{,}000}\\ \\textbf{instructions}} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle C_{P} = 194.7\\ \\text{PCs} \\times \\frac{0.2\\ \\text{executions}}{1{,}000\\ \\text{instructions}} \\times \\frac{3\\ \\text{cycles}}{1\\ \\text{execution}} \\)</span><span>\\(\\displaystyle \\approx \\frac{\\mathbf{116.8}\\ \\textbf{cycles}}{\\mathbf{1{,}000}\\ \\textbf{instructions}} \\)</span></div>
+<p><strong>Retraining after each clear.</strong> Option S trains each of the 120 pairs once, in whichever thread hits it first, about 60 violations per thread. Option P trains each pair in both halves, 120 per thread. Over the 1,000,000-cycle interval (1,000,000 instructions at IPC 1.0):</p>
+<div class="math chain"><span>\\(\\displaystyle R_{S} = \\frac{60\\ \\text{violations} \\times 80\\ \\text{cycles}}{1{,}000{,}000\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle = \\frac{4.8\\ \\text{cycles}}{1{,}000\\ \\text{instructions}} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle R_{P} = \\frac{120\\ \\text{violations} \\times 80\\ \\text{cycles}}{1{,}000{,}000\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle = \\frac{9.6\\ \\text{cycles}}{1{,}000\\ \\text{instructions}} \\)</span></div>
+<p>Option S: about 64.9 cycles per 1,000 instructions (6.5% at IPC 1.0). Option P: about 126.4 (12.6%). Splitting the table doubles both the aliasing and the training, and buys nothing, since the threads had nothing to protect from each other.</p>
+</details>
+
+<details class="ex"><summary>Step 2c: Option T ping-pongs on every trained entry</summary>
+<p><strong>What the tag holds.</strong> A thread that finds its own tag hits and leaves the entry alone. A thread that finds the other tag reads "no set," violates (its pair conflicts every time), and writes its own tag. Either way, after an execution the tag belongs to the thread that ran it last. So a thread violates exactly when the previous execution of that instruction was by the other thread.</p>
+<p>Both workers run each instruction at the same rate, in random order, so the previous execution was by the other thread half the time. That holds for all 120 pairs (the load's and the store's entries flip together, so count one violation per pair execution):</p>
+<div class="math chain"><span>\\(\\displaystyle V_{T} = 120\\ \\text{pairs} \\times \\frac{0.2\\ \\text{executions}}{1{,}000\\ \\text{instructions}} \\times \\frac{1}{2} \\)</span><span>\\(\\displaystyle = \\frac{12\\ \\text{violations}}{1{,}000\\ \\text{instructions}} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle C_{T} = \\frac{12\\ \\text{violations}}{1{,}000\\ \\text{instructions}} \\times \\frac{80\\ \\text{cycles}}{1\\ \\text{violation}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{960}\\ \\textbf{cycles}}{\\mathbf{1{,}000}\\ \\textbf{instructions}} \\)</span></div>
+<p>That nearly doubles each thread's run time. Compare 0.06 violations per 1,000 instructions for training under Option S (60 per 1,000,000), so Option T has 200× the violations. Cyclic clearing can't help, since the ping-pong re-forms within one execution of each pair.</p>
+</details>
+
+<details class="ex"><summary>Step 2d: Verdict for Pair 1</summary>
+<div class="tbl"><table>
+<tr><th>Option</th><th>Cycles per 1,000 instructions, each thread</th><th>Why</th></tr>
+<tr><td>S (shared)</td><td>~64.9</td><td>One copy of the training, used correctly by both threads</td></tr>
+<tr><td>P (partitioned)</td><td>~126.4</td><td>Half the entries per thread, every pair trained twice</td></tr>
+<tr><td>T (thread tag)</td><td>~960 + aliasing</td><td>Every trained entry ping-pongs</td></tr>
+</table></div>
+<ul>
+<li><strong>Option S fits.</strong> Same code at the same addresses means sharing is pure gain.</li>
+<li><strong>Option T is the trap.</strong> A thread tag looks like a free improvement over sharing (1 bit per entry), but it turns the best case for sharing into the worst case for overwriting: <em>every</em> trained entry is contested, not a few random ones.</li>
+</ul>
+</details>
+
+<h3 id="sec-pair-2">Pair 2: Unrelated Programs</h3>
+
+<details class="ex"><summary>Step 3a: Aliasing per thread in each option</summary>
+<p>The two programs were loaded separately with ASLR, so their PCs are unrelated and the uniform model applies across threads. 240 + 40 = 280 trained PCs in total.</p>
+<p><strong>Option S:</strong> every untrained PC sees all 280 trained PCs.</p>
+<div class="math chain"><span>\\(\\displaystyle A_{S,0} = 1{,}760\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{280}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{116.3}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle A_{S,1} = 560\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{280}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{37.0}\\ \\textbf{PCs} \\)</span></div>
+<p><strong>Option T:</strong> a PC matches only its own thread's entries.</p>
+<div class="math chain"><span>\\(\\displaystyle A_{T,0} = 1{,}760\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{240}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{100.2}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle A_{T,1} = 560\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{4{,}095}{4{,}096}\\right)^{40}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{5.4}\\ \\textbf{PCs} \\)</span></div>
+<p><strong>Option P:</strong> each thread alone in 2,048 entries.</p>
+<div class="math chain"><span>\\(\\displaystyle A_{P,0} = 1{,}760\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{2{,}047}{2{,}048}\\right)^{240}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{194.7}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle A_{P,1} = 560\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{2{,}047}{2{,}048}\\right)^{40}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{10.8}\\ \\textbf{PCs} \\)</span></div>
+<p><strong>Who pays.</strong> Sharing hurts the small program most: the compressor goes from 5.4 aliased PCs on its own (Option T) to 37.0, flooded by the server's 240 trained entries. Partitioning hurts the big program most: the server goes from 100.2 to 194.7, squeezed into half the table while the compressor's 40 trained PCs barely use their half.</p>
+</details>
+
+<details class="ex"><summary>Step 3b: Cross-thread collisions between trained PCs</summary>
+<p>Each of the 240 × 40 cross-thread pairs of trained PCs shares an entry with probability 1/4,096:</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{cross pairs}] = \\frac{240\\ \\text{PCs} \\times 40\\ \\text{PCs}}{4{,}096\\ \\text{entries}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{2.34}\\ \\textbf{pairs} \\)</span></div>
+<ul>
+<li><strong>Option S:</strong> they merge into shared sets and converge, a few more false dependences.</li>
+<li><strong>Option P:</strong> they can't happen.</li>
+<li><strong>Option T:</strong> each one ping-pongs.</li>
+</ul>
+<p><strong>Ping-pong rate when the rates differ.</strong> As in Step 2c, a thread violates when the previous execution of the entry was by the other thread. With the two execution streams merged in random order, the chance that the previous one came from the other thread is that thread's share of the rate. Thread 0's violations per 1,000 instructions, at equal IPC:</p>
+<div class="math chain"><span>\\(\\displaystyle v_{0} = r_{\\text{server}} \\times \\frac{r_{\\text{zip}}}{r_{\\text{server}} + r_{\\text{zip}}} \\)</span><span>\\(\\displaystyle = \\frac{0.2\\ \\text{executions}}{1{,}000\\ \\text{instructions}} \\times \\frac{400/600}{400/2{,}000 + 400/600} \\)</span><span>\\(\\displaystyle \\approx \\frac{0.154\\ \\text{violations}}{1{,}000\\ \\text{instructions}} \\)</span></div>
+<p>Thread 1's is the same product with the roles swapped, so the same number: each thread pays \\(r_{0} r_{1} / (r_{0} + r_{1})\\). Per thread, over all colliding pairs:</p>
+<div class="math chain"><span>\\(\\displaystyle C_{\\text{pp}} = \\frac{240 \\times 40}{4{,}096}\\ \\text{pairs} \\times \\frac{0.2 \\times \\frac{400/600}{400/2{,}000 + 400/600}\\ \\text{violations}}{1{,}000\\ \\text{instructions}} \\times 80\\ \\text{cycles} \\)</span><span>\\(\\displaystyle \\approx \\frac{\\mathbf{28.8}\\ \\textbf{cycles}}{\\mathbf{1{,}000}\\ \\textbf{instructions}} \\)</span></div>
+</details>
+
+<details class="ex"><summary>Step 3c: Verdict for Pair 2</summary>
+<p>Aliasing cost is aliased PCs × the thread's per-PC rate × 3 cycles. Retraining is the same in every option (no training is shared between different programs), so it drops out.</p>
+<div class="tbl"><table>
+<tr><th>Option</th><th>Thread 0 (server)</th><th>Thread 1 (compressor)</th><th>Sum</th></tr>
+<tr><td>S (shared)</td><td>116.3 × 0.2 × 3 ≈ 69.8</td><td>37.0 × 0.667 × 3 ≈ 74.0</td><td>~143.8</td></tr>
+<tr><td>T (thread tag)</td><td>100.2 × 0.2 × 3 + 28.8 ≈ 89.0</td><td>5.4 × 0.667 × 3 + 28.8 ≈ 39.7</td><td>~128.7</td></tr>
+<tr><td>P (partitioned)</td><td>194.7 × 0.2 × 3 ≈ 116.8</td><td>10.8 × 0.667 × 3 ≈ 21.7</td><td>~138.5</td></tr>
+</table></div>
+<p>All in cycles per 1,000 instructions of that thread.</p>
+<ul>
+<li><strong>Performance barely separates them.</strong> The sums differ by at most 15.1 cycles per 1,000 instructions, under 1% of each thread's time on average. Option T is narrowly ahead.</li>
+<li><strong>Option T's lead rests on a random count.</strong> The number of colliding pairs is roughly Poisson with mean 2.34, so P(none) = e<sup>−2.34</sup> ≈ 9.6%. Each pair costs each thread about 12.3 cycles per 1,000 instructions, so with 3 pairs Option T's sum (about 144.8) already passes Option S's. About 42% of ASLR layouts get 3 or more.</li>
+<li><strong>The options split the pain differently.</strong> S taxes the compressor, P taxes the server, and T is the only one that taxes both with violations.</li>
+</ul>
+<p><strong>If one design must run both pairs, ship Option S.</strong> It is far ahead on Pair 1 and within about 1% per thread on Pair 2. Option T is a few percent better on Pair 2 at best (with no colliding pairs), and nearly halves the speed of Pair 1. Whether code is shared at the same address isn't something the SSIT can see, so pick the option that is safe either way.</p>
+</details>
+
+<h3 id="sec-followups">Interview Follow-Ups</h3>
+
+<details class="ex"><summary>Why the LFST must be per thread</summary>
+<p>Suppose the LFST were shared. A load from thread 1 reads LFST[SSID] and finds the inum of a store from thread 0, then waits for it.</p>
+<ul>
+<li><strong>The wait is always false.</strong> Store sets order a load against older stores <em>of its own thread</em>. Ordering between threads is a memory consistency question, handled by coherence and by the load queue checking invalidations, not by intra-thread disambiguation. No violation in thread 1 can ever be fixed by waiting on a thread 0 store.</li>
+<li><strong>The inum is meaningless.</strong> It names a slot in thread 0's part of the ROB, so the wakeup logic would have to cross threads just to deliver a wrong answer.</li>
+<li><strong>In Pair 1 it is constant.</strong> Both threads use the same SSIDs for the same instructions, so loads in thread 1 would routinely find thread 0's in-flight copy of their own producer store.</li>
+</ul>
+<p>A per-thread LFST costs 2 × 128 entries × 10 bits = 2,560 bits instead of 1,280. That is small next to the SSIT, and it is what makes Option S's sharing work in Pair 1.</p>
+</details>
+
+<details class="ex"><summary>When the threads must be isolated</summary>
+<p>A shared SSIT lets one process change which loads another process's loads wait on (by training entries), and observe the other's training through its own timing. Branch predictors raised the same concern for SMT, which is why Intel added STIBP (Single Thread Indirect Branch Predictors), a mode that keeps a sibling thread from controlling indirect branch predictions. A memory dependence predictor can't redirect control flow the way a branch target can, but it is still shared state across a security boundary.</p>
+<ul>
+<li><strong>Option P</strong> is the only one that isolates: neither thread can read or write the other's half.</li>
+<li><strong>Option T</strong> doesn't. Thread 0 can't read thread 1's SSIDs, but it can evict them, and thread 1's timing shows which were evicted, the same way Prime+Probe works on a shared cache.</li>
+</ul>
+<p><strong>A design that covers all three cases:</strong> Option S by default, with an OS-controlled mode bit that turns the top index bit into the thread ID (Option P) when the siblings are in different security domains. It costs a 2:1 mux on one index bit. Pair 1's forked workers belong to one service and can stay shared. Pair 2 would usually be isolated, and Step 3c shows that costs nothing there: Option P's sum is 138.5 cycles per 1,000 instructions against Option S's 143.8.</p>
+</details>
+
+<details class="ex"><summary>Doubling the shared table instead</summary>
+<p><strong>Mechanism.</strong> An 8,192-entry shared untagged SSIT, 64 Kbit. For Pair 2:</p>
+<div class="math chain"><span>\\(\\displaystyle A_{8\\text{K},0} = 1{,}760\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{8{,}191}{8{,}192}\\right)^{280}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{59.1}\\ \\textbf{PCs} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle A_{8\\text{K},1} = 560\\ \\text{PCs} \\times \\left(1 - \\left(\\frac{8{,}191}{8{,}192}\\right)^{280}\\right) \\)</span><span>\\(\\displaystyle \\approx \\mathbf{18.8}\\ \\textbf{PCs} \\)</span></div>
+<p>That is about 35.5 cycles per 1,000 instructions for the server and 37.6 for the compressor, a sum of about 73.1, roughly half of any 4,096-entry option. In Pair 1 the server's 1,760 untrained PCs against 240 trained ones in 8,192 entries give about 50.8 aliased PCs, half of Option S.</p>
+<p>So doubling the table beats every way of dividing 4,096 entries, in both pairs, at twice the bits. The three 4,096-entry options only move aliasing between threads. More entries are the only thing here that removes it. The question for the design team is whether 32 Kbit more is worth about 3.5% of each thread's time on average (Pair 2's sum drops from 143.8 to 73.1 cycles per 1,000 instructions), and that comparison is the one from <a href="#/mdp-ssit-design">Tagged vs. Larger Untagged SSIT</a>.</p>
+</details>
+<p class="refs">References:</p><ul class="refs"><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (multithreading and SMT)</li><li>Intel, "Single Thread Indirect Branch Predictors" (STIBP), speculative execution side channel mitigations</li><li>Linux fork(2) and execve(2) manual pages (address space after fork, layout set at exec)</li></ul>`
 }
 ]);
