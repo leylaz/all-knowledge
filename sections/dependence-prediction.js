@@ -22,6 +22,7 @@ section({
 <li><a href="#/mdp-takeaways">Takeaways</a>: the region in six points.</li>
 <li><a href="#/mdp-ssit-design">Design Problem: Tagged vs. Larger Untagged SSIT</a>: spending extra SSIT bits on more entries or on partial tags, worked for an FP and an integer workload.</li>
 <li><a href="#/mdp-wait-design">Design Problem: Wait Bits vs. Store Sets</a>: whether a 1-bit wait table is enough on a 512-entry window, decided by how many slow stores are in flight.</li>
+<li><a href="#/mdp-distance-design">Design Problem: Store Sets vs. Store Distance</a>: naming the producer by PC or by how many stores back, worked for a fixed-distance and a branchy loop.</li>
 </ul>`,
   practice: {
     guided: [
@@ -1609,5 +1610,194 @@ for (b = 0; b &lt; 256; b++)
 <p>Splitting the store nearly halves the loss but leaves it at almost 6× the limit. In pointer-chasing code, store addresses themselves come from missing loads (<code>p-&gt;next-&gt;field = v</code>), so the address-only wait is still long. It helps Workload X more in relative terms, since prefetch-late stores there are late on data, not address.</p>
 </details>
 <p class="refs">References:</p><ul class="refs"><li>Compaq, Alpha 21264/EV67 Microprocessor Hardware Reference Manual (stWait table)</li><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Moshovos, Breach, Vijaykumar, and Sohi, "Dynamic Speculation and Synchronization of Data Dependences," ISCA 1997</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (dynamic scheduling and memory disambiguation)</li><li>Intel Architecture Day 2021 (Golden Cove ROB, rename width, and store queue size)</li></ul>`
+},
+{
+  id: "mdp-distance-design",
+  region: "mdep",
+  title: "Design Problem: Store Sets vs. Store Distance",
+  noPractice: true,
+  sections: [
+    { id: "problem", label: "Problem" },
+    { id: "workload-x", label: "Workload X" },
+    { id: "workload-y", label: "Workload Y" },
+    { id: "followups", label: "Interview Follow-Ups" }
+  ],
+  body: `
+<p>A design problem built on <a href="#/mdp-limits">Where Store Sets Fall Short</a>: for the same storage, predict a load's producer by <em>which static store</em> it is (store sets) or by <em>how many stores back</em> it is (store distance). Each wins one of two loops, and the reader has to work out from the code which property each loop has.</p>
+
+<h3 id="sec-problem">Problem</h3>
+<p><strong>Background:</strong></p>
+<ul>
+<li><strong>Store sets:</strong> the SSIT and LFST from <a href="#/mdp-ssit/impl">The SSIT and LFST</a>. A load waits for the last fetched store of its set, and stores within a set issue in order.</li>
+<li><strong>Store distance:</strong> every store gets a store sequence number (SSN) at rename. A table indexed by load PC holds a valid bit and a distance d. A load with a valid entry waits only for the d-th youngest store older than it: d = 1 is the store just before it in program order, d = 2 the one before that, and so on. The store queue is a circular buffer, so the SSN picks the entry directly.</li>
+<li><strong>Store-distance training:</strong> on a violation, the table writes the distance of the store the load conflicted with. Nothing else updates it.</li>
+</ul>
+<p><strong>Options:</strong></p>
+<ul>
+<li><strong>Option S:</strong> 4,096-entry untagged SSIT (7-bit SSID + valid bit) and 128-entry LFST (valid bit + 9-bit inum).</li>
+<li><strong>Option D:</strong> 4,096-entry untagged distance table, each entry a valid bit + 7-bit distance (up to 127, more than the 114-entry store queue).</li>
+</ul>
+<p><strong>Machine and timing:</strong></p>
+<ul>
+<li>L1 load-to-use: 5 cycles. Store-to-load forwarding has the same latency.</li>
+<li>FP fused multiply-add: 4 cycles. Integer add: 1 cycle.</li>
+<li>A store issues once its data is ready. A load that waits for a store issues 1 cycle after that store issues.</li>
+<li>A load that doesn't wait for its producer store issues before it and violates (its address is always ready early).</li>
+<li>A violation adds 80 cycles (refill plus discarded younger work) on top of the loop's normal time per iteration.</li>
+<li>The branch predictor predicts every branch in both loops perfectly.</li>
+<li>Both predictors have already seen each loop's first violation.</li>
+</ul>
+<p><strong>Workload X (multichannel audio):</strong> a one-pole filter over 4 interleaved channels. <code>y</code> and <code>out</code> may alias, so the compiler keeps <code>y[i - 4]</code> in memory.</p>
+<pre><code>void iir4(float *y, float *out, const float *x, float a, float g, int n)
+{
+    for (int i = 4; i &lt; n; i++) {
+        y[i] = a * y[i - 4] + x[i];   /* load y[i-4], FMA, store y[i] */
+        out[i] = g * y[i];            /* store out[i] */
+    }
+}</code></pre>
+<ul>
+<li>Front end and ports allow at most 0.8 iterations per cycle.</li>
+<li>This loop takes 45% of Workload X's cycles under Option S. The choice doesn't affect the rest.</li>
+</ul>
+<p><strong>Workload Y (image converter):</strong> drops the alpha byte of RGBA pixels and counts bytes processed. <code>dst</code> is a byte pointer, which may alias anything, so <code>st-&gt;bytes</code> is reloaded on every iteration.</p>
+<pre><code>void rgba_to_rgb(const uint8_t *px, uint8_t *dst, int n, struct stats *st)
+{
+    int j = 0;
+    for (int i = 0; i &lt; n; i++) {
+        if ((i &amp; 3) != 3)                  /* R, G, B: keep; alpha: skip */
+            dst[j++] = gamma_lut[px[i]];   /* store A */
+        st-&gt;bytes++;                       /* load L, add, store C */
+    }
+}</code></pre>
+<ul>
+<li>Store A's data comes from two L1 loads that don't depend on the counter, so each A store issues long before the counter's chain reaches it.</li>
+<li>Front end and ports allow well over 1 iteration per 7 cycles, so only the counter's chain and violations limit the loop.</li>
+<li>Loops of this shape take 30% of Workload Y's cycles under Option S. The choice doesn't affect the rest.</li>
+</ul>
+<p><strong>Question:</strong> which option fits each workload, and why?</p>
+
+<details class="ex"><summary>Setup notes vs. the literature and real systems</summary>
+<ul>
+<li>Distance prediction is the idea behind NoSQ (Sha, Martin, and Roth, MICRO 2006), which uses store sequence numbers to name the producing store and forward from it without an associative store-queue search. Store Vectors (Subramaniam and Loh, HPCA 2006) is another way to name the stores a load must wait for. Both are more elaborate than Option D.</li>
+<li>Moshovos et al. (ISCA 1997) already named a dependence by its store-load pair plus the distance between instances, as <a href="#/mdp-limits/applu">Where Store Sets Fall Short</a> describes.</li>
+<li>"A load that doesn't wait for its producer violates" is conservative for Option D. If the producer happened to issue first, the load would get the right value. Here it never does, since the counter's chain makes each store C late.</li>
+<li>Option D has no in-order store chain. Under Option S, waiting for the last store of a set also covers every older store of that set, since they issue in order.</li>
+</ul>
+</details>
+
+<details class="ex"><summary>Step 1: Storage cost of each option</summary>
+<div class="math chain"><span>\\(\\displaystyle B_{S} = 4{,}096\\ \\text{entries} \\times \\frac{(7 + 1)\\ \\text{bits}}{1\\ \\text{entry}} + 128\\ \\text{entries} \\times \\frac{(1 + 9)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 34{,}048\\ \\text{bits} \\approx \\mathbf{33.25}\\ \\textbf{Kbit} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle B_{D} = 4{,}096\\ \\text{entries} \\times \\frac{(1 + 7)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 32{,}768\\ \\text{bits} = \\mathbf{32}\\ \\textbf{Kbit} \\)</span></div>
+<p>The storage is nearly equal, so the decision rests on behavior. Logic not in the totals:</p>
+<ul>
+<li><strong>Option D</strong> needs an SSN counter at rename, and each load carries the SSN of its youngest older store. It needs no LFST and no store-to-store chaining.</li>
+<li><strong>Option S</strong> needs the LFST read and write at rename and the in-order chain between stores of a set.</li>
+</ul>
+</details>
+
+<h3 id="sec-workload-x">Workload X</h3>
+
+<details class="ex"><summary>Step 2a: The producer's distance in stores</summary>
+<p>The load of <code>y[i - 4]</code> in iteration i reads the value stored to <code>y[i - 4]</code> in iteration i − 4. The problem gives iteration distance, but Option D counts <em>stores</em>. Each iteration stores <code>y[i]</code> and then <code>out[i]</code>, so counting back from the load in iteration i:</p>
+<div class="tbl"><table>
+<tr><th>Distance d</th><th>Store</th></tr>
+<tr><td>1</td><td>out[i − 1]</td></tr>
+<tr><td>2</td><td>y[i − 1]</td></tr>
+<tr><td>3</td><td>out[i − 2]</td></tr>
+<tr><td>4</td><td>y[i − 2]</td></tr>
+<tr><td>5</td><td>out[i − 3]</td></tr>
+<tr><td>6</td><td>y[i − 3]</td></tr>
+<tr><td>7</td><td>out[i − 4]</td></tr>
+<tr><td>8</td><td>y[i − 4]</td></tr>
+</table></div>
+<div class="math chain"><span>\\(\\displaystyle d_{X} = 4\\ \\text{iterations} \\times \\frac{2\\ \\text{stores}}{1\\ \\text{iteration}} \\)</span><span>\\(\\displaystyle = \\mathbf{8}\\ \\textbf{stores} \\)</span></div>
+<p>It is 8 on every iteration, so after one violation Option D always names the right instance. The 7-bit field holds it easily.</p>
+</details>
+
+<details class="ex"><summary>Step 2b: Throughput under each option</summary>
+<p><strong>The chain.</strong> A load issues, its value arrives 5 cycles later, the FMA takes 4 more, the store issues when its data is ready, and a load waiting on it issues 1 cycle after that.</p>
+<div class="math chain"><span>\\(\\displaystyle t_{\\text{link}} = 5\\ \\text{cycles} + 4\\ \\text{cycles} + 1\\ \\text{cycle} \\)</span><span>\\(\\displaystyle = 10\\ \\text{cycles} \\)</span></div>
+<p><strong>Option S.</strong> Only the <code>y</code> store ever conflicts with the load, so the set is {store y}. The load waits for the <em>last fetched</em> instance of it, from iteration i − 1, not i − 4. Every iteration waits for the one before, and the 4 channels collapse into one chain:</p>
+<div class="math chain"><span>\\(\\displaystyle X_{S} = \\frac{1\\ \\text{iteration}}{5\\ \\text{cycles} + 4\\ \\text{cycles} + 1\\ \\text{cycle}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{0.1}\\ \\textbf{iterations}}{\\mathbf{1}\\ \\textbf{cycle}} \\)</span></div>
+<p><strong>Option D.</strong> The load waits for the store 8 back, which is the true producer, so the 4 channels run as 4 independent chains:</p>
+<div class="math chain"><span>\\(\\displaystyle X_{D} = \\min\\left(4\\ \\text{chains} \\times \\frac{1\\ \\text{iteration}}{5\\ \\text{cycles} + 4\\ \\text{cycles} + 1\\ \\text{cycle}},\\ \\frac{0.8\\ \\text{iterations}}{1\\ \\text{cycle}}\\right) \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{0.4}\\ \\textbf{iterations}}{\\mathbf{1}\\ \\textbf{cycle}} \\)</span></div>
+<p>This is the <a href="#/mdp-limits/applu">applu</a> failure: store sets know which PCs conflict, not which instances.</p>
+</details>
+
+<details class="ex"><summary>Step 2c: Verdict for Workload X</summary>
+<p>The loop is 45% of X's time under Option S and runs 4× faster under Option D (Amdahl's law):</p>
+<div class="math chain"><span>\\(\\displaystyle \\frac{T_{D}}{T_{S}} = 0.55 + 0.45 \\times \\frac{0.1\\ \\text{iterations/cycle}}{0.4\\ \\text{iterations/cycle}} \\)</span><span>\\(\\displaystyle = 0.6625 \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\text{Speedup}_{D} = \\frac{1}{0.55 + 0.45 \\times \\frac{0.1}{0.4}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.51\\times} \\)</span></div>
+<ul>
+<li><strong>Option D fits,</strong> for slightly less storage.</li>
+<li><strong>What made it work:</strong> the distance from the load to its producer is constant, because the loop body has no branch that changes how many stores run per iteration.</li>
+</ul>
+</details>
+
+<h3 id="sec-workload-y">Workload Y</h3>
+
+<details class="ex"><summary>Step 3a: The producer's distance in stores</summary>
+<p>Load L in iteration t reads <code>st-&gt;bytes</code>, written by store C in iteration t − 1. Between them, store A runs only if iteration t keeps its byte, since the <code>if</code> comes before L.</p>
+<ul>
+<li><strong>Keep iteration</strong> (i &amp; 3 is 0, 1, or 2): A<sub>t</sub> is d = 1 and C<sub>t−1</sub> is d = 2.</li>
+<li><strong>Skip iteration</strong> (i &amp; 3 is 3): C<sub>t−1</sub> is d = 1.</li>
+</ul>
+<p>So the distance follows the byte pattern: 2, 2, 2, 1, 2, 2, 2, 1, and so on.</p>
+</details>
+
+<details class="ex"><summary>Step 3b: How often Option D names the wrong store</summary>
+<p><strong>What the entry holds.</strong> If the prediction matches, nothing changes. If it doesn't, the load violates and the table writes the actual distance. Either way, after execution t the entry holds d<sub>t</sub>. So Option D predicts d<sub>t−1</sub> for execution t, and it's wrong exactly when the distance changed from one execution to the next.</p>
+<p>In each group of 4 (2, 2, 2, 1), the distance changes twice: from 2 to 1 at the skip, and from 1 back to 2 at the next keep.</p>
+<div class="math chain"><span>\\(\\displaystyle m_{D} = \\frac{2\\ \\text{changes}}{4\\ \\text{iterations}} \\)</span><span>\\(\\displaystyle = \\mathbf{50\\%} \\)</span></div>
+<p><strong>The trap.</strong> Treating the distances as independent draws, 2 with probability 0.75 and 1 with probability 0.25, gives a different answer:</p>
+<div class="math chain"><span>\\(\\displaystyle m_{\\text{iid}} = 1 - \\left(0.75^{2} + 0.25^{2}\\right) \\)</span><span>\\(\\displaystyle = 37.5\\% \\)</span></div>
+<p>That would be right only if the pattern were random. A last-value predictor fails on <em>changes</em>, so what matters is how often consecutive distances differ, not how often each value occurs. A strict 3-to-1 pattern changes as often as it possibly can for that mix. The branch predictor, which learns the pattern perfectly, doesn't help Option D at all.</p>
+</details>
+
+<details class="ex"><summary>Step 3c: Throughput under each option</summary>
+<p><strong>The chain.</strong> L issues, its value arrives 5 cycles later, the add takes 1, C issues, and the next L issues 1 cycle later.</p>
+<div class="math chain"><span>\\(\\displaystyle t_{\\text{link}} = 5\\ \\text{cycles} + 1\\ \\text{cycle} + 1\\ \\text{cycle} \\)</span><span>\\(\\displaystyle = 7\\ \\text{cycles} \\)</span></div>
+<p><strong>Option S.</strong> Only C ever conflicts with L, so the set is {C}. Store A never joins, since it never conflicts. L waits for the last fetched C, which is C<sub>t−1</sub> on every iteration, whatever the branch did. No violations, 7 cycles per iteration, which is also what perfect prediction gives.</p>
+<p><strong>Option D.</strong> Half the iterations violate:</p>
+<div class="math chain"><span>\\(\\displaystyle t_{D} = 7\\ \\text{cycles} + \\frac{2\\ \\text{violations}}{4\\ \\text{iterations}} \\times 80\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = \\mathbf{47}\\ \\textbf{cycles per iteration} \\)</span></div>
+</details>
+
+<details class="ex"><summary>Step 3d: Verdict for Workload Y</summary>
+<div class="math chain"><span>\\(\\displaystyle \\frac{T_{D}}{T_{S}} = 0.70 + 0.30 \\times \\frac{7\\ \\text{cycles} + \\frac{2}{4} \\times 80\\ \\text{cycles}}{7\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{2.71} \\)</span></div>
+<ul>
+<li><strong>Option S fits.</strong> Option D makes Workload Y take 2.71× as long.</li>
+<li><strong>What flips the answer from Workload X:</strong> a store PC is the same on every path, but a store count isn't. Store sets name the producer by PC, so control flow between the store and the load doesn't matter. Distance names it by count, so any branch that changes how many stores run in between breaks it.</li>
+<li><strong>The general rule:</strong> PC names are wrong when <em>instances</em> matter (X's 4 channels). Distances are wrong when <em>paths</em> matter (Y's skipped alpha byte). Neither alone covers both.</li>
+</ul>
+</details>
+
+<h3 id="sec-followups">Interview Follow-Ups</h3>
+
+<details class="ex"><summary>Confidence with a wait-for-all fallback</summary>
+<p><strong>Mechanism.</strong> Add a 2-bit counter to each distance entry. When a load executes, the store queue check tells it which store it really depended on, so the predicted distance can be checked without a violation. A wrong distance (or a violation) resets the counter to 0 and writes the actual distance. A right one increments it, up to 3. The load uses the distance only when the counter is 3. Otherwise it waits for every older store, the wait-bit rule.</p>
+<div class="math chain"><span>\\(\\displaystyle B_{D+c} = 4{,}096\\ \\text{entries} \\times \\frac{(1 + 7 + 2)\\ \\text{bits}}{1\\ \\text{entry}} \\)</span><span>\\(\\displaystyle = 40{,}960\\ \\text{bits} = \\mathbf{40}\\ \\textbf{Kbit} \\)</span></div>
+<ul>
+<li><strong>Workload X:</strong> the distance is always 8, so the counter saturates and the loop runs at 0.4 iterations per cycle as before.</li>
+<li><strong>Workload Y:</strong> in each group of 4 the counter is reset at the skip and at the next keep, then reaches 1 and 2, and is reset again. It never reaches 3, so L always waits for every older store. The older stores are C<sub>t−1</sub> and some A stores, whose data comes from loads off the counter's chain. The front end runs far ahead of a 7-cycle chain, so those A stores have long since issued. L effectively waits only for C<sub>t−1</sub>: 7 cycles per iteration and no violations.</li>
+</ul>
+<p>This fits both workloads for 40 Kbit instead of 33.25. The catch is that the fallback is the wait bit, with the problem from <a href="#/mdp-wait-design">Wait Bits vs. Store Sets</a>: in a loop where some older stores wait on misses, low-confidence loads wait for the slowest of them.</p>
+</details>
+
+<details class="ex"><summary>Putting branch history in the index</summary>
+<p><strong>Mechanism.</strong> Index the distance table with the load PC hashed with the outcomes of the last h branches. In Workload Y, the distance depends only on this iteration's <code>if</code>, so with h = 1 the keep context always sees d = 2 and the skip context always sees d = 1. Option D becomes exact on Y and stays exact on X. Distance predictors in the literature add path information for this reason.</p>
+<p><strong>Cost.</strong> No extra bits per entry, but each load can now use up to 2<sup>h</sup> entries. Say 300 trained loads each need all 4 contexts of h = 2. The expected colliding pairs in 4,096 entries (<a href="#/math-birthday/pairs">Expected Colliding Pairs</a>) go from</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}]_{h=0} = \\binom{300}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{11.0}\\ \\textbf{pairs} \\)</span></div>
+<p>to</p>
+<div class="math chain"><span>\\(\\displaystyle E[\\text{pairs}]_{h=2} = \\binom{300 \\times 4}{2}\\ \\text{pairs} \\times \\frac{1}{4{,}096} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{175.6}\\ \\textbf{pairs} \\)</span></div>
+<p>Pairs grow with the square of the entries in use, so 4× the contexts gives about 16× the collisions. In practice only contexts that actually occur get trained, and a context only gets an entry after it violates, so the real growth is smaller. A branch whose outcome doesn't change the distance still splits the load's training, though.</p>
+</details>
+
+<details class="ex"><summary>What naming the instance buys beyond scheduling</summary>
+<p>A store set names a group of PCs, so a load still has to search the store queue associatively to find which in-flight store, if any, has its address. A distance names one instance, so the load can read that store-queue entry directly by SSN and take its data. That is NoSQ's goal: forward speculatively without an associative search, and verify later.</p>
+<p>The search it removes is large on a modern core. Golden Cove has a 114-entry store queue and 3 load ports (Intel Architecture Day 2021):</p>
+<div class="math chain"><span>\\(\\displaystyle N_{\\text{compare}} = \\frac{3\\ \\text{loads}}{1\\ \\text{cycle}} \\times \\frac{114\\ \\text{address compares}}{1\\ \\text{load}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{342}\\ \\textbf{address compares}}{\\mathbf{1}\\ \\textbf{cycle}} \\)</span></div>
+<p>in the worst case, against 3 indexed reads. That is the real reason to want exact instances: store sets can only schedule, while distance can also forward. The price is the Workload Y failure, which then costs a wrong forwarded value and a replay instead of only a violation.</p>
+</details>
+<p class="refs">References:</p><ul class="refs"><li>Chrysos and Emer, "Memory Dependence Prediction using Store Sets," ISCA 1998</li><li>Sha, Martin, and Roth, "NoSQ: Store-Load Communication without a Store Queue," MICRO 2006</li><li>Subramaniam and Loh, "Store Vectors for Scalable Memory Dependence Prediction and Scheduling," HPCA 2006</li><li>Moshovos, Breach, Vijaykumar, and Sohi, "Dynamic Speculation and Synchronization of Data Dependences," ISCA 1997</li><li>Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Chapter 3 (memory disambiguation)</li><li>Intel Architecture Day 2021 (Golden Cove store queue and load ports)</li></ul>`
 }
 ]);
