@@ -32,7 +32,7 @@ section({
 <h3 id="sec-pages">The Pages</h3>
 <p><strong>Representations:</strong></p>
 <ol>
-<li><a href="#/fp-encoding">Encoding a Float</a>: the sign, exponent, and fraction fields, the hidden bit, special values, and ULP, with an encoder you can try.</li>
+<li><a href="#/fp-encoding">Encoding a Float</a>: the sign, exponent, and fraction fields, why the format is built that way, the hidden bit, special values, and ULP, with an encoder you can try.</li>
 <li><a href="#/fp-formats">Floating-Point Formats Compared</a>: every format from FP128 down to FP4, side by side.</li>
 <li><a href="#/fp-rounding">Rounding, Exceptions, and Error</a>: rounding modes, guard, round, and sticky bits, the five exception flags, subnormal penalties, and summation error.</li>
 <li><a href="#/fp-ml-formats">Low-Precision ML Formats</a>: BF16, TF32 and “BF32,” FP8, FP6, FP4, and block scaling.</li>
@@ -72,6 +72,7 @@ section({
   book: `Textbook: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em> (6th ed.), Appendix J, Computer Arithmetic (floating-point representation). Patterson &amp; Hennessy, <em>Computer Organization and Design</em>, Section 3.5, Floating Point.`,
   sections: [
     { id: "fields", label: "Sign, Exponent, Mantissa" },
+    { id: "why", label: "Why the Format Looks This Way" },
     { id: "special", label: "Zeros, Subnormals, Infinities, and NaNs" },
     { id: "ulp", label: "What the Mantissa Width Buys" },
     { id: "example", label: "Worked Example: −6.5 in Three Formats" },
@@ -86,7 +87,7 @@ section({
 <li><strong>Fraction (F):</strong> <em>f</em> bits, the digits after the binary point.</li>
 </ul>
 <p class="eq">Normal value = (−1)<sup>S</sup> × 1.F × 2<sup>E − bias</sup></p>
-<p><strong>Mantissa vs. significand vs. fraction.</strong></p><ul><li>IEEE 754 calls the full number 1.F the <em>significand</em></li><li>The stored field F is the <em>fraction</em></li><li>“mantissa” is the older word and people use it for either</li></ul><p>The leading 1 is not stored (the <strong>hidden bit</strong>): any normalized binary number starts with 1, so storing it would waste a bit. <em>Normalized</em> means the binary point is placed right after the first 1, with the exponent adjusted to match, so the significand has the form 1.F (for example, 0.0101<sub>2</sub> is written 1.01<sub>2</sub> × 2<sup>−2</sup>). So the <strong>precision</strong> is <em>p</em> = <em>f</em> + 1 bits. FP32 stores 23 fraction bits but has 24 bits of precision. Hardware re-inserts the hidden bit when it unpacks an operand, so an FP32 multiplier is 24 × 24 bits, not 23 × 23. An FP32 multiplier is the hardware unit that multiplies two FP32 values: it adds the exponents, XORs the signs, and multiplies the two 24-bit significands into a 48-bit product that it then normalizes and rounds back to 24 bits.</p>
+<p><strong>Mantissa vs. significand vs. fraction.</strong></p><ul><li>IEEE 754 calls the full number 1.F the <em>significand</em></li><li>The stored field F is the <em>fraction</em></li><li>“mantissa” is the older word and people use it for either</li></ul><p>The leading 1 of the significand is not stored (the <strong>hidden bit</strong>), so the <strong>precision</strong> is <em>p</em> = <em>f</em> + 1 bits: FP32 stores 23 fraction bits but has 24 bits of precision. <a href="#/fp-encoding/why">Why the Format Looks This Way</a> explains where the 1 comes from and why each field is built the way it is.</p>
 <details class="ex"><summary>Example 1: A Positive Exponent</summary>
 <p>Take the FP32 pattern <code>0 | 10000011 | 10101000000000000000000</code> (<code>0x41D40000</code>).</p>
 <ol>
@@ -103,7 +104,92 @@ section({
 <li>Significand: 1.01<sub>2</sub> = 1 + 1/4 = 1.25.</li>
 <li>Value: (−1)<sup>1</sup> × 1.25 × 2<sup>−2</sup> = <strong>−0.3125</strong>.</li>
 </ol></details>
-<p>Because the exponent sits above the fraction and is biased, positive floats sort the same way as their bit patterns read as unsigned integers. That’s why a float compare can reuse much of an integer comparator, and why radix sorts work on floats after flipping the sign handling.</p>
+<h3 id="sec-why">Why the Format Looks This Way</h3>
+<p>Every part of the formula and the bit layout solves a specific problem. Here they are in the order a designer runs into them.</p>
+
+<h4>1. The Goal: The Same Relative Precision at Every Scale</h4>
+<p>A fixed-point number puts the binary point in a fixed place, so its values are evenly spaced. A 32-bit format with 16 fraction bits steps by 2<sup>−16</sup> ≈ 1.5 × 10<sup>−5</sup> everywhere from 0 to 65,536. If the unit is seconds, it can’t represent a 1 ns L1 hit time at all (it rounds to 0), yet it spends 16 bits on fractions of a second for a 30,000 s simulation run that needs none of them. What usually matters is error <em>relative</em> to the value: 1 ns off is huge for a 3 ns latency and irrelevant for a 3 s run.</p>
+<p>Scientific notation already solves this. Write a number as digits × base<sup>exponent</sup>: the digits (the significand) set how many significant figures you keep, and the exponent sets the scale. Floating point is scientific notation in base 2 with fixed field widths:</p>
+<p class="eq">value = ± significand × 2<sup>exponent</sup></p>
+<p>The toy format below has only 2 fraction bits. Each power-of-two interval (a <em>binade</em>) gets the same 4 values, so the spacing doubles each time the value doubles and the step stays between 1/7 and 1/4 of the value. Fixed point spends the same 17 values evenly, which is too coarse near 0 and wasteful near 8.</p>
+<div class="tbl"><svg viewBox="0 0 680 150" role="img" aria-label="Two number lines from 0 to 8, each with 17 values. Top: a toy floating-point format with 2 fraction bits. Between 0.5 and 1 the values are 1/8 apart, between 1 and 2 they are 1/4 apart, between 2 and 4 they are 1/2 apart, and between 4 and 8 they are 1 apart, so the spacing doubles at every power of two and stays a fixed fraction of the value. Bottom: a fixed-point format with the same 17 values, evenly spaced 0.5 apart from 0 to 8, too coarse near zero and finer than needed near 8." style="width:100%;min-width:520px;max-width:680px;display:block;font-family:var(--sans)"><text x="0" y="16" style="fill:var(--ink);font-size:13px;font-weight:600">Same 17 values, spent two ways</text><text x="0" y="30" style="fill:var(--muted);font-size:10px">Floating point, 2 fraction bits: spacing doubles at each power of two</text><text x="80" y="44" text-anchor="middle" style="fill:var(--muted);font-size:10px">1/8</text><text x="140" y="44" text-anchor="middle" style="fill:var(--muted);font-size:10px">step 1/4</text><text x="260" y="44" text-anchor="middle" style="fill:var(--muted);font-size:10px">step 1/2</text><text x="500" y="44" text-anchor="middle" style="fill:var(--muted);font-size:10px">step 1</text><line x1="60" y1="50" x2="60" y2="66" style="stroke:var(--rule);stroke-width:0.8;stroke-dasharray:2 2"/><line x1="100" y1="50" x2="100" y2="66" style="stroke:var(--rule);stroke-width:0.8;stroke-dasharray:2 2"/><line x1="180" y1="50" x2="180" y2="66" style="stroke:var(--rule);stroke-width:0.8;stroke-dasharray:2 2"/><line x1="340" y1="50" x2="340" y2="66" style="stroke:var(--rule);stroke-width:0.8;stroke-dasharray:2 2"/><line x1="660" y1="50" x2="660" y2="66" style="stroke:var(--rule);stroke-width:0.8;stroke-dasharray:2 2"/><line x1="20" y1="58" x2="660" y2="58" style="stroke:var(--rule);stroke-width:1"/><circle cx="60" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="70" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="80" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="90" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="100" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="120" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="140" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="160" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="180" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="220" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="260" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="300" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="340" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="420" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="500" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="580" cy="58" r="3.5" style="fill:var(--trace)"/><circle cx="660" cy="58" r="3.5" style="fill:var(--trace)"/><text x="0" y="88" style="fill:var(--muted);font-size:10px">Fixed point: the same spacing (0.5) everywhere</text><line x1="20" y1="104" x2="660" y2="104" style="stroke:var(--rule);stroke-width:1"/><circle cx="20" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="60" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="100" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="140" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="180" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="220" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="260" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="300" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="340" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="380" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="420" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="460" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="500" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="540" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="580" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="620" cy="104" r="3.5" style="fill:var(--trace)"/><circle cx="660" cy="104" r="3.5" style="fill:var(--trace)"/><line x1="20" y1="118" x2="20" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="20" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">0</text><line x1="100" y1="118" x2="100" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="100" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">1</text><line x1="180" y1="118" x2="180" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="180" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">2</text><line x1="260" y1="118" x2="260" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="260" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">3</text><line x1="340" y1="118" x2="340" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="340" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">4</text><line x1="420" y1="118" x2="420" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="420" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">5</text><line x1="500" y1="118" x2="500" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="500" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">6</text><line x1="580" y1="118" x2="580" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="580" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">7</text><line x1="660" y1="118" x2="660" y2="124" style="stroke:var(--muted);stroke-width:0.8"/><text x="660" y="138" text-anchor="middle" style="fill:var(--muted);font-size:10px">8</text></svg></div>
+<p>The base is 2 for two reasons:</p>
+<ul>
+<li>Scaling by a power of 2 is a shift in hardware.</li>
+<li>Base 2 wastes the fewest bits. IBM System/360 used base 16, where a normalized significand can start with the hex digit 0001<sub>2</sub>, so up to 3 of its bits are leading zeros and precision wobbles by 3 bits from value to value.</li>
+</ul>
+
+<h4>2. Normalization and the Hidden Bit: Where 1.F Comes From</h4>
+<p>One number has many forms in scientific notation: 0.011<sub>2</sub> × 2<sup>2</sup> = 1.1<sub>2</sub> × 2<sup>0</sup> = 11<sub>2</sub> × 2<sup>−1</sup>. <em>Normalizing</em> picks one of them: move the binary point to just after the first 1 and adjust the exponent to match. The significand then has the form 1.F, at least 1 and less than 2 (0.0101<sub>2</sub> becomes 1.01<sub>2</sub> × 2<sup>−2</sup>). This buys two things:</p>
+<ul>
+<li><strong>One encoding per value</strong> (apart from ±0), so equal values have equal bits and the ordering trick in step 5 works.</li>
+<li><strong>No wasted bits.</strong> Leading zeros in the significand carry no information. After normalizing, every stored bit is a significant digit.</li>
+</ul>
+<p>In base 2 the first significant digit can only be 1, so after normalizing it is always 1 and storing it would waste a bit. IEEE 754 leaves it out (the <strong>hidden bit</strong>) and the formula adds it back, which is why the fraction is “added to a 1”: the stored field F holds the digits after the binary point, and 1.F means 1 + F/2<sup><em>f</em></sup>. That’s how FP32 gets <em>p</em> = 24 bits of precision from 23 stored bits.</p>
+<p>Hardware re-inserts the hidden bit when it unpacks an operand, so an FP32 multiplier is 24 × 24 bits, not 23 × 23. An FP32 multiplier is the hardware unit that multiplies two FP32 values: it adds the exponents, XORs the signs, and multiplies the two 24-bit significands into a 48-bit product that it then normalizes and rounds back to 24 bits.</p>
+<p>Where the leading digit sits is a convention. VAX normalized to 0.1F × 2<sup>e</sup>, IEEE 754 to 1.F × 2<sup>e</sup>, which is the same idea with the exponent shifted by 1. The one place the hidden bit cannot be 1 is zero and the values just above it, which is what the reserved all-zeros exponent and subnormals handle (see <a href="#/fp-encoding/special">Zeros, Subnormals, Infinities, and NaNs</a>).</p>
+
+<h4>3. Sign and Magnitude: Where (−1)<sup>S</sup> Comes From</h4>
+<p>Integers use two’s complement because one adder then serves signed and unsigned addition. Floats gain little from that. Before an add the hardware has to align the significands by the exponent difference anyway, and multiply, divide, and square root work on magnitudes. So the significand is stored as a magnitude with a separate sign bit, and (−1)<sup>S</sup> is just a compact way to write “negate if S = 1”. In return:</p>
+<ul>
+<li>Negation and absolute value flip or clear one bit. x86 compilers implement <code>-x</code> and <code>fabsf(x)</code> as <code>xorps</code> and <code>andps</code> with a mask.</li>
+<li>The sign of a product or quotient is the XOR of the two sign bits.</li>
+<li>The range is symmetric. Every positive value has a negative twin, unlike two’s complement, where −2<sup>31</sup> has no positive partner.</li>
+</ul>
+<p>The costs are two zeros (+0 and −0, which must compare equal) and harder addition. When the signs differ, the adder does an effective subtraction: it has to know which magnitude is larger, and the result can have many leading zeros that need a normalizing shift.</p>
+
+<h4>4. The Biased Exponent: Where E − bias Comes From</h4>
+<p>The exponent has to be signed, since 0.25 needs 2<sup>−2</sup>. The obvious choice would be to store the true exponent in two’s complement. Instead, IEEE 754 stores E = exponent + bias as a plain unsigned number, and decoding subtracts the bias back out. The reason is ordering. With a bias, the stored field grows with the exponent, from the smallest exponent at 00000001 to the largest at 11111110. In two’s complement, −1 is 11111111 and +1 is 00000001, so read as unsigned, 0.5 would look bigger than 2.0:</p>
+<div class="tbl"><table>
+<tr><th>True exponent</th><th>Two’s complement field</th><th>Biased field (+127)</th></tr>
+<tr><td>−126</td><td>10000010 (130 unsigned)</td><td>00000001 (1)</td></tr>
+<tr><td>−1</td><td>11111111 (255 unsigned)</td><td>01111110 (126)</td></tr>
+<tr><td>0</td><td>00000000 (0)</td><td>01111111 (127)</td></tr>
+<tr><td>+1</td><td>00000001 (1)</td><td>10000000 (128)</td></tr>
+<tr><td>+127</td><td>01111111 (127)</td><td>11111110 (254)</td></tr>
+</table></div>
+<p>The biased column increases down the table, and the two’s complement column jumps around. The bias has other payoffs:</p>
+<ul>
+<li><strong>All-zero bits mean +0.0.</strong> The smallest field value is reserved for zero and subnormals, so <code>memset</code> or <code>calloc</code> gives an array of 0.0f.</li>
+<li><strong>The special encodings sit at the two ends.</strong> Field 0 (zero and subnormals) and field all-ones (∞ and NaN) are one all-zeros or all-ones test each.</li>
+</ul>
+<p>The bias is 2<sup><em>e</em>−1</sup> − 1 = 127 rather than 128, which makes the FP32 normal exponents run from −126 to +127. The reciprocal of the smallest normal, 1/2<sup>−126</sup> = 2<sup>126</sup>, then fits without overflow. With a bias of 128 the range would be −127 to +126, and 1/2<sup>−127</sup> = 2<sup>127</sup> would overflow. Going the other way, the reciprocal of the largest value (just under 2<sup>128</sup>) is about 2<sup>−128</sup>, which lands among the subnormals instead of becoming 0.</p>
+
+<h4>5. Field Order: Why Sign, Then Exponent, Then Fraction</h4>
+<div class="tbl"><svg viewBox="0 0 680 150" role="img" aria-label="The FP32 word from bit 31 on the left to bit 0 on the right: the sign in bit 31, the 8-bit biased exponent in bits 30 to 23, and the 23-bit fraction in bits 22 to 0. An arrow underneath runs from most significant to least significant, the order in which a comparison looks at the bits. A bracket under bits 30 to 0 marks that the exponent and fraction together read as one unsigned integer that grows with the magnitude." style="width:100%;min-width:520px;max-width:680px;display:block;font-family:var(--sans)"><text x="0" y="16" style="fill:var(--ink);font-size:13px;font-weight:600">FP32, most significant field first</text><text x="22" y="38" style="fill:var(--muted);font-size:10px">31</text><text x="62" y="38" style="fill:var(--muted);font-size:10px">30</text><text x="218" y="38" text-anchor="end" style="fill:var(--muted);font-size:10px">23</text><text x="222" y="38" style="fill:var(--muted);font-size:10px">22</text><text x="658" y="38" text-anchor="end" style="fill:var(--muted);font-size:10px">0</text><rect x="20" y="44" width="40" height="34" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/><text x="40" y="65" text-anchor="middle" style="fill:var(--ink);font-size:12px;font-weight:600">S</text><rect x="60" y="44" width="160" height="34" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/><text x="140" y="65" text-anchor="middle" style="fill:var(--ink);font-size:12px">Exponent E (8, biased)</text><rect x="220" y="44" width="440" height="34" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/><text x="440" y="65" text-anchor="middle" style="fill:var(--ink);font-size:12px">Fraction F (23)</text><path d="M62 88 V96 H658 V88" style="fill:none;stroke:var(--muted);stroke-width:0.8"/><text x="360" y="110" text-anchor="middle" style="fill:var(--muted);font-size:10px">bits 30–0 read as one unsigned integer: bigger integer = bigger magnitude</text><line x1="20" y1="130" x2="650" y2="130" style="stroke:var(--ink);stroke-width:1"/><path d="M660 130 L650 126 L650 134 Z" style="fill:var(--ink)"/><text x="20" y="145" style="fill:var(--ink);font-size:10px">most significant, compared first</text><text x="660" y="145" text-anchor="end" style="fill:var(--ink);font-size:10px">least significant, compared last</text></svg></div>
+<p>The fields are ordered by how much they matter to the size of the number, the same way an integer’s high bits outrank its low bits. Because the significand is always between 1 and 2, any value with exponent <em>k</em> + 1 is at least 2<sup><em>k</em>+1</sup>, larger than every value with exponent <em>k</em>. So the exponent must outrank the fraction. With the exponent above the fraction and biased so that its field is monotonic, bits 30–0 read as an unsigned integer that grows with the magnitude, and positive floats sort the same way as their bit patterns read as integers:</p>
+<div class="tbl"><table>
+<tr><th>FP32 value</th><th>Bits (hex)</th></tr>
+<tr><td>+0.0</td><td>0x00000000</td></tr>
+<tr><td>Smallest subnormal, 2<sup>−149</sup> ≈ 1.4 × 10<sup>−45</sup></td><td>0x00000001</td></tr>
+<tr><td>Smallest normal, 2<sup>−126</sup> ≈ 1.18 × 10<sup>−38</sup></td><td>0x00800000</td></tr>
+<tr><td>0.5</td><td>0x3F000000</td></tr>
+<tr><td>1.0</td><td>0x3F800000</td></tr>
+<tr><td>1.5</td><td>0x3FC00000</td></tr>
+<tr><td>2.0</td><td>0x40000000</td></tr>
+<tr><td>3.0</td><td>0x40400000</td></tr>
+<tr><td>Largest finite, ≈ 3.40 × 10<sup>38</sup></td><td>0x7F7FFFFF</td></tr>
+<tr><td>+∞</td><td>0x7F800000</td></tr>
+</table></div>
+<p>Two things follow from this:</p>
+<ul>
+<li><strong>Adding 1 to the bit pattern gives the next float up.</strong> At 1.11…1 × 2<sup><em>k</em></sup> the carry runs out of the fraction into the exponent and gives 1.00…0 × 2<sup><em>k</em>+1</sup>, which is the next value. The step from the largest subnormal (0x007FFFFF) to the smallest normal (0x00800000) and from the largest finite value to +∞ work the same way.</li>
+<li><strong>A float compare can reuse much of an integer comparator.</strong> The extra logic handles NaNs (unordered), −0 = +0, and negative numbers.</li>
+</ul>
+<p><strong>Why the sign is the top bit.</strong> It does line up with the sign bit of a signed integer, and that helps a little: an integer “is the top bit set” test reads a float’s sign unchanged. The main reason, though, is to keep the 31 magnitude bits together below it, so they compare as one unsigned number. Negative floats do <em>not</em> order like two’s complement integers. Because the format is sign-magnitude, −2.0 (0xC0000000) has a larger magnitude field than −1.0 (0xBF800000), and read as signed int32 values (−1,073,741,824 and −1,082,130,432) −2.0 comes out <em>larger</em>. Among negative floats, integer order is reversed.</p>
+<p>That is the sign handling a radix sort or an integer-keyed comparison fixes. Map each pattern to a key: for a positive float set the sign bit, so positives land above every negative, and for a negative float flip all the bits, so a bigger magnitude becomes a smaller key. Unsigned order of the keys is then float order, with −0 just below +0:</p>
+<pre><code>uint32_t fp32_sort_key(uint32_t u) {
+    return (u &amp; 0x80000000u) ? ~u : (u | 0x80000000u);
+}</code></pre>
+
+<h4>6. The Whole Formula, Piece by Piece</h4>
+<p class="eq">Normal value = (−1)<sup>S</sup> × 1.F × 2<sup>E − bias</sup></p>
+<ul>
+<li><strong>(−1)<sup>S</sup>:</strong> sign and magnitude, so negation is one bit and the magnitude bits order cleanly.</li>
+<li><strong>1.F:</strong> a normalized significand, unique and with no leading zeros, whose always-1 leading bit is not stored.</li>
+<li><strong>2<sup>E − bias</sup>:</strong> a power-of-two scale, stored biased so the field is unsigned and grows with the exponent.</li>
+<li><strong>Bit order S, E, F:</strong> most significant first, so for positive values a larger bit pattern is a larger float.</li>
+</ul>
 
 <h3 id="sec-special">Zeros, Subnormals, Infinities, and NaNs</h3>
 <p>The exponent field has two reserved values:</p>
