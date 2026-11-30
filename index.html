@@ -19,6 +19,8 @@
   --rule: #1B3F4B; --trace: #F4A9BF; --trace-soft: #123642; --pad: #E3699A;
   --pad-soft: #2A1424; --code-bg: #082029; --code-comment: #6FD6C8; --redirect: #3FB8C4;
   --accent-red: #E3699A; --accent-green: #5FD3C8;
+  --ex-bg: #2A1424; --ex-rule: rgba(227, 105, 154, .35);
+  --grid-a: #5C2440; --grid-a-line: #F4A9BF; --grid-b: #173F5A; --grid-b-line: #6FA8DC;
   --n-aqua: #3FB8C4; --n-blue: #6FA8DC; --n-glow-aqua: rgba(63, 184, 196, .10); --n-glow-pink: rgba(227, 105, 154, .09);
   --sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --serif: "Literata", Georgia, "Times New Roman", serif;
@@ -35,6 +37,8 @@
   --rule: #EFE3E8; --trace: #B03F7C; --trace-soft: #FFDFE3; --pad: #7E55A0;
   --pad-soft: #F6F3F8; --code-bg: #F7F5E6; --code-comment: #3B7556; --redirect: #C23A55;
   --accent-red: #C23A55; --accent-green: #3B7556; color-scheme: light;
+  --ex-bg: #FFF1F4; --ex-rule: #F6CBD6;
+  --grid-a: #FFDFE3; --grid-a-line: #B03F7C; --grid-b: #E4E1F7; --grid-b-line: #7E55A0;
   --p-blush: #FFDFE3; --p-heart: #FF6A7E; --p-lav: #DFDDFB; --p-lilac: #E7E7F7; --p-sky: #D2E9F9;
   --p-ice: #E6F5FF; --p-aqua: #DFF8FA; --p-sage: #EDF3EC; --p-mint: #A5D6A7; --p-peach: #FBE8E3;
   --p-cream: #F4F2DF; --p-orchid: #D1B7EC;
@@ -272,6 +276,9 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
 .body h4[id] { scroll-margin-top: 16px; }
 .bookref { font-size: .86rem; color: var(--muted); margin: -12px 0 24px; }
 .body .callout { font-family: var(--sans); font-size: .93rem; line-height: 1.55; background: var(--trace-soft); border-left: 3px solid var(--trace); border-radius: 3px; padding: 10px 14px; margin: 0 0 16px; }
+.body .example { background: var(--ex-bg); border: 1px solid var(--ex-rule); border-radius: 6px; padding: 12px 16px 2px; margin: 0 0 18px; }
+.body .example .ex-label { font-family: var(--sans); font-size: .74rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--trace); margin: 0 0 6px; }
+.body .example .tbl { margin-bottom: 12px; }
 .body li { margin-bottom: 6px; }
 .body code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
 .body pre { background: var(--code-bg); padding: 14px 16px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; line-height: 1.55; margin: 0 0 16px; }
@@ -787,7 +794,7 @@ window.MathJax = {
 <script src="sections/resume-prep.js?v=b88195fe"></script>
 <script src="sections/exponentials-logarithms.js?v=02e1f6f0"></script>
 <script src="sections/sums-and-series.js?v=f57b1e69"></script>
-<script src="sections/probability.js?v=6ef5aa65"></script>
+<script src="sections/probability.js?v=c5357f3a"></script>
 <script src="sections/statistics-for-measurement.js?v=355166bf"></script>
 <script src="sections/markov-chains.js?v=fe5631f2"></script>
 <script src="sections/queueing.js?v=b0175573"></script>
