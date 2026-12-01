@@ -455,7 +455,7 @@ int main(void) {
 <li><strong>The first is read-after-write.</strong> Thread \\((t_y, t_x)\\) reads <code>a_tile[t_y][i]</code> for every \\(i\\), and those were written by 16 other threads, half of them in a different warp. Without the barrier, a warp can start computing before another warp's loads have landed.</li>
 <li><strong>The second is write-after-read.</strong> Without it, a warp that finishes computing can start the next phase's load and overwrite a tile entry that a slower warp still needs for the current phase.</li>
 </ul>
-<p>The inner loop is also free of bank conflicts (see <a href="#/gpu-smem/banks">32 Banks</a>). Across a warp, <code>b_tile[i][t_x]</code> hits 16 consecutive words in 16 different banks, shared by both rows of the warp. <code>a_tile[t_y][i]</code> hits two words 16 words apart, in different banks, each broadcast to 16 threads.</p>
+<p>Every shared-memory access in the kernel is also free of bank conflicts, so each one completes in a single pass (see <a href="#/gpu-smem/tiled-banks">Bank Conflicts in the Tiled Kernel</a>).</p>
 
 <h3 id="sec-bounds">Bounds Checks and the Barrier Rule</h3>
 <p>When \\(M\\), \\(N\\), or \\(K\\) is not a multiple of \\(T\\), the edge blocks hang off the matrix and the last phase reads past column \\(K - 1\\). The kernel handles both cases by zero-filling any tile element that falls outside its matrix:</p>
