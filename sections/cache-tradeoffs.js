@@ -426,7 +426,9 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 </ul>
 <p><strong>AMAT across several levels.</strong> Each level's miss penalty is the AMAT of the level below it, so the formula nests. Every m here is a <em>local</em> miss rate: misses at that level per access to that level.</p>
 <div class="math">\\[ \\text{AMAT} = t_{L1} + m_{L1} \\left(t_{L2} + m_{L2} \\left(t_{L3} + m_{L3}\\, t_{\\text{mem}}\\right)\\right) \\]</div>
-<p>The <em>global</em> miss rate of a level is its misses per L1 access, the product of the local rates down to it. A large cache low in the hierarchy often has a high local miss rate because it only sees what the levels above failed to catch, so judge it by its global rate or its MPKI (<a href="#/math-cond/cond">Conditional Probability</a> and <a href="#/math-tele/products">telescoping products</a> derive this).</p>
+<p>A level's <em>global</em> miss rate, written M here, divides its misses by all L1 accesses instead of by only the accesses that reach it. An access misses in the L3 only if it already missed in the L1 and then in the L2, so the global rate multiplies the local rate of that level by the local rates of every level above it.</p>
+<div class="math">\\[ M_{L3} = \\frac{\\text{L3 misses}}{\\text{L1 accesses}} = m_{L1}\\, m_{L2}\\, m_{L3} \\]</div>
+<p>A large cache low in the hierarchy often has a high local miss rate because it only sees what the levels above failed to catch, so judge it by its global rate or its MPKI (<a href="#/math-cond/cond">Conditional Probability</a> and <a href="#/math-tele/products">telescoping products</a> derive this).</p>
 <div class="example"><div class="ex-label">Example · Zen 3 Load Latency</div>
 <p>A Zen 3 core has a 4-cycle L1D, a 12-cycle L2, and a 46-cycle L3, and DRAM adds 75 ns at 4.9 GHz beyond the L3. A workload measures local miss rates of 0.06 in the L1D, 0.35 in the L2, and 0.4 in the L3.</p>
 <div class="math chain"><span>\\(\\displaystyle t_{\\text{mem}} = 75\\ \\text{ns} \\times 4.9\\ \\text{GHz} \\)</span><span>\\(\\displaystyle = 367.5\\ \\text{cycles} \\)</span></div>
