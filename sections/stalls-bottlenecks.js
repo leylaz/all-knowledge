@@ -96,7 +96,14 @@ if (!hit) stats.l1d_misses++;</code></pre>
 <ul>
 <li><strong>Compiler optimizations that remove loads and stores (APKI goes down):</strong>
   <ul>
-  <li><a href="#/comp-regalloc/spill">Spills and fills</a>: better register allocation, or lower register pressure, removes the extra stack stores and reloads.</li>
+  <li><a href="#/comp-regalloc/spill">Fewer spills and fills</a>: this is not one flag. It applies when comparing builds at <code>-O1</code> or higher, where values live in registers and the allocator stores some to the stack (a spill) and loads them back (a fill) when more are live than there are registers. At <code>-O0</code> the stack traffic is the variables themselves, not spills (see scalar replacement below, and <a href="#/comp-regalloc/spill">what each level does</a>). Each spill is one store and each fill one load that the source never asked for, so anything that lowers register pressure or adds registers removes them:
+    <ul>
+    <li><strong>More registers:</strong> <code>-mapxf</code> (Intel APX, 32 general-purpose registers instead of 16, GCC 14 and later, on an APX core) for integer code, or <code>-march=x86-64-v4</code> (AVX-512, 32 vector registers instead of 16) for vector code.</li>
+    <li><strong>Less pressure from other passes:</strong> <code>-O3</code> inlines more and fully unrolls more loops than <code>-O2</code>, and each unrolled copy brings its own live temporaries. Dropping to <code>-O2</code>, or capping unrolling (<code>#pragma GCC unroll 2</code>, <code>-fno-unroll-loops</code> in Clang), often removes spills in a hot loop.</li>
+    <li><strong>A smarter allocator:</strong> live-range splitting and rematerialization shrink a spill to the high-pressure region, or replace it with recomputing the value. Both are part of LLVM's greedy allocator and GCC's IRA and LRA, which run at <code>-O1</code> and above.</li>
+    <li><strong>Source changes:</strong> splitting a loop, or moving values that aren't needed in it out of it.</li>
+    </ul>
+    APKI goes down, not just the access count. Removing 2<em>n</em> spill and fill instructions takes 2<em>n</em> from both accesses \\(A\\) and instructions \\(I\\), and \\((A - 2n) / (I - 2n) &lt; A / I\\) whenever \\(A &lt; I\\), which holds for the L1D (typical integer code makes about 350 L1D accesses per 1000 instructions).</li>
   <li><a href="#/c-fast/alias">Redundant load and store elimination</a>: when the compiler can prove two pointers don't alias (<code>restrict</code>, strict aliasing, a value copied to a local), it keeps a value in a register instead of reloading it after every store, and stores an accumulator once instead of every iteration.</li>
   <li><a href="#/comp-opt/classic">Common subexpression elimination</a>: a repeated expression that includes a load is loaded once and reused.</li>
   <li><a href="#/comp-ir/promote">Scalar replacement</a> (mem2reg and SROA): local variables and struct fields move from stack slots into registers. This is the main reason <code>-O0</code> code has a much higher L1D APKI than <code>-O2</code> code.</li>
