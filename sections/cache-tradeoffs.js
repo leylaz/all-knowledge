@@ -78,7 +78,7 @@ section({
 <h3 id="sec-shadow">Shadow Caches</h3>
 <p><strong>What it is.</strong> A second cache model that sees the same access stream as the real cache but never affects timing or data. For miss classification the shadow is <em>fully associative with LRU replacement</em> and holds the same number of lines as the real cache: a 48 KB cache with 64-byte lines gets a 768-line shadow. A miss that this shadow also takes is a capacity miss. A miss the shadow would have hit is a conflict miss, because only the mapping to sets stopped the real cache.</p>
 <p><strong>Implementation in a simulator.</strong> A hash map from line address to a node in a doubly linked list. The list is the LRU stack: a hit unlinks the node and moves it to the head, a miss inserts at the head and, when full, removes the tail. Both are O(1). A 32 MB LLC shadow has 524,288 nodes, about 20 MB of host memory at roughly 40 bytes per node.</p>
-<p><strong>Every size at once.</strong> Mattson's stack algorithm (1970) records each access's <em>stack distance</em>: the number of distinct lines touched since the last access to the same line. A fully associative LRU cache of C lines hits exactly when that distance is below C, so one pass yields capacity-miss counts for every cache size. A balanced tree over last-access times makes each step O(log n).</p>
+<p><strong>Every size at once.</strong> Mattson's stack algorithm (1970) records each access's <em>stack distance</em>: the number of distinct lines touched since the last access to the same line. A fully associative LRU cache of C lines hits exactly when that distance is below C, so one pass yields capacity-miss counts for every cache size (<a href="#/cache-size/changes">Cache Size</a> uses this to explain the miss curve's cliffs). A balanced tree over last-access times makes each step O(log n).</p>
 <p><strong>In hardware.</strong> Shadow tags also appear on real chips, without data and only on a sample of sets. Utility-based cache partitioning (Qureshi and Patt, MICRO 2006) keeps an auxiliary tag directory per core on 32 sampled sets and counts hits by LRU stack position, which tells it how many ways each core would use well.</p>
 
 <h3 id="sec-classify">Classifying Every Miss</h3>
@@ -346,7 +346,7 @@ return CONFLICT;</code></pre>
 <ul><li>Iterative solvers and k-means over a dataset 1 to 2 times the LLC</li><li>PageRank iterations when the vertex data is just above the LLC</li><li>429.mcf (SPEC CPU2006), one of the benchmarks where the DIP and RRIP papers show large gains over LRU</li></ul></li>
 <li><strong>Locality:</strong> temporal reuse at a fixed distance, slightly larger than the cache.</li>
 <li><strong>Dominant miss type:</strong> capacity. The classification says "add capacity," but a policy change recovers most of it.</li>
-<li><strong>Best cache size:</strong> large enough to hold the loop removes the problem. Short of that, the policy matters more than size.</li>
+<li><strong>Best cache size:</strong> large enough to hold the loop removes the problem (the cliff in <a href="#/cache-size/changes">Cache Size</a>). Short of that, the policy matters more than size.</li>
 <li><strong>Best line size:</strong> 64 B. Usually sequential within the sweep.</li>
 <li><strong>Best associativity:</strong> any. A fully associative LRU cache thrashes too.</li>
 <li><strong>Best replacement policy:</strong> thrash-resistant ones that keep a fixed part of the loop: LIP, BIP, BRRIP, or DRRIP and DIP, which pick them automatically. Random also beats LRU here.</li>
@@ -415,6 +415,15 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
   body: `
 <h3 id="sec-changes">What It Changes</h3>
 <p>Capacity sets which working sets fit. Below the working set, misses are capacity misses. Once the working set fits, the miss rate drops sharply (a "cliff"). Each level of the hierarchy picks a different point on the size-versus-latency curve, so the options below are organized by level.</p>
+<p><strong>Why the curve has cliffs.</strong> A line's reuse distance is the number of distinct other lines touched between two accesses to it. In a fully associative LRU cache, a reuse hits exactly when its reuse distance is less than the capacity in lines (Mattson's stack algorithm, in <a href="#/cache-misses/shadow">Shadow Caches</a>). So the miss rate at capacity C is the share of accesses whose reuse distance is C lines or more, plus the compulsory misses. The curve is the tail of the reuse-distance histogram. Where many accesses share nearly the same reuse distance, the tail drops all at once as C passes it, and that drop is a cliff.</p>
+<div class="example"><div class="ex-label">Example · A Cyclic Sweep Over 40 KB</div>
+<p>A loop sweeps a 40 KB array again and again through a fully associative LRU cache with 64 B lines. The array is 40 KB / 64 B = 640 lines, and every reuse has a reuse distance of 639 lines.</p>
+<ul>
+<li><strong>32 KB (512 lines) and 36 KB (576 lines):</strong> 639 is not below the capacity, so every line is evicted just before its reuse and the hit rate is 0%.</li>
+<li><strong>40 KB (640 lines):</strong> 639 is below 640, so every access after the first sweep hits. Over many sweeps the hit rate approaches 100%.</li>
+</ul>
+<p>Adding 4 KB at 36 KB gains nothing, and adding the next 4 KB gains everything. This is LRU thrashing (<a href="#/cache-patterns/thrash">Cyclic Loops Larger Than the Cache</a>). Short of the capacity that holds the loop, a thrash-resistant policy such as <a href="#/cache-replacement/bip">BIP</a> or <a href="#/cache-replacement/brrip">BRRIP</a> keeps part of it and hits on that part.</p>
+</div>
 
 <h3 id="sec-small">Small, Fast L1 Caches</h3>
 <p><strong>Motivation.</strong> The L1D sits in the load-to-use loop: every dependent instruction waits for it, so each extra cycle of hit latency costs IPC on every workload. The L1 is therefore as large as it can be while still meeting a 4- or 5-cycle target at full clock.</p>
@@ -448,6 +457,10 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <div class="example"><div class="ex-label">Example · Sapphire Rapids and Zen 4 L3</div>
 <p>Sapphire Rapids has 1.875 MB of L3 per core, 105 MB on a 56-core part. A Zen 4 core complex shares 32 MB of 16-way L3 at about 50 cycles.</p>
 </div>
+<div class="example"><div class="ex-label">Example · Apple M1's Cluster-Shared L2</div>
+<p>Apple's M1 has no private L2 and no CPU L3. Its four Firestorm P-cores share one 12 MB L2 at about 18 cycles, or 5.6 ns at 3.2 GHz. Behind it sits an 8 MB system level cache (SLC) that the CPU clusters, the GPU, and the other blocks on the chip all share. AnandTech's latency tests suggested a single core reaches only about 8 MB of the L2, but that is still several times a 1 to 2 MB private L2.</p>
+<p>The tradeoff is capacity against latency. One busy core can use most of the cluster's capacity instead of a fixed quarter, which suits client workloads where one or two threads dominate. Every L1 miss pays the large array's 18 cycles, more than the 14 to 16 cycles of a 1 to 2 MB private L2.</p>
+</div>
 <p><strong>Implementation.</strong> Each slice has its own tag and data arrays plus a controller that also acts as the home agent for coherence. Slices are reached over a ring or mesh. Accesses are tag-then-data, and the slice hash is chosen to spread consecutive lines and common strides evenly.</p>
 <h4>Where Large LLCs Help</h4>
 <div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 2 to 30 MB</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> whose hot part newly fits</li><li>Read-mostly data shared by many threads</li></ul></td><td><ul><li>520.omnetpp_r</li><li>523.xalancbmk_r</li><li>Database buffer-pool hot pages and index upper levels</li><li>Graph analytics on graphs of a few million edges</li></ul></td></tr></table></div>
@@ -473,11 +486,43 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <li><strong>AMAT</strong> = hit time + miss rate × miss penalty. A bigger cache lowers miss rate but often raises hit time.</li>
 <li><strong>Access time</strong> grows with size because wires get longer, roughly with the square root of capacity when wire-dominated.</li>
 </ul>
+<p><strong>AMAT across several levels.</strong> Each level's miss penalty is the AMAT of the level below it, so the formula nests. Every m here is a <em>local</em> miss rate: misses at that level per access to that level.</p>
+<div class="math">\\[ \\text{AMAT} = t_{L1} + m_{L1} \\left(t_{L2} + m_{L2} \\left(t_{L3} + m_{L3}\\, t_{\\text{mem}}\\right)\\right) \\]</div>
+<p>The <em>global</em> miss rate of a level is its misses per L1 access, the product of the local rates down to it. A large cache low in the hierarchy often has a high local miss rate because it only sees what the levels above failed to catch, so judge it by its global rate or its MPKI (<a href="#/math-cond/cond">Conditional Probability</a> and <a href="#/math-tele/products">telescoping products</a> derive this).</p>
+<div class="example"><div class="ex-label">Example · Zen 3 Load Latency</div>
+<p>A Zen 3 core has a 4-cycle L1D, a 12-cycle L2, and a 46-cycle L3, and DRAM adds 75 ns at 4.9 GHz beyond the L3. A workload measures local miss rates of 0.06 in the L1D, 0.35 in the L2, and 0.4 in the L3.</p>
+<div class="math chain"><span>\\(\\displaystyle t_{\\text{mem}} = 75\\ \\text{ns} \\times 4.9\\ \\text{GHz} \\)</span><span>\\(\\displaystyle = 367.5\\ \\text{cycles} \\)</span></div>
+<p>Work from the bottom up. Each level's AMAT is the miss penalty of the level above.</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{AMAT}_{L3} = 46\\ \\text{cycles} + 0.4 \\times 367.5\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = 193\\ \\text{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\text{AMAT}_{L2} = 12\\ \\text{cycles} + 0.35 \\times 193\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = 79.55\\ \\text{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\text{AMAT} = 4\\ \\text{cycles} + 0.06 \\times 79.55\\ \\text{cycles} \\)</span><span>\\(\\displaystyle \\approx 8.77\\ \\text{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle m_{L3,\\text{global}} = 0.06 \\times 0.35 \\times 0.4 \\)</span><span>\\(\\displaystyle = 0.0084 \\)</span></div>
+<p>The L3's 40% local miss rate looks poor, but only 0.84% of loads reach DRAM. In an out-of-order core AMAT overstates the cost, because independent misses overlap (see the MLP form below).</p>
+</div>
+<p><strong>When a larger, slower cache pays.</strong> Growing a cache adds Δt to every hit and removes Δm of the misses per access to it, each saving the miss penalty. It pays only if the added hit time is less than the miss time saved, both per access to this cache.</p>
+<div class="math">\\[ \\Delta t_{\\text{hit}} < \\Delta m \\times \\text{miss penalty} \\]</div>
+<p>This is the same break-even as in <a href="#/cache-size/miss-curve">The Miss Curve</a>, with Δm measured instead of predicted. For an L1 it understates the cost. The extra cycle sits in the load-to-use loop, so every chain of dependent loads and their consumers lengthens by a cycle per link, and an out-of-order core can't hide that the way it hides part of a miss.</p>
+<div class="example"><div class="ex-label">Example · Sunny Cove to Willow Cove L2</div>
+<p>Intel grew the client L2 from 512 KB at 13 cycles (Sunny Cove) to 1.25 MB at 14 cycles (Willow Cove). Say a simulation measures local L2 miss rates of 0.38 at 512 KB and 0.31 at 1.25 MB, and an L2 miss costs 70 cycles on average, a mix of L3 hits and DRAM.</p>
+<div class="math chain"><span>\\(\\displaystyle \\Delta t_{\\text{hit}} = 14\\ \\text{cycles} - 13\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = 1\\ \\text{cycle} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\Delta m \\times \\text{miss penalty} = (0.38 - 0.31) \\times 70\\ \\text{cycles} \\)</span><span>\\(\\displaystyle = 4.9\\ \\text{cycles} \\)</span></div>
+<p>The growth saves 4.9 cycles per L2 access for a cost of 1, so it pays. It would break even at a drop of only 1 cycle / 70 cycles ≈ 0.014 in the local miss rate.</p>
+</div>
+<p><strong>From MPKI to stall cycles.</strong> A first-order <a href="#/perf-analytical/cpi-stack">CPI stack</a> charges each miss its penalty. In an out-of-order core, misses in flight together share their latency, so divide by the memory-level parallelism (<a href="#/latency-tolerance/mlp">MLP</a>), the average number of misses overlapped.</p>
+<div class="math">\\[ \\text{CPI}_{\\text{stall}} \\approx \\frac{\\text{MPKI}}{1000} \\times \\frac{\\text{miss penalty}}{\\text{MLP}} \\]</div>
+<p>Capacity that removes dependent misses is worth far more than capacity that removes overlapped ones, which is the <a href="#/cache-size/workload">Pointer chasing</a> row in By Workload.</p>
+<div class="example"><div class="ex-label">Example · Which Misses to Remove</div>
+<p>A Sapphire Rapids core runs at 3.8 GHz with 110 ns DRAM latency. A larger LLC would remove 2 DRAM misses per 1000 instructions. Compare two cases: the removed misses are pointer-chasing loads with MLP ≈ 1, or streaming loads that overlap 8 at a time.</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{miss penalty} = 110\\ \\text{ns} \\times 3.8\\ \\text{GHz} \\)</span><span>\\(\\displaystyle = 418\\ \\text{cycles} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\Delta \\text{CPI}_{\\text{pointer}} = \\frac{2\\ \\text{misses}}{1000\\ \\text{instructions}} \\times \\frac{418\\ \\text{cycles}}{1\\ \\text{miss}} \\)</span><span>\\(\\displaystyle \\approx 0.836\\ \\text{cycles/instruction} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\Delta \\text{CPI}_{\\text{stream}} = \\frac{2\\ \\text{misses}}{1000\\ \\text{instructions}} \\times \\frac{418\\ \\text{cycles}}{8\\ \\text{misses}} \\)</span><span>\\(\\displaystyle \\approx 0.105\\ \\text{cycles/instruction} \\)</span></div>
+<p>The same 2 MPKI is worth 8 times as much when the misses are dependent. Streaming misses are also the ones a prefetcher usually hides already, so the real gain there is smaller still.</p>
+</div>
 <h3 id="sec-miss-curve">The Miss Curve</h3>
 <p>The √2 rule is one case of a power law. Hartstein et al. ("Cache Miss Behavior: Is It √2?", 2006) fit it across many workloads and found the exponent varies around 0.5 rather than sitting at it. The same law is used for any capacity-limited structure, including TLBs and BTBs.</p>
 <div class="math">\\[ M(C) = M_{0} \\left(\\frac{C}{C_{0}}\\right)^{-\\alpha} \\]</div>
 <ul>
-<li><strong>M(C):</strong> the miss rate at capacity C, usually in misses per 1000 instructions.</li>
+<li><strong>M(C):</strong> the miss rate at capacity C, in misses per access to this cache. Misses per 1000 instructions can stand in for it when this cache's access rate doesn't change with its size (<a href="#/cache-size/miss-curve">Why misses per 1000 instructions work</a>, below).</li>
 <li><strong>C<sub>0</sub>:</strong> a capacity you have measured, usually today's design.</li>
 <li><strong>M<sub>0</sub>:</strong> the miss rate measured at C<sub>0</sub>. The law only gives ratios between sizes, so it needs this one known point to scale from. At C = C<sub>0</sub> the ratio is 1, so M(C<sub>0</sub>) = M<sub>0</sub>.</li>
 <li><strong>α:</strong> how fast misses fall as capacity grows. It is the slope of the curve on a log-log plot. Doubling capacity multiplies misses by 2<sup>−α</sup>.</li>
@@ -593,14 +638,14 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <ul>
 <li><strong>A cliff beyond the measured sizes:</strong> the law is a smooth average. If a hot working set fits somewhere above the larger measured size, the real curve drops there, and the law is pessimistic. It asks for more capacity than the real curve needs.</li>
 <li><strong>A cliff between the measured sizes:</strong> the fitted α is steeper than the curve on either side. Past the cliff the next increase removes almost none of the misses, so extrapolating beyond the larger size is optimistic.</li>
-<li><strong>The compulsory floor:</strong> misses never fall below the compulsory ones, but the law keeps falling toward 0, so a far extrapolation is optimistic. When the floor is known, for example from a run with an unbounded cache, fit the law to the misses above it instead.</li>
+<li><strong>The compulsory floor:</strong> misses never fall below the compulsory ones, but the law keeps falling toward 0, so a far extrapolation is optimistic. When the floor is known, for example from a run with an unbounded cache, fit the law to the misses above it instead. A prefetcher doesn't remove a compulsory miss. It moves the memory fetch earlier so the demand access hits, so the same run can report very different miss counts depending on whether the counters include prefetch requests (the prefetch traffic point above).</li>
 <li><strong>Conflict misses:</strong> the law describes capacity. Changing associativity at the same time moves the curve separately.</li>
 </ul>
 <div class="math chain"><span>\\(\\displaystyle M(C) = M_{\\text{floor}} + \\left(M_{0} - M_{\\text{floor}}\\right) \\left(\\frac{C}{C_{0}}\\right)^{-\\alpha} \\)</span></div>
 <p>Treat a two-point fit as a first estimate, and check it against a third measured size, ideally near the size you plan to build. If the third point falls off the line, the range holds a cliff or a floor.</p>
 
 <h3 id="sec-power-performance-area">Power, Performance, Area</h3>
-<ul><li><strong>Performance:</strong> fewer capacity misses, but possibly a slower hit.</li><li><strong>Power:</strong> leakage ∝ capacity, and dynamic energy per access rises with array size.</li><li><strong>Area:</strong> roughly linear in capacity plus tags. SRAM is often the largest share of core-plus-cache area.</li></ul>
+<ul><li><strong>Performance:</strong> fewer capacity misses, but possibly a slower hit.</li><li><strong>Power:</strong> leakage ∝ capacity, and dynamic energy per access rises with array size.</li><li><strong>Area:</strong> roughly linear in capacity plus tags. SRAM is often the largest share of core-plus-cache area.</li><li><strong>Area across nodes:</strong> SRAM bitcell scaling has largely stalled. TSMC's high-density bitcell is about 0.021 µm² on both N5 and N3E, so a MB of cache costs about the same area on both nodes while logic keeps shrinking. Cache takes a growing share of each new die, which is one reason AMD adds L3 capacity on a separate stacked SRAM die instead of on the compute die (<a href="#/cache-size/stacked">Stacked Last-Level Caches</a>).</li></ul>
 <h3 id="sec-workload">By Workload</h3>
 <div class="tbl"><table><tr><th>Workload</th><th>Effect</th></tr>
 <tr><td>Compute-bound</td><td>No gain once the small working set fits, and a slower hit can hurt.</td></tr>
@@ -615,8 +660,8 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
   practice: {
     guided: [
       {
-        q: `<p>A 32 KB L1D has a 4% miss rate and a 4-cycle hit, and L1 misses cost 14 cycles. Doubling it to 64 KB adds 1 cycle of hit latency. Using the √2 rule, is it worth it?</p>`,
-        a: `<ol><li>√2 rule: new miss rate ≈ 4% / √2 ≈ 2.83%.</li><li>Old AMAT = 4 + 0.04 × 14 = 4.56 cycles.</li><li>New AMAT = 5 + 0.0283 × 14 ≈ 5.40 cycles.</li><li><strong>Worse.</strong> The extra cycle on every hit outweighs the saved misses. This is why L1 sizes have stayed small while L2 and LLC grew.</li></ol>`
+        q: `<p>A 32 KB L1D has a 4% miss rate and a 4-cycle hit, and L1 misses cost 14 cycles. Doubling it to 64 KB adds 1 cycle of hit latency. Using the √2 rule, is it worth it?</p><p class="given">The L1D is virtually indexed and physically tagged (VIPT), pages are 4 KB, and the 32 KB L1D has 8 ways.</p>`,
+        a: `<ol><li>√2 rule: new miss rate ≈ 4% / √2 ≈ 2.83%.</li><li>Old AMAT = 4 + 0.04 × 14 = 4.56 cycles.</li><li>New AMAT = 5 + 0.0283 × 14 ≈ 5.40 cycles.</li><li><strong>Worse.</strong> The extra cycle on every hit outweighs the saved misses. This is why L1 sizes have stayed small while L2 and LLC grew.</li><li><strong>What the prediction mixes.</strong> A VIPT L1 is capped at page size × ways, so 32 KB / 4 KB = 8 ways becomes 64 KB / 4 KB = 16 ways. The doubling adds ways as well as capacity, and the 2.83% mixes the two, as <a href="#/cache-size/miss-curve">The Miss Curve</a> warns for L1 fits. The extra ways mostly remove conflict misses, so the real miss rate may differ from the prediction. The conclusion holds either way: even with no misses at all, the new AMAT would be 5 cycles, above the old 4.56.</li></ol>`
       }
     ],
     interview: [
