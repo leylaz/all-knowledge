@@ -78,7 +78,7 @@ section({
 <h3 id="sec-shadow">Shadow Caches</h3>
 <p><strong>What it is.</strong> A second cache model that sees the same access stream as the real cache but never affects timing or data. For miss classification the shadow is <em>fully associative with LRU replacement</em> and holds the same number of lines as the real cache: a 48 KB cache with 64-byte lines gets a 768-line shadow. A miss that this shadow also takes is a capacity miss. A miss the shadow would have hit is a conflict miss, because only the mapping to sets stopped the real cache.</p>
 <p><strong>Implementation in a simulator.</strong> A hash map from line address to a node in a doubly linked list. The list is the LRU stack: a hit unlinks the node and moves it to the head, a miss inserts at the head and, when full, removes the tail. Both are O(1). A 32 MB LLC shadow has 524,288 nodes, about 20 MB of host memory at roughly 40 bytes per node.</p>
-<p><strong>Every size at once.</strong> Mattson's stack algorithm (1970) records each access's <em>stack distance</em>: the number of distinct lines touched since the last access to the same line. A fully associative LRU cache of C lines hits exactly when that distance is below C, so one pass yields capacity-miss counts for every cache size (<a href="#/cache-size/changes">Cache Size</a> uses this to explain the miss curve's cliffs). A balanced tree over last-access times makes each step O(log n).</p>
+<p><strong>Every size at once.</strong> Mattson's stack algorithm (1970) records each access's <em>stack distance</em>: the number of distinct lines touched since the last access to the same line. A fully associative LRU cache of C lines hits exactly when that distance is below C, so one pass yields capacity-miss counts for every cache size (<a href="#/cache-size/cliffs">Cache Size</a> uses this to explain the miss curve's cliffs). A balanced tree over last-access times makes each step O(log n).</p>
 <p><strong>In hardware.</strong> Shadow tags also appear on real chips, without data and only on a sample of sets. Utility-based cache partitioning (Qureshi and Patt, MICRO 2006) keeps an auxiliary tag directory per core on 32 sampled sets and counts hits by LRU stack position, which tells it how many ways each core would use well.</p>
 
 <h3 id="sec-classify">Classifying Every Miss</h3>
@@ -346,7 +346,7 @@ return CONFLICT;</code></pre>
 <ul><li>Iterative solvers and k-means over a dataset 1 to 2 times the LLC</li><li>PageRank iterations when the vertex data is just above the LLC</li><li>429.mcf (SPEC CPU2006), one of the benchmarks where the DIP and RRIP papers show large gains over LRU</li></ul></li>
 <li><strong>Locality:</strong> temporal reuse at a fixed distance, slightly larger than the cache.</li>
 <li><strong>Dominant miss type:</strong> capacity. The classification says "add capacity," but a policy change recovers most of it.</li>
-<li><strong>Best cache size:</strong> large enough to hold the loop removes the problem (the cliff in <a href="#/cache-size/changes">Cache Size</a>). Short of that, the policy matters more than size.</li>
+<li><strong>Best cache size:</strong> large enough to hold the loop removes the problem (the cliff in <a href="#/cache-size/cliffs">Cache Size</a>). Short of that, the policy matters more than size.</li>
 <li><strong>Best line size:</strong> 64 B. Usually sequential within the sweep.</li>
 <li><strong>Best associativity:</strong> any. A fully associative LRU cache thrashes too.</li>
 <li><strong>Best replacement policy:</strong> thrash-resistant ones that keep a fixed part of the loop: LIP, BIP, BRRIP, or DRRIP and DIP, which pick them automatically. Random also beats LRU here.</li>
@@ -403,86 +403,24 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
   title: "Cache Size",
   sections: [
     { id: "changes", label: "What It Changes" },
+    { id: "math", label: "The Math" },
+    { id: "miss-curve", label: "The Miss Curve" },
+    { id: "cliffs", label: "Why a Curve Has Cliffs" },
+    { id: "power-performance-area", label: "Power, Performance, Area" },
     { id: "small", label: "Small, Fast L1 Caches" },
     { id: "mid", label: "Private Mid-Level Caches" },
     { id: "llc", label: "Large Shared Last-Level Caches" },
     { id: "stacked", label: "Stacked Last-Level Caches" },
-    { id: "math", label: "The Math" },
-    { id: "miss-curve", label: "The Miss Curve" },
-    { id: "power-performance-area", label: "Power, Performance, Area" },
     { id: "workload", label: "By Workload" }
   ],
   body: `
 <h3 id="sec-changes">What It Changes</h3>
-<p>Capacity sets which working sets fit. Below the working set, misses are capacity misses. Once the working set fits, the miss rate drops sharply (a "cliff"). Each level of the hierarchy picks a different point on the size-versus-latency curve, so the options below are organized by level.</p>
-<p><strong>Why the curve has cliffs.</strong> A line's reuse distance is the number of distinct other lines touched between two accesses to it. In a fully associative LRU cache, a reuse hits exactly when its reuse distance is less than the capacity in lines (Mattson's stack algorithm, in <a href="#/cache-misses/shadow">Shadow Caches</a>). So the miss rate at capacity C is the share of accesses whose reuse distance is C lines or more, plus the compulsory misses. The curve is the tail of the reuse-distance histogram. Where many accesses share nearly the same reuse distance, the tail drops all at once as C passes it, and that drop is a cliff.</p>
-<div class="example"><div class="ex-label">Example · A Cyclic Sweep Over 40 KB</div>
-<p>A loop sweeps a 40 KB array again and again through a fully associative LRU cache with 64 B lines. The array is 40 KB / 64 B = 640 lines, and every reuse has a reuse distance of 639 lines.</p>
-<ul>
-<li><strong>32 KB (512 lines) and 36 KB (576 lines):</strong> 639 is not below the capacity, so every line is evicted just before its reuse and the hit rate is 0%.</li>
-<li><strong>40 KB (640 lines):</strong> 639 is below 640, so every access after the first sweep hits. Over many sweeps the hit rate approaches 100%.</li>
-</ul>
-<p>Adding 4 KB at 36 KB gains nothing, and adding the next 4 KB gains everything. This is LRU thrashing (<a href="#/cache-patterns/thrash">Cyclic Loops Larger Than the Cache</a>). Short of the capacity that holds the loop, a thrash-resistant policy such as <a href="#/cache-replacement/bip">BIP</a> or <a href="#/cache-replacement/brrip">BRRIP</a> keeps part of it and hits on that part.</p>
-</div>
-
-<h3 id="sec-small">Small, Fast L1 Caches</h3>
-<p><strong>Motivation.</strong> The L1D sits in the load-to-use loop: every dependent instruction waits for it, so each extra cycle of hit latency costs IPC on every workload. The L1 is therefore as large as it can be while still meeting a 4- or 5-cycle target at full clock.</p>
-<p><strong>How it works.</strong> The L1 is indexed with virtual address bits while the TLB translates in parallel (virtually indexed, physically tagged, VIPT). To avoid aliasing, the index and offset bits must lie inside the page offset, which caps the size at page size × ways. With 4 KB pages, growing the L1 means adding ways.</p>
-<div class="example"><div class="ex-label">Example · Growing the L1D by Adding Ways</div>
-<p>Intel went from Skylake's 32 KB, 8-way, 4-cycle L1D to Sunny Cove's 48 KB, 12-way, 5-cycle L1D. In page size × ways, that is 4 KB × 8 to 4 KB × 12, and it cost one more cycle. AMD's Zen 4 kept 32 KB, 8 ways, and 4 cycles.</p>
-<p>A larger page lifts the cap without more ways. Apple's Firestorm cores use 16 KB pages, so 8 ways allow a 128 KB L1D.</p>
-</div>
-<p><strong>Implementation.</strong> The array is split into small sub-arrays so wordlines and bitlines stay short. All ways' tags and data are read in parallel with the TLB lookup, and the hit way's data is selected at the end. Size beyond what the cycle allows forces either another pipeline stage or a lower clock.</p>
-<h4>Where Small L1 Caches Help</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/hot">Small hot working sets</a> that fit in 32 to 48 KB</li><li><a href="#/cache-patterns/tiled">Tiled loops</a> whose inner tiles are sized for the L1</li><li>Stack pushes and pops with short reuse distances</li></ul></td><td><ul><li>548.exchange2_r</li><li>508.namd_r inner kernels</li><li>BLIS and OpenBLAS GEMM micro-kernels</li><li>AES and CRC table lookups</li></ul></td></tr></table></div>
-<h4>Where Small L1 Caches Hurt</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets between the L1 size and a few MB, which pay L2 latency on every miss</li><li><a href="#/cache-patterns/ifetch">Large instruction footprints</a> that overflow the L1I</li><li><a href="#/cache-patterns/pointer">Pointer chasing</a> over structures far larger than the L1</li></ul></td><td><ul><li>505.mcf_r</li><li>520.omnetpp_r</li><li>MySQL and PostgreSQL (L1I misses)</li><li>502.gcc_r</li></ul></td></tr></table></div>
-
-<h3 id="sec-mid">Private Mid-Level Caches</h3>
-<p><strong>Motivation.</strong> An L1 miss that goes straight to a shared LLC pays 40 to 70 cycles across the on-chip network. A private L2 of 1 to 2 MB catches most L1 misses in about 15 cycles, holds the code footprint of server software, and isn't contested by other cores.</p>
-<p><strong>How it works.</strong> The L2 is private to one core, physically indexed, and holds L1 victims plus most hardware-prefetched lines (Intel's L2 streamer prefetches into it). It is usually non-inclusive of the L1s. Because it is accessed far less often than the L1, it can use more ways and serial tag-then-data access.</p>
-<div class="example"><div class="ex-label">Example · Server L2s Growing</div>
-<p>Skylake-SP grew the server L2 from 256 KB to 1 MB and shrank the shared L3 from 2.5 to 1.375 MB per core, moving capacity from the shared level to the private one.</p>
-<p>Zen 4 doubled Zen 3's 512 KB L2 to 1 MB at about 14 cycles. Raptor Cove and Sapphire Rapids cores have 2 MB, 16-way L2s.</p>
-</div>
-<p><strong>Implementation.</strong> Tags are read first, then only the hit way's data array, which saves most of the energy of reading every way. The array is split into a few banks so a fill and a lookup can proceed together, and the fill path to the L1 is typically 64 bytes per cycle.</p>
-<h4>Where Mid-Level Caches Help</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/ifetch">Instruction footprints</a> of 0.5 to 2 MB</li><li>Data working sets just above the L1 size</li><li><a href="#/cache-patterns/tiled">Blocked loops</a> with an L2-sized blocking level</li></ul></td><td><ul><li>502.gcc_r and 500.perlbench_r</li><li>OLTP database code (MySQL, PostgreSQL)</li><li>GotoBLAS-style GEMM, which keeps a packed block of A in L2</li><li>531.deepsjeng_r's search state</li></ul></td></tr></table></div>
-<h4>Where Mid-Level Caches Hurt</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/stream">Sequential streams</a> with no reuse</li><li><a href="#/cache-patterns/random">Random lookups</a> over tables of GBs</li><li><a href="#/cache-patterns/shared">Shared data</a>, which is duplicated in every private L2 and moves by coherence</li></ul></td><td><ul><li>519.lbm_r</li><li>STREAM</li><li>HPCC RandomAccess (GUPS)</li><li>Lock-heavy server code with contended counters</li></ul></td></tr></table></div>
-
-<h3 id="sec-llc">Large Shared Last-Level Caches</h3>
-<p><strong>Motivation.</strong> The LLC is the last stop before DRAM, which costs 80 to 100 ns, or 300 to 500 cycles at 4 to 5 GHz. It also lets cores share capacity: one core with a large working set can use more than an even share.</p>
-<p><strong>How it works.</strong> The LLC is split into slices, usually one beside each core, and a hash of the physical address picks the slice. Latency depends on how far the slice is from the requesting core (non-uniform cache access, NUCA). The LLC is inclusive, exclusive, or non-inclusive of the private levels, and non-inclusive designs add a snoop filter or directory to track private copies.</p>
-<div class="example"><div class="ex-label">Example · Sapphire Rapids and Zen 4 L3</div>
-<p>Sapphire Rapids has 1.875 MB of L3 per core, 105 MB on a 56-core part. A Zen 4 core complex shares 32 MB of 16-way L3 at about 50 cycles.</p>
-</div>
-<div class="example"><div class="ex-label">Example · Apple M1's Cluster-Shared L2</div>
-<p>Apple's M1 has no private L2 and no CPU L3. Its four Firestorm P-cores share one 12 MB L2 at about 18 cycles, or 5.6 ns at 3.2 GHz. Behind it sits an 8 MB system level cache (SLC) that the CPU clusters, the GPU, and the other blocks on the chip all share. AnandTech's latency tests suggested a single core reaches only about 8 MB of the L2, but that is still several times a 1 to 2 MB private L2.</p>
-<p>The tradeoff is capacity against latency. One busy core can use most of the cluster's capacity instead of a fixed quarter, which suits client workloads where one or two threads dominate. Every L1 miss pays the large array's 18 cycles, more than the 14 to 16 cycles of a 1 to 2 MB private L2.</p>
-</div>
-<p><strong>Implementation.</strong> Each slice has its own tag and data arrays plus a controller that also acts as the home agent for coherence. Slices are reached over a ring or mesh. Accesses are tag-then-data, and the slice hash is chosen to spread consecutive lines and common strides evenly.</p>
-<h4>Where Large LLCs Help</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 2 to 30 MB</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> whose hot part newly fits</li><li>Read-mostly data shared by many threads</li></ul></td><td><ul><li>520.omnetpp_r</li><li>523.xalancbmk_r</li><li>Database buffer-pool hot pages and index upper levels</li><li>Graph analytics on graphs of a few million edges</li></ul></td></tr></table></div>
-<h4>Where Large LLCs Hurt</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/stream">Streams</a> far larger than the LLC</li><li><a href="#/cache-patterns/random">Uniform random lookups</a> over GB-scale tables</li><li>Working sets that fit in L2, which only see the LLC's extra latency and leakage</li></ul></td><td><ul><li>519.lbm_r</li><li>HPCC RandomAccess (GUPS)</li><li>Graph analytics on billion-edge graphs, such as the GAP suite's Twitter input</li><li>548.exchange2_r</li></ul></td></tr></table></div>
-
-<h3 id="sec-stacked">Stacked Last-Level Caches</h3>
-<p><strong>Motivation.</strong> A planar LLC can only grow by growing the die, and its wires get longer. Stacking a second SRAM die on top adds capacity at almost the same footprint and only a few cycles of latency.</p>
-<p><strong>How it works.</strong> An SRAM die is bonded face to face on top of the compute die's L3 region, with through-silicon vias and direct copper-to-copper hybrid bonds connecting it to the L3 controller below. The added arrays extend the existing L3, so software sees one larger cache. The stack insulates the cores thermally, so clocks and voltage limits are lower.</p>
-<div class="example"><div class="ex-label">Example · AMD 3D V-Cache</div>
-<p>AMD's Ryzen 7 5800X3D stacks 64 MB on a 32 MB L3 for 96 MB. It pays about 4 more cycles of L3 latency and a 4.5 GHz boost clock instead of the 5800X's 4.7 GHz.</p>
-<p>AMD's Milan-X server parts reach 768 MB of L3 per socket, and AMD reported RTL simulation with Synopsys VCS running 66% faster than on the same-core-count Milan part.</p>
-</div>
-<p><strong>Implementation.</strong> Hybrid bonding gives a pitch of about 9 µm, so thousands of signals cross between dies. The L3 controller on the base die manages both dies' arrays, so the stacked die holds SRAM and little else.</p>
-<h4>Where Stacked LLCs Help</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 32 to 100 MB that miss a planar LLC</li><li><a href="#/cache-patterns/ifetch">Very large instruction footprints</a> with irregular data</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> that fit only in the larger cache</li></ul></td><td><ul><li>RTL simulation (Synopsys VCS, Verilator)</li><li>Games with large world state</li><li>CFD and finite-element solvers on mid-sized meshes</li></ul></td></tr></table></div>
-<h4>Where Stacked LLCs Hurt</h4>
-<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Compute-bound code with <a href="#/cache-patterns/hot">small working sets</a>, which only feels the lower clock</li><li><a href="#/cache-patterns/stream">Streams</a> far larger than even the stacked cache</li></ul></td><td><ul><li>548.exchange2_r</li><li>Cinebench-style rendering</li><li>519.lbm_r and STREAM</li></ul></td></tr></table></div>
+<p>Capacity sets which working sets fit. Below a working set's size, its reuses miss as capacity misses. A bigger cache removes some of them, but every hit gets slower, every access costs more energy, and the array takes more area. Each level of the hierarchy settles that trade at a different point.</p>
+<p>The page follows that order. <a href="#/cache-size/math">The Math</a> puts the trade in cycles. <a href="#/cache-size/miss-curve">The Miss Curve</a> predicts how misses fall with size, and <a href="#/cache-size/cliffs">Why a Curve Has Cliffs</a> shows where real curves leave that prediction. <a href="#/cache-size/power-performance-area">Power, Performance, Area</a> covers the costs. The sections after it size each level, from the L1 to stacked LLCs, and <a href="#/cache-size/workload">By Workload</a> sums up which workloads gain.</p>
 
 <h3 id="sec-math">The Math</h3>
 <ul>
-<li><strong>√2 rule of thumb:</strong> miss rate ∝ size<sup>−0.5</sup>, so doubling size divides miss rate by about 1.41. It is an empirical average, and real curves have cliffs. <a href="#/cache-size/miss-curve">The Miss Curve</a> covers the general form.</li>
+<li><strong>√2 rule of thumb:</strong> miss rate ∝ size<sup>−0.5</sup>, so doubling size divides miss rate by about 1.41. It is an empirical average, and real curves have <a href="#/cache-size/cliffs">cliffs</a>. <a href="#/cache-size/miss-curve">The Miss Curve</a> covers the general form.</li>
 <li><strong>AMAT</strong> = hit time + miss rate × miss penalty. A bigger cache lowers miss rate but often raises hit time.</li>
 <li><strong>Access time</strong> grows with size because wires get longer, roughly with the square root of capacity when wire-dominated.</li>
 </ul>
@@ -518,6 +456,7 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <div class="math chain"><span>\\(\\displaystyle \\Delta \\text{CPI}_{\\text{stream}} = \\frac{2\\ \\text{misses}}{1000\\ \\text{instructions}} \\times \\frac{418\\ \\text{cycles}}{8\\ \\text{misses}} \\)</span><span>\\(\\displaystyle \\approx 0.105\\ \\text{cycles/instruction} \\)</span></div>
 <p>The same 2 MPKI is worth 8 times as much when the misses are dependent. Streaming misses are also the ones a prefetcher usually hides already, so the real gain there is smaller still.</p>
 </div>
+
 <h3 id="sec-miss-curve">The Miss Curve</h3>
 <p>The √2 rule is one case of a power law. Hartstein et al. ("Cache Miss Behavior: Is It √2?", 2006) fit it across many workloads and found the exponent varies around 0.5 rather than sitting at it. The same law is used for any capacity-limited structure, including TLBs and BTBs.</p>
 <div class="math">\\[ M(C) = M_{0} \\left(\\frac{C}{C_{0}}\\right)^{-\\alpha} \\]</div>
@@ -634,7 +573,7 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <tr><td>0.3</td><td>3.3</td><td>About 10×</td></tr>
 <tr><td>Near 0</td><td>Very many</td><td>Out of reach</td></tr></table></div>
 <p>These are the dots on the graph above. The factor doesn't depend on the starting size, so every further halving costs the same factor again. Area and leakage grow about linearly with capacity (<a href="#/cache-size/power-performance-area">Power, Performance, Area</a>), so each halving of the misses multiplies the array's area by r. That constant price per halving is the diminishing return of cache sizing.</p>
-<p><strong>Where it breaks.</strong> A fit through two measurements is a straight line on the log-log plot, so its error depends on what the real curve does outside them. Each kind of break pushes the estimate a known way.</p>
+<p><strong>Where it breaks.</strong> A fit through two measurements is a straight line on the log-log plot, so its error depends on what the real curve does outside them. Each kind of break pushes the estimate a known way. <a href="#/cache-size/cliffs">Why a Curve Has Cliffs</a>, next, graphs both cliff cases.</p>
 <ul>
 <li><strong>A cliff beyond the measured sizes:</strong> the law is a smooth average. If a hot working set fits somewhere above the larger measured size, the real curve drops there, and the law is pessimistic. It asks for more capacity than the real curve needs.</li>
 <li><strong>A cliff between the measured sizes:</strong> the fitted α is steeper than the curve on either side. Past the cliff the next increase removes almost none of the misses, so extrapolating beyond the larger size is optimistic.</li>
@@ -644,8 +583,211 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <div class="math chain"><span>\\(\\displaystyle M(C) = M_{\\text{floor}} + \\left(M_{0} - M_{\\text{floor}}\\right) \\left(\\frac{C}{C_{0}}\\right)^{-\\alpha} \\)</span></div>
 <p>Treat a two-point fit as a first estimate, and check it against a third measured size, ideally near the size you plan to build. If the third point falls off the line, the range holds a cliff or a floor.</p>
 
+<h3 id="sec-cliffs">Why a Curve Has Cliffs</h3>
+<p>A line's reuse distance is the number of distinct other lines touched between two accesses to it. In a fully associative LRU cache, a reuse hits exactly when its reuse distance is less than the capacity in lines (Mattson's stack algorithm, in <a href="#/cache-misses/shadow">Shadow Caches</a>). So the miss rate at capacity C is the share of accesses whose reuse distance is C lines or more, plus the compulsory misses.</p>
+<p><strong>The reuse-distance histogram.</strong> Count the accesses at each reuse distance and plot them as a histogram, with reuse distance on the x axis and the number of accesses on the y axis. A cold access, the first touch of a line, has no earlier access, so its reuse distance is infinite and it sits at the far right. The miss rate at capacity C is the area of the histogram to the right of C, including the bar at C, divided by the total. Sweeping C from left to right traces the whole miss curve.</p>
+<p>Where many accesses share nearly the same reuse distance, the histogram has a spike. As C passes the spike, all of those accesses move from the miss side to the hit side at once, and the miss curve drops. That drop is a cliff.</p>
+<div class="example"><div class="ex-label">Example · A Cyclic Sweep Over 40 KB</div>
+<p>A loop sweeps a 40 KB array again and again through a fully associative LRU cache with 64 B lines. The array is 40 KB / 64 B = 640 lines, and every reuse has a reuse distance of 639 lines.</p>
+<ul>
+<li><strong>32 KB (512 lines) and 36 KB (576 lines):</strong> 639 is not below the capacity, so every line is evicted just before its reuse and the hit rate is 0%.</li>
+<li><strong>40 KB (640 lines):</strong> 639 is below 640, so every access after the first sweep hits. Over many sweeps the hit rate approaches 100%.</li>
+</ul>
+<p>Adding 4 KB at 36 KB gains nothing, and adding the next 4 KB gains everything. This is LRU thrashing (<a href="#/cache-patterns/thrash">Cyclic Loops Larger Than the Cache</a>). Short of the capacity that holds the loop, a thrash-resistant policy such as <a href="#/cache-replacement/bip">BIP</a> or <a href="#/cache-replacement/brrip">BRRIP</a> keeps part of it and hits on that part.</p>
+</div>
+<div class="example"><div class="ex-label">Example · Reading the Miss Rate Off a Histogram</div>
+<p>A trace of 1000 accesses mixes a small hot set, the 40 KB loop from the example above, and a long tail of rarer reuses. The cache is fully associative LRU with 64 B lines, so 32 KB is 512 lines and 40 KB is 640 lines. The histogram groups reuse distances into 64-line bins.</p>
+<div class="tbl"><svg viewBox="0 0 400 352" role="img" aria-label="Histogram of reuse distances for 1000 accesses, in bins of 64 lines. Most reuses are short: 520 accesses have a reuse distance under 64 lines. A spike of 120 accesses sits at 639 lines, a 40 KB loop. 27 accesses have reuse distances of 1024 lines or more, and 20 are cold misses with no earlier access. At a capacity of 512 lines, every bar from 512 lines rightward misses, 198 of 1000 accesses, a 19.8% miss rate. At 640 lines the loop spike moves to the hit side and the miss rate falls to 7.0%." style="width:100%;max-width:400px;display:block;font-family:var(--sans)">
+<text x="200" y="14" text-anchor="middle" style="fill:var(--ink);font-size:12px;font-weight:600">Miss rate at C = the area from C rightward</text>
+<path d="M50,160.0H390M50,100.0H390M50,40.0H390" style="fill:none;stroke:var(--rule);stroke-width:0.8"/>
+<path d="M50,30V220H390" style="fill:none;stroke:var(--muted);stroke-width:1"/>
+<g style="fill:var(--muted);font-size:11px" text-anchor="end"><text x="44" y="224.0">0</text><text x="44" y="164.0">50</text><text x="44" y="104.0">100</text><text x="44" y="44.0">150</text></g>
+<rect x="51" y="34.0" width="16" height="186.0" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="69" y="76.0" width="16" height="144.0" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="87" y="148.0" width="16" height="72.0" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="105" y="178.0" width="16" height="42.0" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="123" y="190.0" width="16" height="30.0" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="141" y="198.4" width="16" height="21.6" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="159" y="203.2" width="16" height="16.8" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="177" y="208.0" width="16" height="12.0" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="195" y="210.4" width="16" height="9.6" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="213" y="76.0" width="16" height="144.0" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="231" y="212.8" width="16" height="7.2" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="249" y="214.0" width="16" height="6.0" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="267" y="215.2" width="16" height="4.8" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="285" y="216.4" width="16" height="3.6" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="303" y="216.4" width="16" height="3.6" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="321" y="217.6" width="16" height="2.4" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="347" y="187.6" width="16" height="32.4" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="371" y="196.0" width="16" height="24.0" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<path d="M49,44l5,-4l5,4l5,-4l5,4" style="fill:none;stroke:var(--ex-bg);stroke-width:3"/>
+<text x="74" y="44" style="fill:var(--ink);font-size:11px;font-weight:600">520 (bar cut off)</text>
+<text x="221.0" y="70.0" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">120</text>
+<text x="235.0" y="90.0" style="fill:var(--muted);font-size:10px">40 KB loop,</text><text x="235.0" y="103.0" style="fill:var(--muted);font-size:10px">distance 639</text>
+<text x="355.0" y="183.6" text-anchor="middle" style="fill:var(--ink);font-size:10px">27</text><text x="379.0" y="192.0" text-anchor="middle" style="fill:var(--ink);font-size:10px">20</text>
+<path d="M194,62V224" style="fill:none;stroke:var(--grid-a-line);stroke-width:1.8;stroke-dasharray:5 3"/>
+<text x="190" y="74" text-anchor="end" style="fill:var(--grid-a-line);font-size:11px;font-weight:600">C = 512</text><text x="190" y="88" text-anchor="end" style="fill:var(--grid-a-line);font-size:11px">19.8% miss</text>
+<path d="M230,62V224" style="fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:2 3"/>
+<text x="234" y="56" style="fill:var(--muted);font-size:11px;font-weight:600">C = 640: 7.0% miss</text>
+<g style="fill:var(--muted);font-size:11px" text-anchor="middle"><text x="50" y="235">0</text><text x="122" y="235">256</text><text x="194" y="235">512</text><text x="266" y="235">768</text><text x="338" y="235">1024</text><text x="353.0" y="248">≥1024</text><text x="381.0" y="235">cold</text></g>
+<text x="190" y="260" text-anchor="middle" style="fill:var(--ink);font-size:11px">Reuse distance, lines (64-line bins)</text>
+<text transform="translate(14,130) rotate(-90)" text-anchor="middle" style="fill:var(--ink);font-size:11px">Accesses (of 1000)</text>
+<rect x="8" y="280" width="14" height="14" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/><text x="30" y="291" style="fill:var(--ink);font-size:12px">hits at C = 512: reuse distance below C</text>
+<rect x="8" y="302" width="14" height="14" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/><text x="30" y="313" style="fill:var(--ink);font-size:12px">misses at C = 512: distance C or more, plus cold</text>
+<path d="M8,331H22" style="fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:2 3"/><text x="30" y="335" style="fill:var(--ink);font-size:12px">C = 640: the 120-access spike becomes hits</text>
+</svg></div>
+<p>The tall bar at the far left is 520 reuses under 64 lines (4 KB), which hit in any cache. At C = 512 lines, every bar from the 512 bin rightward misses. That is the bins up to 1023 lines, the 27 accesses at 1024 lines or more, and the 20 cold accesses.</p>
+<div class="math chain"><span>\\(\\displaystyle M(512\\ \\text{lines}) = \\frac{(8 + 120 + 6 + 5 + 4 + 3 + 3 + 2 + 27 + 20)\\ \\text{misses}}{1000\\ \\text{accesses}} \\)</span><span>\\(\\displaystyle = 0.198 \\)</span></div>
+<p>At C = 640 lines, the 512 bin and the loop's spike move to the hit side.</p>
+<div class="math chain"><span>\\(\\displaystyle M(640\\ \\text{lines}) = \\frac{(6 + 5 + 4 + 3 + 3 + 2 + 27 + 20)\\ \\text{misses}}{1000\\ \\text{accesses}} \\)</span><span>\\(\\displaystyle = 0.070 \\)</span></div>
+<p>Growing from 32 KB to 40 KB removes 128 misses, and 120 of them are the loop. Growing on from 40 KB to 64 KB (1024 lines) removes only the 23 in the bins between, for three times the added capacity. The cliff sits exactly where the spike is.</p>
+</div>
+<p><strong>What a cliff does to a two-point fit.</strong> The power law in <a href="#/cache-size/miss-curve">The Miss Curve</a> is a straight line on log-log axes, and a cliff is a step in the real curve. A fit through two measured sizes goes wrong in a direction set by where the step falls. The graph shows two LLC workloads, each simulated at 2 MB and 8 MB, with the fitted line extended to 32 MB.</p>
+<div class="tbl"><svg viewBox="0 0 680 452" role="img" aria-label="Log-log plot of LLC misses per 1000 instructions against LLC capacity from 1 to 32 MB, with two workloads each measured at 2 and 8 MB. Workload A follows a power law with alpha 0.5 through 10 at 2 MB and 5 at 8 MB, then drops off a cliff between 12 and 16 MB, to 0.85 at 32 MB. Its two-point fit, extended to 32 MB, predicts 2.5, so it is pessimistic. Workload B is nearly flat at 1.5 at 2 MB, drops off a cliff between 3 and 5 MB, and is nearly flat again, 0.48 at 8 MB and 0.42 at 32 MB. Its two-point fit has a steep alpha of about 0.83 and predicts 0.15 at 32 MB, so it is optimistic." style="width:100%;min-width:520px;max-width:680px;display:block;font-family:var(--sans)">
+<text x="0" y="14" style="fill:var(--ink);font-size:13px;font-weight:600">A two-point fit and a cliff: beyond the measurements (A) and between them (B)</text>
+<path d="M70,330.0H520M70,292.1H520M70,241.9H520M70,204.0H520M70,166.0H520M70,115.9H520M70,77.9H520M70,40.0H520M160.0,40V330M250.0,40V330M340.0,40V330M430.0,40V330M520.0,40V330" style="fill:none;stroke:var(--rule);stroke-width:0.8"/>
+<rect x="160.0" y="40" width="180.0" height="290" style="fill:var(--grid-b);opacity:0.45"/>
+<text x="250.0" y="54" text-anchor="middle" style="fill:var(--muted);font-size:10px">measured range</text>
+<path d="M70,30V330H520" style="fill:none;stroke:var(--muted);stroke-width:1"/>
+<g style="fill:var(--muted);font-size:11px" text-anchor="end"><text x="62" y="334.0">0.1</text><text x="62" y="296.1">0.2</text><text x="62" y="245.9">0.5</text><text x="62" y="208.0">1</text><text x="62" y="170.0">2</text><text x="62" y="119.9">5</text><text x="62" y="81.9">10</text><text x="62" y="44.0">20</text></g>
+<g style="fill:var(--muted);font-size:11px" text-anchor="middle"><text x="70.0" y="347">1 MB</text><text x="160.0" y="347">2 MB</text><text x="250.0" y="347">4 MB</text><text x="340.0" y="347">8 MB</text><text x="430.0" y="347">16 MB</text><text x="520.0" y="347">32 MB</text></g>
+<text x="295.0" y="368" text-anchor="middle" style="fill:var(--ink);font-size:11px">LLC capacity, log scale (each step is one doubling)</text>
+<text transform="translate(16,185.0) rotate(-90)" text-anchor="middle" style="fill:var(--ink);font-size:11px">LLC misses / 1000 instructions, log scale</text>
+<path d="M70.0,59.0L520.0,153.8" style="fill:none;stroke:var(--trace);stroke-width:1.6;stroke-dasharray:6 4"/>
+<path d="M70.0,150.4L520.0,307.2" style="fill:none;stroke:var(--grid-b-line);stroke-width:1.6;stroke-dasharray:6 4"/>
+<path d="M70.0,59.0L72.8,59.6L75.6,60.2L78.4,60.7L81.2,61.3L84.1,61.9L86.9,62.5L89.7,63.1L92.5,63.7L95.3,64.3L98.1,64.9L100.9,65.5L103.8,66.1L106.6,66.7L109.4,67.3L112.2,67.9L115.0,68.5L117.8,69.0L120.6,69.6L123.4,70.2L126.2,70.8L129.1,71.4L131.9,72.0L134.7,72.6L137.5,73.2L140.3,73.8L143.1,74.4L145.9,75.0L148.8,75.6L151.6,76.2L154.4,76.8L157.2,77.3L160.0,77.9L162.8,78.5L165.6,79.1L168.4,79.7L171.2,80.3L174.1,80.9L176.9,81.5L179.7,82.1L182.5,82.7L185.3,83.3L188.1,83.9L190.9,84.5L193.8,85.1L196.6,85.6L199.4,86.2L202.2,86.8L205.0,87.4L207.8,88.0L210.6,88.6L213.4,89.2L216.2,89.8L219.1,90.4L221.9,91.0L224.7,91.6L227.5,92.2L230.3,92.8L233.1,93.4L235.9,93.9L238.8,94.5L241.6,95.1L244.4,95.7L247.2,96.3L250.0,96.9L252.8,97.5L255.6,98.1L258.4,98.7L261.2,99.3L264.1,99.9L266.9,100.5L269.7,101.1L272.5,101.7L275.3,102.2L278.1,102.8L280.9,103.4L283.8,104.0L286.6,104.6L289.4,105.2L292.2,105.8L295.0,106.4L297.8,107.0L300.6,107.6L303.4,108.2L306.2,108.8L309.1,109.4L311.9,109.9L314.7,110.5L317.5,111.1L320.3,111.7L323.1,112.3L325.9,112.9L328.8,113.5L331.6,114.1L334.4,114.7L337.2,115.3L340.0,115.9L342.8,116.5L345.6,117.1L348.4,117.7L351.2,118.2L354.1,118.8L356.9,119.4L359.7,120.0L362.5,120.6L365.3,121.2L368.1,121.8L370.9,122.4L373.8,123.0L376.6,123.6L379.4,124.2L382.2,124.8L385.0,125.4L387.8,126.0L390.6,126.5L393.4,127.1L396.2,128.7L399.1,132.2L401.9,137.2L404.7,143.4L407.5,150.3L410.3,157.8L413.1,165.3L415.9,172.6L418.8,179.4L421.6,185.3L424.4,189.9L427.2,192.9L430.0,194.0L432.8,194.6L435.6,195.2L438.4,195.8L441.2,196.4L444.1,197.0L446.9,197.5L449.7,198.1L452.5,198.7L455.3,199.3L458.1,199.9L460.9,200.5L463.8,201.1L466.6,201.7L469.4,202.3L472.2,202.9L475.0,203.5L477.8,204.1L480.6,204.7L483.4,205.3L486.2,205.8L489.1,206.4L491.9,207.0L494.7,207.6L497.5,208.2L500.3,208.8L503.1,209.4L505.9,210.0L508.8,210.6L511.6,211.2L514.4,211.8L517.2,212.4L520.0,213.0" style="fill:none;stroke:var(--trace);stroke-width:2.5"/>
+<path d="M70.0,178.0L72.8,178.1L75.6,178.2L78.4,178.3L81.2,178.5L84.1,178.6L86.9,178.7L89.7,178.8L92.5,178.9L95.3,179.0L98.1,179.2L100.9,179.3L103.8,179.4L106.6,179.5L109.4,179.6L112.2,179.8L115.0,179.9L117.8,180.0L120.6,180.1L123.4,180.2L126.2,180.4L129.1,180.5L131.9,180.6L134.7,180.7L137.5,180.8L140.3,180.9L143.1,181.1L145.9,181.2L148.8,181.3L151.6,181.4L154.4,181.5L157.2,181.7L160.0,181.8L162.8,181.9L165.6,182.0L168.4,182.1L171.2,182.3L174.1,182.4L176.9,182.5L179.7,182.6L182.5,182.7L185.3,182.8L188.1,183.0L190.9,183.1L193.8,183.2L196.6,183.3L199.4,183.4L202.2,183.6L205.0,183.7L207.8,183.8L210.6,183.9L213.4,184.0L216.2,184.5L219.1,185.5L221.9,187.0L224.7,189.0L227.5,191.4L230.3,194.1L233.1,197.1L235.9,200.4L238.8,203.8L241.6,207.4L244.4,211.1L247.2,214.8L250.0,218.4L252.8,222.0L255.6,225.4L258.4,228.7L261.2,231.7L264.1,234.4L266.9,236.8L269.7,238.8L272.5,240.4L275.3,241.4L278.1,241.9L280.9,242.0L283.8,242.1L286.6,242.2L289.4,242.3L292.2,242.5L295.0,242.6L297.8,242.7L300.6,242.8L303.4,242.9L306.2,243.1L309.1,243.2L311.9,243.3L314.7,243.4L317.5,243.5L320.3,243.7L323.1,243.8L325.9,243.9L328.8,244.0L331.6,244.1L334.4,244.2L337.2,244.4L340.0,244.5L342.8,244.6L345.6,244.7L348.4,244.8L351.2,245.0L354.1,245.1L356.9,245.2L359.7,245.3L362.5,245.4L365.3,245.5L368.1,245.7L370.9,245.8L373.8,245.9L376.6,246.0L379.4,246.1L382.2,246.3L385.0,246.4L387.8,246.5L390.6,246.6L393.4,246.7L396.2,246.9L399.1,247.0L401.9,247.1L404.7,247.2L407.5,247.3L410.3,247.4L413.1,247.6L415.9,247.7L418.8,247.8L421.6,247.9L424.4,248.0L427.2,248.2L430.0,248.3L432.8,248.4L435.6,248.5L438.4,248.6L441.2,248.7L444.1,248.9L446.9,249.0L449.7,249.1L452.5,249.2L455.3,249.3L458.1,249.5L460.9,249.6L463.8,249.7L466.6,249.8L469.4,249.9L472.2,250.1L475.0,250.2L477.8,250.3L480.6,250.4L483.4,250.5L486.2,250.6L489.1,250.8L491.9,250.9L494.7,251.0L497.5,251.1L500.3,251.2L503.1,251.4L505.9,251.5L508.8,251.6L511.6,251.7L514.4,251.8L517.2,252.0L520.0,252.1" style="fill:none;stroke:var(--grid-b-line);stroke-width:2.5"/>
+<circle cx="160.0" cy="77.9" r="5" style="fill:var(--trace);stroke:var(--paper);stroke-width:1.5"/>
+<circle cx="340.0" cy="115.9" r="5" style="fill:var(--trace);stroke:var(--paper);stroke-width:1.5"/>
+<circle cx="160.0" cy="181.8" r="5" style="fill:var(--grid-b-line);stroke:var(--paper);stroke-width:1.5"/>
+<circle cx="340.0" cy="244.5" r="5" style="fill:var(--grid-b-line);stroke:var(--paper);stroke-width:1.5"/>
+<g style="font-size:11px;font-weight:600"><text x="160.0" y="67.9" text-anchor="middle" style="fill:var(--trace)">10</text><text x="340.0" y="105.9" text-anchor="middle" style="fill:var(--trace)">5</text>
+<text x="160.0" y="171.8" text-anchor="middle" style="fill:var(--grid-b-line)">1.5</text><text x="340.0" y="234.5" text-anchor="middle" style="fill:var(--grid-b-line)">0.48</text></g>
+<text x="404.7" y="174.9" text-anchor="end" style="fill:var(--trace);font-size:11px;font-weight:600">cliff A</text>
+<text x="254.7" y="196.3" style="fill:var(--grid-b-line);font-size:11px;font-weight:600">cliff B</text>
+<g style="font-size:11px"><text x="528" y="157.8" style="fill:var(--trace);font-weight:600">A fit: 2.5</text><text x="528" y="171.8" style="fill:var(--muted)">fit is pessimistic</text>
+<text x="528" y="211.0" style="fill:var(--trace);font-weight:600">A real: 0.85</text>
+<text x="528" y="260.1" style="fill:var(--grid-b-line);font-weight:600">B real: 0.42</text>
+<text x="528" y="311.2" style="fill:var(--grid-b-line);font-weight:600">B fit: 0.15</text><text x="528" y="325.2" style="fill:var(--muted)">fit is optimistic</text></g>
+<g style="fill:var(--ink);font-size:11px"><path d="M0,392H22" style="stroke:var(--muted);stroke-width:2.5"/><text x="28" y="396">real miss curve</text>
+<path d="M140,392H162" style="stroke:var(--muted);stroke-width:1.6;stroke-dasharray:6 4"/><text x="168" y="396">power law through the two measurements</text>
+<circle cx="430" cy="392" r="5" style="fill:var(--muted)"/><text x="440" y="396">measured at 2 MB and 8 MB</text>
+<path d="M0,414H22" style="stroke:var(--trace);stroke-width:2.5"/><text x="28" y="418">A: α = 0.5, hot set fits at about 14 MB</text>
+<path d="M300,414H322" style="stroke:var(--grid-b-line);stroke-width:2.5"/><text x="328" y="418">B: nearly flat, hot set fits at about 4 MB</text></g>
+</svg></div>
+<ul>
+<li><strong>A, cliff beyond the measurements:</strong> the curve follows α = 0.5 through both points, 10 misses per 1000 instructions at 2 MB and 5 at 8 MB, so the fit is exact inside the measured range. A hot set of about 14 MB fits between 12 and 16 MB, and the real curve drops there. At 32 MB the fit predicts 2.5 but the real curve is at 0.85. The fit is pessimistic, so it asks for more capacity than the workload needs.</li>
+<li><strong>B, cliff between the measurements:</strong> the curve is nearly flat on both sides of a cliff at about 4 MB. The fit through 1.5 at 2 MB and 0.48 at 8 MB gets α ≈ 0.83, far steeper than the curve anywhere outside the cliff. At 32 MB it predicts 0.15 but the real curve is at 0.42. The fit is optimistic, so it promises gains that a bigger cache won't deliver.</li>
+</ul>
+<p>Both fits pass through their measured points, so two measurements alone can't reveal either cliff. A third size past 8 MB does. At 16 MB, A sits far below its line (1.2 against 3.5) and B far above its line (0.45 against 0.27).</p>
+
 <h3 id="sec-power-performance-area">Power, Performance, Area</h3>
-<ul><li><strong>Performance:</strong> fewer capacity misses, but possibly a slower hit.</li><li><strong>Power:</strong> leakage ∝ capacity, and dynamic energy per access rises with array size.</li><li><strong>Area:</strong> roughly linear in capacity plus tags. SRAM is often the largest share of core-plus-cache area.</li><li><strong>Area across nodes:</strong> SRAM bitcell scaling has largely stalled. TSMC's high-density bitcell is about 0.021 µm² on both N5 and N3E, so a MB of cache costs about the same area on both nodes while logic keeps shrinking. Cache takes a growing share of each new die, which is one reason AMD adds L3 capacity on a separate stacked SRAM die instead of on the compute die (<a href="#/cache-size/stacked">Stacked Last-Level Caches</a>).</li></ul>
+<p>A bigger cache removes misses (<a href="#/cache-size/miss-curve">The Miss Curve</a>) and pays for them three ways: a slower hit, more energy per access and more leakage, and more silicon. This section is the cost side.</p>
+<h4>Performance</h4>
+<p><strong>Hit latency grows with capacity.</strong> A bigger array has longer wordlines and bitlines, and a longer route from its edge to the farthest sub-array. Splitting it into more sub-arrays keeps each one fast, but the routing between them grows with the array's side, roughly the square root of capacity. Real load-to-use latencies, all from the level sections below:</p>
+<div class="tbl"><table><tr><th>Cache</th><th>Capacity</th><th>Load-to-use</th></tr>
+<tr><td>Skylake L1D</td><td>32 KB, 8-way</td><td>4 cycles</td></tr>
+<tr><td>Sunny Cove L1D</td><td>48 KB, 12-way</td><td>5 cycles</td></tr>
+<tr><td>Sunny Cove L2</td><td>512 KB</td><td>13 cycles</td></tr>
+<tr><td>Willow Cove L2</td><td>1.25 MB</td><td>14 cycles</td></tr>
+<tr><td>Apple M1 P-cluster L2</td><td>12 MB, shared by 4 cores</td><td>About 18 cycles</td></tr>
+<tr><td>Zen 3 L3</td><td>32 MB, shared by 8 cores</td><td>46 cycles</td></tr>
+<tr><td>Zen 3 L3 with 3D V-Cache</td><td>96 MB, shared by 8 cores</td><td>About 50 cycles</td></tr></table></div>
+<p>From 32 KB to 96 MB, capacity grows about 3000 times and latency about 12 times. Part of each jump between levels comes from the path, not the array. An L3 access first crosses the on-chip network to the slice that holds the line (NUCA, in <a href="#/cache-size/llc">Large Shared Last-Level Caches</a>).</p>
+<p><strong>The cost lands where the hits are.</strong> An added cycle on L1 hits costs on nearly every load, and it lengthens every chain of dependent loads, which an out-of-order core can't hide. An added cycle on LLC hits costs only on L2 misses, a few per 1000 instructions. That is why the L1 grows in small steps that each cost a cycle, while the LLC grows by tens of MB at a time. <a href="#/cache-size/math">The Math</a> gives the break-even.</p>
+<p><strong>Clock and bandwidth.</strong> An array that can't meet the cycle time forces another pipeline stage or a lower clock. Stacked caches lower the clock for a thermal reason instead, as in the 5800X3D's 4.5 GHz boost against the 5800X's 4.7 GHz. Bandwidth comes from banking more than from capacity. A larger cache is usually split into more banks or slices, so it can serve more independent accesses per cycle, while each bank's port stays as wide as the fill path, typically 64 B per cycle.</p>
+<h4>Power</h4>
+<p><strong>Dynamic energy per access grows with array size.</strong> A read drives a wordline, swings the bitlines, and carries the result out of the array, and all three get longer as the array grows. Horowitz's figures (ISSCC 2014, 45 nm) give the scale for one 64-bit read.</p>
+<div class="tbl"><table><tr><th>Memory</th><th>Energy per 64-bit read</th></tr>
+<tr><td>8 KB SRAM</td><td>10 pJ</td></tr>
+<tr><td>32 KB SRAM</td><td>20 pJ</td></tr>
+<tr><td>1 MB SRAM</td><td>100 pJ</td></tr>
+<tr><td>DRAM</td><td>1.3 to 2.6 nJ</td></tr></table></div>
+<p>A 1 MB read costs 10 times an 8 KB one, and one DRAM access costs as much as 13 to 26 reads of the 1 MB array. Access style matters as much as size. The L1 reads every way's data in parallel for speed. Larger caches read the tags first and then only the hit way's data, which makes them slower but spends far less energy than their size suggests.</p>
+<p><strong>Leakage grows with capacity.</strong> Every bitcell leaks whether or not it is accessed, and most lines in a large LLC sit untouched for long stretches. So leakage scales with capacity, and it is the main power cost of a large LLC. Designs fight it in three ways.</p>
+<ul>
+<li><strong>Slower, less leaky transistors:</strong> high-threshold or long-channel devices in the big arrays, where the access already takes many cycles.</li>
+<li><strong>Retention voltage:</strong> idle arrays drop to the lowest voltage that still holds their data.</li>
+<li><strong>Power gating:</strong> in deep package sleep states, Intel client parts flush the LLC and power it down.</li>
+</ul>
+<p><strong>Energy break-even.</strong> A bigger cache saves energy only if the misses it removes cost more than the extra energy it spends on every access and every cycle. Per 1000 instructions:</p>
+<div class="math">\\[ \\text{APKI} \\times \\Delta E_{\\text{access}} + \\Delta P_{\\text{leak}} \\times t_{1000} < \\Delta \\text{MPKI} \\times E_{\\text{miss}} \\]</div>
+<ul>
+<li><strong>APKI:</strong> accesses to this cache per 1000 instructions.</li>
+<li><strong>ΔE<sub>access</sub>:</strong> the extra energy of each access to the larger array.</li>
+<li><strong>ΔP<sub>leak</sub>:</strong> the extra leakage power of the added capacity.</li>
+<li><strong>t<sub>1000</sub>:</strong> the time to run 1000 instructions.</li>
+<li><strong>ΔMPKI:</strong> the misses removed per 1000 instructions.</li>
+<li><strong>E<sub>miss</sub>:</strong> the energy the level below spends serving one miss, about a DRAM access for an LLC.</li>
+</ul>
+<p>An LLC sees few accesses and its misses go to DRAM, so removing misses usually pays for its growth in energy. An L1 sees 300 to 400 accesses per 1000 instructions and its misses go to a nearby L2, so a larger L1 rarely saves energy.</p>
+<h4>Area</h4>
+<p><strong>Data bits.</strong> Area is roughly linear in capacity, and the bitcell sets the floor. With TSMC's high-density bitcell of about 0.021 µm², the bitcells alone for 1 MiB of data take this much area.</p>
+<div class="math chain"><span>\\(\\displaystyle A = 1\\ \\text{MiB} \\times \\frac{8{,}388{,}608\\ \\text{bits}}{1\\ \\text{MiB}} \\times \\frac{0.021\\ \\mu\\text{m}^2}{1\\ \\text{bit}} \\)</span><span>\\(\\displaystyle \\approx 0.176\\ \\text{mm}^2 \\)</span></div>
+<p>A real array is larger. Decoders, sense amplifiers, redundant rows and columns, and the wiring between sub-arrays all add to it.</p>
+<p><strong>Tags and state.</strong> Every line also stores a tag and state bits. Take a 1 MiB, 16-way L2 with 64 B lines and 48-bit physical addresses.</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{sets} = \\frac{1{,}048{,}576\\ \\text{B}}{64\\ \\text{B/line} \\times 16\\ \\text{lines/set}} \\)</span><span>\\(\\displaystyle = 1024\\ \\text{sets} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\text{tag} = 48\\ \\text{bits} - \\log_2 1024\\ \\text{index bits} - \\log_2 64\\ \\text{offset bits} \\)</span><span>\\(\\displaystyle = 32\\ \\text{bits} \\)</span></div>
+<p>Add about 4 bits of valid, dirty, and coherence state per line.</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{overhead} = \\frac{32\\ \\text{bits} + 4\\ \\text{bits}}{64\\ \\text{B} \\times 8\\ \\text{bits/B}} \\)</span><span>\\(\\displaystyle \\approx 7.0\\% \\)</span></div>
+<p>Doubling the capacity at the same associativity adds one index bit and removes one tag bit, so the tag share stays about the same as the cache grows. Smaller lines raise it (<a href="#/cache-line">Cache-Line Size</a>). Server caches also add ECC. SECDED over each 64-bit word adds 8 check bits, another 12.5%.</p>
+<p><strong>Area across nodes.</strong> SRAM bitcell scaling has largely stalled. TSMC's high-density bitcell is about 0.021 µm² on both N5 and N3E, so a MB of cache costs about the same area on both nodes while logic keeps shrinking. SRAM is often already the largest share of core-plus-cache area, and it takes a growing share of each new die. That is one reason AMD adds L3 capacity on a separate stacked SRAM die instead of on the compute die (<a href="#/cache-size/stacked">Stacked Last-Level Caches</a>).</p>
+
+<h3 id="sec-small">Small, Fast L1 Caches</h3>
+<p><strong>Motivation.</strong> The L1D sits in the load-to-use loop: every dependent instruction waits for it, so each extra cycle of hit latency costs IPC on every workload. The L1 is therefore as large as it can be while still meeting a 4- or 5-cycle target at full clock.</p>
+<p><strong>How it works.</strong> The L1 is indexed with virtual address bits while the TLB translates in parallel (virtually indexed, physically tagged, VIPT). To avoid aliasing, the index and offset bits must lie inside the page offset, which caps the size at page size × ways. With 4 KB pages, growing the L1 means adding ways.</p>
+<div class="example"><div class="ex-label">Example · Growing the L1D by Adding Ways</div>
+<p>Intel went from Skylake's 32 KB, 8-way, 4-cycle L1D to Sunny Cove's 48 KB, 12-way, 5-cycle L1D. In page size × ways, that is 4 KB × 8 to 4 KB × 12, and it cost one more cycle. AMD's Zen 4 kept 32 KB, 8 ways, and 4 cycles.</p>
+<p>A larger page lifts the cap without more ways. Apple's Firestorm cores use 16 KB pages, so 8 ways allow a 128 KB L1D.</p>
+</div>
+<p><strong>Implementation.</strong> The array is split into small sub-arrays so wordlines and bitlines stay short. All ways' tags and data are read in parallel with the TLB lookup, and the hit way's data is selected at the end. Size beyond what the cycle allows forces either another pipeline stage or a lower clock.</p>
+<h4>Where Small L1 Caches Help</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/hot">Small hot working sets</a> that fit in 32 to 48 KB</li><li><a href="#/cache-patterns/tiled">Tiled loops</a> whose inner tiles are sized for the L1</li><li>Stack pushes and pops with short reuse distances</li></ul></td><td><ul><li>548.exchange2_r</li><li>508.namd_r inner kernels</li><li>BLIS and OpenBLAS GEMM micro-kernels</li><li>AES and CRC table lookups</li></ul></td></tr></table></div>
+<h4>Where Small L1 Caches Hurt</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets between the L1 size and a few MB, which pay L2 latency on every miss</li><li><a href="#/cache-patterns/ifetch">Large instruction footprints</a> that overflow the L1I</li><li><a href="#/cache-patterns/pointer">Pointer chasing</a> over structures far larger than the L1</li></ul></td><td><ul><li>505.mcf_r</li><li>520.omnetpp_r</li><li>MySQL and PostgreSQL (L1I misses)</li><li>502.gcc_r</li></ul></td></tr></table></div>
+
+<h3 id="sec-mid">Private Mid-Level Caches</h3>
+<p><strong>Motivation.</strong> An L1 miss that goes straight to a shared LLC pays 40 to 70 cycles across the on-chip network. A private L2 of 1 to 2 MB catches most L1 misses in about 15 cycles, holds the code footprint of server software, and isn't contested by other cores.</p>
+<p><strong>How it works.</strong> The L2 is private to one core, physically indexed, and holds L1 victims plus most hardware-prefetched lines (Intel's L2 streamer prefetches into it). It is usually non-inclusive of the L1s. Because it is accessed far less often than the L1, it can use more ways and serial tag-then-data access.</p>
+<div class="example"><div class="ex-label">Example · Server L2s Growing</div>
+<p>Skylake-SP grew the server L2 from 256 KB to 1 MB and shrank the shared L3 from 2.5 to 1.375 MB per core, moving capacity from the shared level to the private one.</p>
+<p>Zen 4 doubled Zen 3's 512 KB L2 to 1 MB at about 14 cycles. Raptor Cove and Sapphire Rapids cores have 2 MB, 16-way L2s.</p>
+</div>
+<p><strong>Implementation.</strong> Tags are read first, then only the hit way's data array, which saves most of the energy of reading every way. The array is split into a few banks so a fill and a lookup can proceed together, and the fill path to the L1 is typically 64 bytes per cycle.</p>
+<h4>Where Mid-Level Caches Help</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/ifetch">Instruction footprints</a> of 0.5 to 2 MB</li><li>Data working sets just above the L1 size</li><li><a href="#/cache-patterns/tiled">Blocked loops</a> with an L2-sized blocking level</li></ul></td><td><ul><li>502.gcc_r and 500.perlbench_r</li><li>OLTP database code (MySQL, PostgreSQL)</li><li>GotoBLAS-style GEMM, which keeps a packed block of A in L2</li><li>531.deepsjeng_r's search state</li></ul></td></tr></table></div>
+<h4>Where Mid-Level Caches Hurt</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/stream">Sequential streams</a> with no reuse</li><li><a href="#/cache-patterns/random">Random lookups</a> over tables of GBs</li><li><a href="#/cache-patterns/shared">Shared data</a>, which is duplicated in every private L2 and moves by coherence</li></ul></td><td><ul><li>519.lbm_r</li><li>STREAM</li><li>HPCC RandomAccess (GUPS)</li><li>Lock-heavy server code with contended counters</li></ul></td></tr></table></div>
+
+<h3 id="sec-llc">Large Shared Last-Level Caches</h3>
+<p><strong>Motivation.</strong> The LLC is the last stop before DRAM, which costs 80 to 100 ns, or 300 to 500 cycles at 4 to 5 GHz. It also lets cores share capacity: one core with a large working set can use more than an even share.</p>
+<p><strong>How it works.</strong> The LLC is split into slices, usually one beside each core, and a hash of the physical address picks the slice. Latency depends on how far the slice is from the requesting core (non-uniform cache access, NUCA). The LLC is inclusive, exclusive, or non-inclusive of the private levels, and non-inclusive designs add a snoop filter or directory to track private copies.</p>
+<div class="example"><div class="ex-label">Example · Sapphire Rapids and Zen 4 L3</div>
+<p>Sapphire Rapids has 1.875 MB of L3 per core, 105 MB on a 56-core part. A Zen 4 core complex shares 32 MB of 16-way L3 at about 50 cycles.</p>
+</div>
+<div class="example"><div class="ex-label">Example · Apple M1's Cluster-Shared L2</div>
+<p>Apple's M1 has no private L2 and no CPU L3. Its four Firestorm P-cores share one 12 MB L2 at about 18 cycles, or 5.6 ns at 3.2 GHz. Behind it sits an 8 MB system level cache (SLC) that the CPU clusters, the GPU, and the other blocks on the chip all share. AnandTech's latency tests suggested a single core reaches only about 8 MB of the L2, but that is still several times a 1 to 2 MB private L2.</p>
+<p>The tradeoff is capacity against latency. One busy core can use most of the cluster's capacity instead of a fixed quarter, which suits client workloads where one or two threads dominate. Every L1 miss pays the large array's 18 cycles, more than the 14 to 16 cycles of a 1 to 2 MB private L2.</p>
+</div>
+<p><strong>Implementation.</strong> Each slice has its own tag and data arrays plus a controller that also acts as the home agent for coherence. Slices are reached over a ring or mesh. Accesses are tag-then-data, and the slice hash is chosen to spread consecutive lines and common strides evenly.</p>
+<h4>Where Large LLCs Help</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 2 to 30 MB</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> whose hot part newly fits</li><li>Read-mostly data shared by many threads</li></ul></td><td><ul><li>520.omnetpp_r</li><li>523.xalancbmk_r</li><li>Database buffer-pool hot pages and index upper levels</li><li>Graph analytics on graphs of a few million edges</li></ul></td></tr></table></div>
+<h4>Where Large LLCs Hurt</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/stream">Streams</a> far larger than the LLC</li><li><a href="#/cache-patterns/random">Uniform random lookups</a> over GB-scale tables</li><li>Working sets that fit in L2, which only see the LLC's extra latency and leakage</li></ul></td><td><ul><li>519.lbm_r</li><li>HPCC RandomAccess (GUPS)</li><li>Graph analytics on billion-edge graphs, such as the GAP suite's Twitter input</li><li>548.exchange2_r</li></ul></td></tr></table></div>
+
+<h3 id="sec-stacked">Stacked Last-Level Caches</h3>
+<p><strong>Motivation.</strong> A planar LLC can only grow by growing the die, and its wires get longer. Stacking a second SRAM die on top adds capacity at almost the same footprint and only a few cycles of latency.</p>
+<p><strong>How it works.</strong> An SRAM die is bonded face to face on top of the compute die's L3 region, with through-silicon vias and direct copper-to-copper hybrid bonds connecting it to the L3 controller below. The added arrays extend the existing L3, so software sees one larger cache. The stack insulates the cores thermally, so clocks and voltage limits are lower.</p>
+<div class="example"><div class="ex-label">Example · AMD 3D V-Cache</div>
+<p>AMD's Ryzen 7 5800X3D stacks 64 MB on a 32 MB L3 for 96 MB. It pays about 4 more cycles of L3 latency and a 4.5 GHz boost clock instead of the 5800X's 4.7 GHz.</p>
+<p>AMD's Milan-X server parts reach 768 MB of L3 per socket, and AMD reported RTL simulation with Synopsys VCS running 66% faster than on the same-core-count Milan part.</p>
+</div>
+<p><strong>Implementation.</strong> Hybrid bonding gives a pitch of about 9 µm, so thousands of signals cross between dies. The L3 controller on the base die manages both dies' arrays, so the stacked die holds SRAM and little else.</p>
+<h4>Where Stacked LLCs Help</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 32 to 100 MB that miss a planar LLC</li><li><a href="#/cache-patterns/ifetch">Very large instruction footprints</a> with irregular data</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> that fit only in the larger cache</li></ul></td><td><ul><li>RTL simulation (Synopsys VCS, Verilator)</li><li>Games with large world state</li><li>CFD and finite-element solvers on mid-sized meshes</li></ul></td></tr></table></div>
+<h4>Where Stacked LLCs Hurt</h4>
+<div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Compute-bound code with <a href="#/cache-patterns/hot">small working sets</a>, which only feels the lower clock</li><li><a href="#/cache-patterns/stream">Streams</a> far larger than even the stacked cache</li></ul></td><td><ul><li>548.exchange2_r</li><li>Cinebench-style rendering</li><li>519.lbm_r and STREAM</li></ul></td></tr></table></div>
+
 <h3 id="sec-workload">By Workload</h3>
 <div class="tbl"><table><tr><th>Workload</th><th>Effect</th></tr>
 <tr><td>Compute-bound</td><td>No gain once the small working set fits, and a slower hit can hurt.</td></tr>
