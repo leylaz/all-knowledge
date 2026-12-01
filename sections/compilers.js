@@ -530,7 +530,9 @@ for (i = 0; i &lt; n; i += 8) {
 </ul>
 <p>Both also <strong>coalesce</strong>: when a copy <code>v7 = v3</code> joins two values that don't interfere, giving them the same register deletes the move. Phi instructions turn into exactly such copies, so coalescing is what makes leaving SSA cheap.</p>
 <h3 id="sec-spill">Spill and Fill</h3>
-<p>When the pressure exceeds the registers, the allocator <strong>spills</strong> a value: it gives the value a stack slot, stores it after its definition, and inserts a <strong>fill</strong> before each later use. With only 2 registers for the block above, v0 is the natural choice. It is live across the peak at instruction 3 without being used there (its uses are at 2 and 5):</p>
+<p>When the pressure exceeds the registers, the allocator <strong>spills</strong> a value: it gives the value a slot in the function's stack frame, stores it there after its definition, and inserts a <strong>fill</strong> before each later use. The store frees the register for other values until the fill brings the value back. The best value to spill is one that won't be needed for a while.</p>
+<p>Think of a desk with room for only a few open papers. To make space, you put one in a drawer and take it out again when you need it. The registers are the desk and the stack frame is the drawer. Each trip to the drawer is a store or a load, and it goes through the data cache like any other memory access.</p>
+<p>With only 2 registers for the block above, v0 is the natural choice. It is live across the peak at instruction 3 without being used there (its uses are at 2 and 5):</p>
 <pre><code>0: v0 = load [a]
    store [sp+8], v0       ; spill
 1: v1 = load [b]
@@ -547,6 +549,7 @@ for (i = 0; i &lt; n; i += 8) {
 <li><strong>Loop-aware costs:</strong> spill costs are weighted by loop depth, so a value used once before a loop is spilled before one used on every iteration.</li>
 </ul>
 <p>Calls force the same trade-off. Caller-saved registers don't survive a call, so a value live across one must sit in a callee-saved register (which the prologue then has to save) or be stored before the call and reloaded after it, a spill and fill by another name.</p>
+<p><strong>Spills in the cache metrics:</strong> spill stores and fills don't appear in the source code. The allocator adds them only because it ran out of registers. Each spill is an extra store and each fill an extra load to the L1 data cache, so high register pressure raises the L1D's <a href="#/cache-size/miss-curve">APKI</a> (accesses per 1000 instructions) above what the source suggests. The stack slots are few and touched often, so these accesses almost always hit. They raise APKI much more than MPKI, which also lowers the L1D miss rate (MPKI divided by APKI) without any change in the program's real locality.</p>
 <h3 id="sec-frames">Prologue and Epilogue</h3>
 <p>The <strong>prologue</strong> is the code at a function's entry that builds its stack frame: it saves the callee-saved registers the function will use and reserves room for locals and spill slots. The <strong>epilogue</strong> undoes it in reverse order just before <code>ret</code>. A typical x86-64 (System V ABI) function that keeps a frame pointer:</p>
 <pre><code>g:
