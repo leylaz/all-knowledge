@@ -566,6 +566,36 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <li><strong>Wrong-path loads:</strong> counting speculative loads ties APKI to how long mispredicted branches take to resolve, which grows when the branch waits on a miss. Counting retired loads removes this.</li>
 </ul>
 <p>For an L1, the bigger problem is the law itself. Because of the VIPT limit in <a href="#/cache-size/small">Small, Fast L1 Caches</a>, an L1 grows by adding ways, so a sweep changes capacity and associativity together and the fitted α mixes the two. Real L1 sizes also come in only a few steps, such as 32, 48, and 64 KB, which is too short a range to trust a fit.</p>
+<p><strong>What changes APKI in the code.</strong> Within one size sweep the binary is fixed, so none of the following moves APKI. Across binaries they do, so compare APKI and MPKI only between runs of the same binary, or normalize by work done (per element, per query) instead of per instruction. APKI is a ratio, so a change can move it by changing the accesses (the numerator) or the instructions (the denominator).</p>
+<ul>
+<li><strong>Compiler optimizations that remove loads and stores (APKI goes down):</strong>
+  <ul>
+  <li><a href="#/comp-regalloc/spill">Spills and fills</a>: better register allocation, or lower register pressure, removes the extra stack stores and reloads.</li>
+  <li><a href="#/c-fast/alias">Redundant load and store elimination</a>: when the compiler can prove two pointers don't alias (<code>restrict</code>, strict aliasing, a value copied to a local), it keeps a value in a register instead of reloading it after every store, and stores an accumulator once instead of every iteration.</li>
+  <li><a href="#/comp-opt/classic">Common subexpression elimination</a>: a repeated expression that includes a load is loaded once and reused.</li>
+  <li><a href="#/comp-ir/promote">Scalar replacement</a> (mem2reg and SROA): local variables and struct fields move from stack slots into registers. This is the main reason <code>-O0</code> code has a much higher L1D APKI than <code>-O2</code> code.</li>
+  <li><a href="#/comp-opt/loops">Loop-invariant code motion</a>: a load whose address and value don't change in the loop is hoisted and runs once instead of every iteration.</li>
+  <li><a href="#/comp-opt/branches">Inlining</a>: removes the call's return-address store, the return's load, argument passing through memory, and the callee's prologue saves and epilogue restores. It can also raise register pressure and add spills, which pushes APKI back up.</li>
+  <li><a href="#/perf-roofline/moving">Loop fusion</a>: two loops over the same arrays become one, so an intermediate value stays in a register instead of being stored by the first loop and loaded by the second.</li>
+  </ul></li>
+<li><strong>Compiler optimizations that remove instructions but not accesses (APKI goes up):</strong>
+  <ul>
+  <li><a href="#/comp-opt/loops">Loop unrolling</a>: unrolling 4× removes 3 of every 4 counter increments, compares, and branches, but every load and store stays. APKI and MPKI both rise by the same factor, so the miss rate and the cache traffic don't change.</li>
+  <li><a href="#/comp-ir/codegen">Instruction selection and the ISA</a>: an x86-64 load-op instruction such as <code>add rax, [rbx]</code> folds a load into an ALU instruction, where AArch64 needs a separate <code>ldr</code>. The same source has a higher APKI on x86-64 for the same accesses.</li>
+  </ul></li>
+<li><strong>Compiler optimizations that change both:</strong>
+  <ul>
+  <li><a href="#/comp-opt/loops">Vectorization</a>: one 256-bit AVX2 load brings in 8 floats, so a loop like <code>c[i] = a[i] + b[i]</code> issues about 8× fewer loads and stores per element and about 8× fewer instructions. APKI barely moves while the L1D sees an eighth of the accesses for the same work, which only a per-element count shows.</li>
+  <li><a href="#/cache-patterns/random">Software prefetching</a>: each prefetch instruction adds an instruction and an L1D access (most cores count it as a load), so APKI goes up. It turns later demand misses into hits, so the demand miss rate goes down, and whether the next level counts the prefetch as an access depends on the counter.</li>
+  </ul></li>
+<li><strong>Data and code layout (mostly moves the APKI of the levels below the L1):</strong>
+  <ul>
+  <li><a href="#/cache-patterns/tiled">Blocking or tiling</a>: the L1D's loads and stores stay about the same (register blocking lowers them), but fewer L1 misses means fewer L2 accesses, so the L2's APKI goes down.</li>
+  <li><a href="#/c-hood/structs">Alignment</a>: an access that crosses a 64 B line boundary is a split access that touches two lines, and many cores count it as two L1D accesses. Aligned, line-sized records also touch fewer lines per record, which lowers the APKI of every level below.</li>
+  <li><a href="#/false-sharing/fixing-it">Reducing false sharing</a>: padding per-thread data onto separate lines removes the coherence misses, so the L1 misses less and the L2 and LLC see fewer accesses (and fewer snoops).</li>
+  <li><a href="#/comp-opt/branches">Hot and cold code placement</a>: packing hot code together and making likely paths fall through means fewer taken branches and fewer fetch blocks per instruction, which lowers the L1I's APKI and the L2's instruction-side APKI.</li>
+  </ul></li>
+</ul>
 <p><strong>The cost of halving the misses.</strong> Each doubling multiplies the misses by 2<sup>−α</sup>, so n doublings multiply them by 2<sup>−αn</sup>. Setting that to one half gives the number of doublings per halving, and the capacity factor r that halves the misses.</p>
 <div class="math chain"><span>\\(\\displaystyle 2^{-\\alpha n} = \\frac{1}{2} \\)</span><span>\\(\\displaystyle \\Rightarrow\\ \\alpha n = 1 \\)</span><span>\\(\\displaystyle \\Rightarrow\\ n = \\frac{1}{\\alpha}\\ \\text{doublings} \\)</span></div>
 <div class="math chain"><span>\\(\\displaystyle r = 2^{n} \\)</span><span>\\(\\displaystyle = 2^{1/\\alpha} \\)</span></div>
