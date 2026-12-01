@@ -419,7 +419,10 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <h3 id="sec-small">Small, Fast L1 Caches</h3>
 <p><strong>Motivation.</strong> The L1D sits in the load-to-use loop: every dependent instruction waits for it, so each extra cycle of hit latency costs IPC on every workload. The L1 is therefore as large as it can be while still meeting a 4- or 5-cycle target at full clock.</p>
 <p><strong>How it works.</strong> The L1 is indexed with virtual address bits while the TLB translates in parallel (virtually indexed, physically tagged, VIPT). To avoid aliasing, the index and offset bits must lie inside the page offset, which caps the size at page size × ways. With 4 KB pages, growing the L1 means adding ways.</p>
-<p><strong>Example.</strong> Intel went from Skylake's 32 KB, 8-way, 4-cycle L1D to Sunny Cove's 48 KB, 12-way, 5-cycle L1D: 4 KB × 8 to 4 KB × 12, and one more cycle. AMD's Zen 4 kept 32 KB, 8 ways, and 4 cycles. Apple's Firestorm cores use 16 KB pages, so 8 ways allow a 128 KB L1D.</p>
+<div class="example"><div class="ex-label">Example · Growing the L1D by Adding Ways</div>
+<p>Intel went from Skylake's 32 KB, 8-way, 4-cycle L1D to Sunny Cove's 48 KB, 12-way, 5-cycle L1D. In page size × ways, that is 4 KB × 8 to 4 KB × 12, and it cost one more cycle. AMD's Zen 4 kept 32 KB, 8 ways, and 4 cycles.</p>
+<p>A larger page lifts the cap without more ways. Apple's Firestorm cores use 16 KB pages, so 8 ways allow a 128 KB L1D.</p>
+</div>
 <p><strong>Implementation.</strong> The array is split into small sub-arrays so wordlines and bitlines stay short. All ways' tags and data are read in parallel with the TLB lookup, and the hit way's data is selected at the end. Size beyond what the cycle allows forces either another pipeline stage or a lower clock.</p>
 <h4>Where Small L1 Caches Help</h4>
 <div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/hot">Small hot working sets</a> that fit in 32 to 48 KB</li><li><a href="#/cache-patterns/tiled">Tiled loops</a> whose inner tiles are sized for the L1</li><li>Stack pushes and pops with short reuse distances</li></ul></td><td><ul><li>548.exchange2_r</li><li>508.namd_r inner kernels</li><li>BLIS and OpenBLAS GEMM micro-kernels</li><li>AES and CRC table lookups</li></ul></td></tr></table></div>
@@ -429,7 +432,10 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <h3 id="sec-mid">Private Mid-Level Caches</h3>
 <p><strong>Motivation.</strong> An L1 miss that goes straight to a shared LLC pays 40 to 70 cycles across the on-chip network. A private L2 of 1 to 2 MB catches most L1 misses in about 15 cycles, holds the code footprint of server software, and isn't contested by other cores.</p>
 <p><strong>How it works.</strong> The L2 is private to one core, physically indexed, and holds L1 victims plus most hardware-prefetched lines (Intel's L2 streamer prefetches into it). It is usually non-inclusive of the L1s. Because it is accessed far less often than the L1, it can use more ways and serial tag-then-data access.</p>
-<p><strong>Example.</strong> Skylake-SP grew the server L2 from 256 KB to 1 MB and shrank the shared L3 from 2.5 to 1.375 MB per core. Zen 4 doubled Zen 3's 512 KB L2 to 1 MB at about 14 cycles. Raptor Cove and Sapphire Rapids cores have 2 MB, 16-way L2s.</p>
+<div class="example"><div class="ex-label">Example · Server L2s Growing</div>
+<p>Skylake-SP grew the server L2 from 256 KB to 1 MB and shrank the shared L3 from 2.5 to 1.375 MB per core, moving capacity from the shared level to the private one.</p>
+<p>Zen 4 doubled Zen 3's 512 KB L2 to 1 MB at about 14 cycles. Raptor Cove and Sapphire Rapids cores have 2 MB, 16-way L2s.</p>
+</div>
 <p><strong>Implementation.</strong> Tags are read first, then only the hit way's data array, which saves most of the energy of reading every way. The array is split into a few banks so a fill and a lookup can proceed together, and the fill path to the L1 is typically 64 bytes per cycle.</p>
 <h4>Where Mid-Level Caches Help</h4>
 <div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li><a href="#/cache-patterns/ifetch">Instruction footprints</a> of 0.5 to 2 MB</li><li>Data working sets just above the L1 size</li><li><a href="#/cache-patterns/tiled">Blocked loops</a> with an L2-sized blocking level</li></ul></td><td><ul><li>502.gcc_r and 500.perlbench_r</li><li>OLTP database code (MySQL, PostgreSQL)</li><li>GotoBLAS-style GEMM, which keeps a packed block of A in L2</li><li>531.deepsjeng_r's search state</li></ul></td></tr></table></div>
@@ -439,7 +445,9 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <h3 id="sec-llc">Large Shared Last-Level Caches</h3>
 <p><strong>Motivation.</strong> The LLC is the last stop before DRAM, which costs 80 to 100 ns, or 300 to 500 cycles at 4 to 5 GHz. It also lets cores share capacity: one core with a large working set can use more than an even share.</p>
 <p><strong>How it works.</strong> The LLC is split into slices, usually one beside each core, and a hash of the physical address picks the slice. Latency depends on how far the slice is from the requesting core (non-uniform cache access, NUCA). The LLC is inclusive, exclusive, or non-inclusive of the private levels, and non-inclusive designs add a snoop filter or directory to track private copies.</p>
-<p><strong>Example.</strong> Sapphire Rapids has 1.875 MB of L3 per core, 105 MB on a 56-core part. A Zen 4 core complex shares 32 MB of 16-way L3 at about 50 cycles.</p>
+<div class="example"><div class="ex-label">Example · Sapphire Rapids and Zen 4 L3</div>
+<p>Sapphire Rapids has 1.875 MB of L3 per core, 105 MB on a 56-core part. A Zen 4 core complex shares 32 MB of 16-way L3 at about 50 cycles.</p>
+</div>
 <p><strong>Implementation.</strong> Each slice has its own tag and data arrays plus a controller that also acts as the home agent for coherence. Slices are reached over a ring or mesh. Accesses are tag-then-data, and the slice hash is chosen to spread consecutive lines and common strides evenly.</p>
 <h4>Where Large LLCs Help</h4>
 <div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 2 to 30 MB</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> whose hot part newly fits</li><li>Read-mostly data shared by many threads</li></ul></td><td><ul><li>520.omnetpp_r</li><li>523.xalancbmk_r</li><li>Database buffer-pool hot pages and index upper levels</li><li>Graph analytics on graphs of a few million edges</li></ul></td></tr></table></div>
@@ -449,7 +457,10 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <h3 id="sec-stacked">Stacked Last-Level Caches</h3>
 <p><strong>Motivation.</strong> A planar LLC can only grow by growing the die, and its wires get longer. Stacking a second SRAM die on top adds capacity at almost the same footprint and only a few cycles of latency.</p>
 <p><strong>How it works.</strong> An SRAM die is bonded face to face on top of the compute die's L3 region, with through-silicon vias and direct copper-to-copper hybrid bonds connecting it to the L3 controller below. The added arrays extend the existing L3, so software sees one larger cache. The stack insulates the cores thermally, so clocks and voltage limits are lower.</p>
-<p><strong>Example.</strong> AMD's Ryzen 7 5800X3D stacks 64 MB on a 32 MB L3 for 96 MB, at about 4 more cycles of L3 latency and a 4.5 GHz boost clock instead of the 5800X's 4.7 GHz. AMD's Milan-X server parts reach 768 MB of L3 per socket, and AMD reported RTL simulation with Synopsys VCS running 66% faster than on the same-core-count Milan part.</p>
+<div class="example"><div class="ex-label">Example · AMD 3D V-Cache</div>
+<p>AMD's Ryzen 7 5800X3D stacks 64 MB on a 32 MB L3 for 96 MB. It pays about 4 more cycles of L3 latency and a 4.5 GHz boost clock instead of the 5800X's 4.7 GHz.</p>
+<p>AMD's Milan-X server parts reach 768 MB of L3 per socket, and AMD reported RTL simulation with Synopsys VCS running 66% faster than on the same-core-count Milan part.</p>
+</div>
 <p><strong>Implementation.</strong> Hybrid bonding gives a pitch of about 9 µm, so thousands of signals cross between dies. The L3 controller on the base die manages both dies' arrays, so the stacked die holds SRAM and little else.</p>
 <h4>Where Stacked LLCs Help</h4>
 <div class="tbl"><table class="halves"><tr><th>Access Patterns</th><th>Workloads</th></tr><tr><td><ul><li>Working sets of 32 to 100 MB that miss a planar LLC</li><li><a href="#/cache-patterns/ifetch">Very large instruction footprints</a> with irregular data</li><li><a href="#/cache-patterns/pointer">Pointer structures</a> that fit only in the larger cache</li></ul></td><td><ul><li>RTL simulation (Synopsys VCS, Verilator)</li><li>Games with large world state</li><li>CFD and finite-element solvers on mid-sized meshes</li></ul></td></tr></table></div>
@@ -502,13 +513,61 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <p><strong>Misses removed.</strong> Growing from C<sub>0</sub> to C<sub>1</sub> removes the gap between two points on the curve.</p>
 <div class="math">\\[ \\Delta M = M(C_{0}) - M(C_{1}) = M_{0} \\left[1 - \\left(\\frac{C_{1}}{C_{0}}\\right)^{-\\alpha}\\right] \\]</div>
 <p>The bracket, s, is the share of today's misses that the growth removes. It depends only on the size ratio and α, not on how many misses there are. Multiplying by M<sub>0</sub> turns that share into misses removed, so the same growth saves more on a workload that misses more.</p>
-<p><strong>Example.</strong> Grow a 1.25 MB L2 (Golden Cove) to 2 MB (Raptor Cove) on a workload with M<sub>0</sub> = 5 L2 misses per 1000 instructions.</p>
-<div class="math">\\[ s_{0.5} = 1 - \\left(\\frac{2\\ \\text{MB}}{1.25\\ \\text{MB}}\\right)^{-0.5} \\approx 0.209 \\qquad \\Delta M \\approx 5 \\times 0.209 \\approx 1.05\\ \\text{misses per 1000 instructions} \\]</div>
-<div class="math">\\[ s_{0.3} = 1 - \\left(\\frac{2\\ \\text{MB}}{1.25\\ \\text{MB}}\\right)^{-0.3} \\approx 0.132 \\qquad \\Delta M \\approx 5 \\times 0.132 \\approx 0.66\\ \\text{misses per 1000 instructions} \\]</div>
+<div class="example"><div class="ex-label">Example · Golden Cove to Raptor Cove L2</div>
+<p>Grow a 1.25 MB L2 (Golden Cove) to 2 MB (Raptor Cove). Today the workload measures M<sub>0</sub> = 5 L2 misses per 1000 instructions at C<sub>0</sub> = 1.25 MB, and the new size is C<sub>1</sub> = 2 MB.</p>
+<p>With the typical α = 0.5, the share removed, s<sub>0.5</sub>, is about a fifth.</p>
+<div class="math chain"><span>\\(\\displaystyle s_{0.5} = 1 - \\left(\\frac{2\\ \\text{MB}}{1.25\\ \\text{MB}}\\right)^{-0.5} \\)</span><span>\\(\\displaystyle \\approx 0.209 \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\Delta M_{0.5} = \\frac{5\\ \\text{misses}}{1000\\ \\text{instructions}} \\times s_{0.5} \\)</span><span>\\(\\displaystyle \\approx \\frac{1.05\\ \\text{misses}}{1000\\ \\text{instructions}} \\)</span></div>
+<p>With a flatter α = 0.3, the same growth removes only about an eighth.</p>
+<div class="math chain"><span>\\(\\displaystyle s_{0.3} = 1 - \\left(\\frac{2\\ \\text{MB}}{1.25\\ \\text{MB}}\\right)^{-0.3} \\)</span><span>\\(\\displaystyle \\approx 0.132 \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\Delta M_{0.3} = \\frac{5\\ \\text{misses}}{1000\\ \\text{instructions}} \\times s_{0.3} \\)</span><span>\\(\\displaystyle \\approx \\frac{0.66\\ \\text{misses}}{1000\\ \\text{instructions}} \\)</span></div>
+<div class="tbl"><svg viewBox="0 0 330 320" role="img" aria-label="L2 misses per 1000 instructions as three bars. Today's 1.25 MB L2 has 5.0. A 2 MB L2 with alpha 0.5 keeps 3.95 and removes 1.05. A 2 MB L2 with alpha 0.3 keeps 4.34 and removes 0.66." style="width:100%;max-width:330px;display:block;font-family:var(--sans)">
+<text x="165" y="16" text-anchor="middle" style="fill:var(--ink);font-size:12px;font-weight:600">L2 misses per 1000 instructions</text>
+<path d="M40,194H300M40,158H300M40,122H300M40,86H300M40,50H300" style="fill:none;stroke:var(--rule);stroke-width:0.8"/>
+<path d="M40,40V230H300" style="fill:none;stroke:var(--muted);stroke-width:1"/>
+<g style="fill:var(--muted);font-size:11px" text-anchor="end"><text x="34" y="234">0</text><text x="34" y="198">1</text><text x="34" y="162">2</text><text x="34" y="126">3</text><text x="34" y="90">4</text><text x="34" y="54">5</text></g>
+<rect x="60" y="50" width="60" height="180" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="145" y="87.7" width="60" height="142.3" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="145" y="50" width="60" height="37.7" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<rect x="230" y="73.7" width="60" height="156.3" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<rect x="230" y="50" width="60" height="23.7" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<g style="font-size:11px;font-weight:600" text-anchor="middle"><text x="90" y="68" style="fill:var(--ink)">5.0</text><text x="175" y="105" style="fill:var(--ink)">3.95</text><text x="260" y="91" style="fill:var(--ink)">4.34</text><text x="175" y="73" style="fill:var(--grid-a-line)">−1.05</text><text x="260" y="66" style="fill:var(--grid-a-line)">−0.66</text></g>
+<g style="fill:var(--ink);font-size:11px" text-anchor="middle"><text x="90" y="246">1.25 MB</text><text x="175" y="246">2 MB</text><text x="260" y="246">2 MB</text></g>
+<g style="fill:var(--muted);font-size:11px" text-anchor="middle"><text x="90" y="260">today</text><text x="175" y="260">α = 0.5</text><text x="260" y="260">α = 0.3</text></g>
+<rect x="8" y="276" width="14" height="14" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/><text x="30" y="287" style="fill:var(--ink);font-size:12px">misses left, M(C₁)</text>
+<rect x="8" y="300" width="14" height="14" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/><text x="30" y="311" style="fill:var(--ink);font-size:12px">misses removed, ΔM = M₀ × s</text>
+</svg></div>
+<p>The same 1.6× growth removes 21% or 13% of today's misses depending on α, so knowing α for the workload matters as much as knowing M<sub>0</sub>.</p>
+</div>
 <p><strong>Break-even.</strong> If the growth costs something else, such as a cycle of hit latency or bits taken from another structure, set ΔM × (cycles per removed miss) equal to that cost and solve for M<sub>0</sub>. Workloads that miss more than the break-even M<sub>0</sub><sup>*</sup> gain from the growth. The <a href="#/fe-targets/practice">BTB partial-tag problem</a> works through this.</p>
 <div class="math">\\[ M_{0}^{*} = \\frac{\\text{cost in cycles per 1000 instructions}}{\\text{cycles per removed miss} \\times s} \\]</div>
-<p><strong>Fitting α.</strong> Measure the miss rate at two sizes and solve for the exponent. If the 1.25 MB L2 above measures 5 and the 2 MB one measures 4.2 misses per 1000 instructions, α ≈ 0.37.</p>
-<div class="math">\\[ \\alpha = -\\frac{\\ln\\left(M_{1} / M_{0}\\right)}{\\ln\\left(C_{1} / C_{0}\\right)} = -\\frac{\\ln\\left(4.2 / 5\\right)}{\\ln\\left(2\\ \\text{MB} / 1.25\\ \\text{MB}\\right)} \\approx 0.37 \\]</div>
+<p><strong>Fitting α.</strong> Measure the miss rate at two sizes and solve for the exponent. M<sub>1</sub> is the miss rate measured at the second capacity, C<sub>1</sub>.</p>
+<div class="math chain"><span>\\(\\displaystyle \\alpha = -\\frac{\\ln\\left(M_{1} / M_{0}\\right)}{\\ln\\left(C_{1} / C_{0}\\right)} \\)</span></div>
+<div class="example"><div class="ex-label">Example · Fitting α From Two L2 Sizes</div>
+<p>Say the 1.25 MB L2 from the example above measures M<sub>0</sub> = 5 misses per 1000 instructions, and the 2 MB one measures M<sub>1</sub> = 4.2.</p>
+<div class="math chain"><span>\\(\\displaystyle \\alpha = -\\frac{\\ln\\left(\\dfrac{4.2\\ \\text{misses}}{5\\ \\text{misses}}\\right)}{\\ln\\left(\\dfrac{2\\ \\text{MB}}{1.25\\ \\text{MB}}\\right)} \\)</span><span>\\(\\displaystyle \\approx \\frac{0.174}{0.470} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{0.37} \\)</span></div>
+<div class="tbl"><svg viewBox="0 0 330 320" role="img" aria-label="Log-log plot of L2 misses per 1000 instructions against L2 capacity, with the same scale on both axes. The measured points are 5.0 at 1.25 MB and 4.2 at 2 MB. The run between them is ln 1.6, about 0.470, and the drop is ln of 5 over 4.2, about 0.174, so the fitted line's slope, alpha, is about 0.37." style="width:100%;max-width:330px;display:block;font-family:var(--sans)">
+<text x="165" y="16" text-anchor="middle" style="fill:var(--ink);font-size:12px;font-weight:600">Two measurements fix the slope α</text>
+<path d="M50,50H300M50,76.7H300M50,106.2H300M50,139.2H300M112.5,40V160M163.5,40V160M244.1,40V160" style="fill:none;stroke:var(--rule);stroke-width:0.8"/>
+<path d="M50,36V160H300" style="fill:none;stroke:var(--muted);stroke-width:1"/>
+<g style="fill:var(--muted);font-size:11px" text-anchor="end"><text x="44" y="54">5.5</text><text x="44" y="80.7">5</text><text x="44" y="110.2">4.5</text><text x="44" y="143.2">4</text></g>
+<g style="fill:var(--muted);font-size:11px" text-anchor="middle"><text x="50" y="174">1</text><text x="112.5" y="174">1.25</text><text x="163.5" y="174">1.5</text><text x="244.1" y="174">2</text></g>
+<text x="175" y="192" text-anchor="middle" style="fill:var(--ink);font-size:11px">L2 capacity, MB (log scale)</text>
+<text transform="translate(12,100) rotate(-90)" text-anchor="middle" style="fill:var(--ink);font-size:11px">misses / 1000 instr (log)</text>
+<path d="M50,53.5L295,144.4" style="fill:none;stroke:var(--trace);stroke-width:2"/>
+<path d="M112.5,76.7H244.1V125.5" style="fill:none;stroke:var(--grid-a-line);stroke-width:1.5;stroke-dasharray:4 3"/>
+<text x="178" y="70" text-anchor="middle" style="fill:var(--grid-a-line);font-size:11px;font-weight:600">run 0.470</text>
+<text x="250" y="104" style="fill:var(--grid-a-line);font-size:11px;font-weight:600">drop 0.174</text>
+<circle cx="112.5" cy="76.7" r="4.5" style="fill:var(--grid-b-line)"/><circle cx="244.1" cy="125.5" r="4.5" style="fill:var(--grid-b-line)"/>
+<g style="fill:var(--ink);font-size:11px;font-weight:600"><text x="112.5" y="96" text-anchor="middle">5.0</text><text x="236" y="141" text-anchor="end">4.2</text></g>
+<circle cx="15" cy="222" r="4.5" style="fill:var(--grid-b-line)"/><text x="30" y="226" style="fill:var(--ink);font-size:12px">measured miss rate</text>
+<path d="M8,246H22" style="fill:none;stroke:var(--trace);stroke-width:2"/><text x="30" y="250" style="fill:var(--ink);font-size:12px">power law through both points</text>
+<text x="8" y="276" style="fill:var(--muted);font-size:12px">Both axes use the same log scale, so the</text>
+<text x="8" y="294" style="fill:var(--muted);font-size:12px">line's slope is α, the drop over the run.</text>
+<text x="8" y="316" style="fill:var(--ink);font-size:12px;font-weight:600">α = 0.174 / 0.470 ≈ 0.37</text>
+</svg></div>
+<p>This workload's curve is flatter than the √2 rule. Its measured drop of 0.8 misses per 1000 instructions falls between the two predictions in the example above.</p>
+</div>
 <p><strong>Why misses per 1000 instructions work.</strong> The law describes the miss rate, misses per access to this cache, but counters and simulators usually report misses per 1000 instructions (MPKI). MPKI is the miss rate times how often the cache is accessed, its accesses per 1000 instructions (APKI).</p>
 <div class="math chain"><span>\\(\\displaystyle \\text{MPKI} = \\frac{\\text{misses}}{\\text{accesses}} \\times \\frac{\\text{accesses}}{1000\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle = \\text{miss rate} \\times \\text{APKI} \\)</span></div>
 <p>If APKI is the same at every size, MPKI is the miss rate times a constant. The constant folds into M<sub>0</sub>, and α comes out the same from either metric, because every use of the law divides one point by another. APKI stays fixed when the accesses come from the level above and don't depend on this cache's size. An L2's accesses are L1 misses, and growing the L2 doesn't change how often the L1 misses. An L1D's accesses are the program's loads and stores, typically 300 to 400 per 1000 instructions in integer code.</p>
