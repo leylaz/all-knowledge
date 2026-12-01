@@ -493,7 +493,7 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <text x="568" y="305" style="fill:var(--trace);font-weight:600">α = 0.5</text><text x="568" y="319" style="fill:var(--muted)">0.25 at 16×</text></g>
 <g style="fill:var(--muted);font-size:11px"><path d="M0,398H22" style="fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:5 4"/><text x="28" y="402">half of today's misses</text><circle cx="180" cy="398" r="4.5" style="fill:var(--muted)"/><text x="190" y="402">capacity that halves the misses (α = 0.5 at 4×, α = 0.3 at about 10×)</text></g>
 </svg></div>
-<p>On log-log axes the power law is a straight line, and α is how steeply it falls. Every doubling steps down by the same factor, 2<sup>−α</sup>, wherever the line starts. The steep line halves today's misses at 4× capacity. The flatter one needs about 10×, and the near-flat one doesn't reach half at any size a chip could hold.</p>
+<p>On log-log axes the power law is a straight line, and α is how steeply it falls. Every doubling steps down by the same factor, 2<sup>−α</sup>, wherever the line starts. The steep line halves today's misses at 4× capacity. The flatter one needs about 10×, and the near-flat one doesn't reach half at any size a chip could hold. <a href="#/cache-size/cliffs">Why a Curve Has Cliffs</a> shows the reuse-distance histogram behind the α = 0.5 line.</p>
 <p><strong>Misses removed.</strong> Growing from C<sub>0</sub> to C<sub>1</sub> removes the gap between two points on the curve.</p>
 <div class="math">\\[ \\Delta M = M(C_{0}) - M(C_{1}) = M_{0} \\left[1 - \\left(\\frac{C_{1}}{C_{0}}\\right)^{-\\alpha}\\right] \\]</div>
 <p>The bracket, s, is the share of today's misses that the growth removes. It depends only on the size ratio and α, not on how many misses there are. Multiplying by M<sub>0</sub> turns that share into misses removed, so the same growth saves more on a workload that misses more.</p>
@@ -586,7 +586,50 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <h3 id="sec-cliffs">Why a Curve Has Cliffs</h3>
 <p>A line's reuse distance is the number of distinct other lines touched between two accesses to it. In a fully associative LRU cache, a reuse hits exactly when its reuse distance is less than the capacity in lines (Mattson's stack algorithm, in <a href="#/cache-misses/shadow">Shadow Caches</a>). So the miss rate at capacity C is the share of accesses whose reuse distance is C lines or more, plus the compulsory misses.</p>
 <p><strong>The reuse-distance histogram.</strong> Count the accesses at each reuse distance and plot them as a histogram, with reuse distance on the x axis and the number of accesses on the y axis. A cold access, the first touch of a line, has no earlier access, so its reuse distance is infinite and it sits at the far right. The miss rate at capacity C is the area of the histogram to the right of C, including the bar at C, divided by the total. Sweeping C from left to right traces the whole miss curve.</p>
-<p>Where many accesses share nearly the same reuse distance, the histogram has a spike. As C passes the spike, all of those accesses move from the miss side to the hit side at once, and the miss curve drops. That drop is a cliff.</p>
+<p><strong>The histogram behind the √2 rule.</strong> A smooth histogram gives a smooth miss curve. Write F(d) for the share of accesses whose reuse distance is d lines or more, cold accesses included. The miss rate at capacity C is F(C), so the power law in <a href="#/cache-size/miss-curve">The Miss Curve</a> says F falls as a power of the distance.</p>
+<div class="math">\[ F(d) = F_{0} \left(\frac{d}{d_{0}}\right)^{-\alpha} \]</div>
+<p>Group the distances into bins one doubling wide, from d up to 2d. A bin holds the accesses that reach d but not 2d.</p>
+<div class="math chain"><span>\(\displaystyle F(d) - F(2d) = F(d) - 2^{-\alpha} F(d) \)</span><span>\(\displaystyle = \left(1 - 2^{-\alpha}\right) F(d) \)</span></div>
+<p>Every bin takes the same share, 1 − 2<sup>−α</sup>, of the accesses still left at its left edge, so each bin is 2<sup>−α</sup> times the one before. With α = 0.5, a bin takes about 29% of what remains and holds 0.71 times as many accesses as the bin before it. Read the other way, a histogram whose doubling-wide bins shrink by a steady factor r has α = −log<sub>2</sub> r. Counted per single line of distance, the histogram falls faster, as d<sup>−1.5</sup>, because each bin is twice as wide as the one before. That steep fall is why reuse-distance histograms are drawn with log-scale distance.</p>
+<div class="example"><div class="ex-label">Example · The Histogram of a √2 Workload</div>
+<p>A trace of 100,000 accesses goes to a fully associative LRU cache with 64 B lines. 3200 of them, 3.2%, have a reuse distance of 512 lines (32 KB) or more, and that tail follows α = 0.5 out to 2 MB. Each bin is labeled by the capacity its distances need, so the bar from 32 KB to 64 KB holds distances of 512 to 1023 lines.</p>
+<div class="tbl"><svg viewBox="0 0 400 372" role="img" aria-label="Histogram of the 3200 out of 100000 accesses whose reuse distance is 512 lines or more, in bins one doubling wide, labeled by the capacity each distance needs with 64 B lines. The bars are 937 for 32 to 64 KB, 663 for 64 to 128 KB, 469 for 128 to 256 KB, 331 for 256 to 512 KB, 234 for 512 KB to 1 MB, and 166 for 1 to 2 MB, each about 0.71 times the one before. 400 accesses have a reuse distance of 2 MB or more or are cold. At a capacity of 128 KB the bars from 128 KB rightward miss, 1600 accesses, a 1.6% miss rate, half the 3.2% at 32 KB." style="width:100%;max-width:400px;display:block;font-family:var(--sans)">
+<text x="200" y="14" text-anchor="middle" style="fill:var(--ink);font-size:12px;font-weight:600">α = 0.5: each bin is 0.71 × the one before</text>
+<path d="M50,175.0H390M50,130.0H390M50,85.0H390M50,40.0H390" style="fill:none;stroke:var(--rule);stroke-width:0.8"/>
+<path d="M50,30V220H390" style="fill:none;stroke:var(--muted);stroke-width:1"/>
+<g style="fill:var(--muted);font-size:11px" text-anchor="end"><text x="44" y="224.0">0</text><text x="44" y="179.0">250</text><text x="44" y="134.0">500</text><text x="44" y="89.0">750</text><text x="44" y="44.0">1000</text></g>
+<rect x="54" y="51.3" width="42" height="168.7" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<text x="75" y="46.3" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">937</text>
+<rect x="100" y="100.7" width="42" height="119.3" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/>
+<text x="121" y="95.7" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">663</text>
+<rect x="146" y="135.6" width="42" height="84.4" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<text x="167" y="130.6" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">469</text>
+<rect x="192" y="160.4" width="42" height="59.6" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<text x="213" y="155.4" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">331</text>
+<rect x="238" y="177.9" width="42" height="42.1" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<text x="259" y="172.9" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">234</text>
+<rect x="284" y="190.1" width="42" height="29.9" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<text x="305" y="185.1" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">166</text>
+<rect x="342" y="148.0" width="42" height="72.0" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/>
+<text x="363" y="143.0" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600">400</text>
+<path d="M144,48V224" style="fill:none;stroke:var(--grid-a-line);stroke-width:1.8;stroke-dasharray:5 3"/>
+<text x="150" y="58" style="fill:var(--grid-a-line);font-size:11px;font-weight:600">C = 128 KB: 1.6% miss</text>
+<text x="150" y="72" style="fill:var(--muted);font-size:11px">at 32 KB: 3.2%, at 2 MB: 0.4%</text>
+<g style="fill:var(--muted);font-size:10px" text-anchor="middle"><text x="52" y="235">32 KB</text><text x="98" y="235">64 KB</text><text x="144" y="235">128 KB</text><text x="190" y="235">256 KB</text><text x="236" y="235">512 KB</text><text x="282" y="235">1 MB</text><text x="328" y="235">2 MB</text><text x="363" y="235">≥2 MB</text><text x="363" y="247">or cold</text></g>
+<text x="200" y="266" text-anchor="middle" style="fill:var(--ink);font-size:11px">Reuse distance, as the capacity it needs (log scale)</text>
+<text transform="translate(12,130) rotate(-90)" text-anchor="middle" style="fill:var(--ink);font-size:11px">Accesses (of 100,000)</text>
+<rect x="8" y="284" width="14" height="14" style="fill:var(--grid-b);stroke:var(--grid-b-line);stroke-width:1"/><text x="30" y="295" style="fill:var(--ink);font-size:12px">hits at C = 128 KB: reuse distance below C</text>
+<rect x="8" y="306" width="14" height="14" style="fill:var(--grid-a);stroke:var(--grid-a-line);stroke-width:1"/><text x="30" y="317" style="fill:var(--ink);font-size:12px">misses at C = 128 KB: distance C or more, plus cold</text>
+<text x="8" y="341" style="fill:var(--muted);font-size:12px">Not drawn: 96,800 reuses under 32 KB (512 lines),</text>
+<text x="8" y="359" style="fill:var(--muted);font-size:12px">which hit at every size on the axis.</text>
+</svg></div>
+<p>The first bar takes the share 1 − 2<sup>−0.5</sup> of the 3200 accesses that reach 512 lines.</p>
+<div class="math chain"><span>\(\displaystyle N_{32\text{–}64\ \text{KB}} = 3200\ \text{accesses} \times \left(1 - 2^{-0.5}\right) \)</span><span>\(\displaystyle \approx 937\ \text{accesses} \)</span></div>
+<p>Each later bar is 2<sup>−0.5</sup> times the one before: 663, 469, 331, 234, and 166 accesses. The 400 left past 2 MB are the accesses a 2 MB cache still misses. At C = 128 KB (2048 lines), every bar from 128 KB rightward misses.</p>
+<div class="math chain"><span>\(\displaystyle M(2048\ \text{lines}) = \frac{(469 + 331 + 234 + 166 + 400)\ \text{misses}}{100{,}000\ \text{accesses}} \)</span><span>\(\displaystyle = 0.016 \)</span></div>
+<p>That is half the 3.2% at 32 KB, from 4× the capacity, as the √2 rule predicts. Each doubling of the cache moves one bar to the hit side, and every bar is 29% of the misses left at that point, so the miss curve falls by the same factor at every step and has no cliff. The 400 at the end can't keep shrinking forever. Part of it is cold accesses, the compulsory floor from <a href="#/cache-size/miss-curve">The Miss Curve</a>.</p>
+</div>
+<p>Real histograms are rarely that smooth. Where many accesses share nearly the same reuse distance, the histogram has a spike. As C passes the spike, all of those accesses move from the miss side to the hit side at once, and the miss curve drops. That drop is a cliff.</p>
 <div class="example"><div class="ex-label">Example · A Cyclic Sweep Over 40 KB</div>
 <p>A loop sweeps a 40 KB array again and again through a fully associative LRU cache with 64 B lines. The array is 40 KB / 64 B = 640 lines, and every reuse has a reuse distance of 639 lines.</p>
 <ul>
