@@ -40,7 +40,7 @@ section({
   id: "perf-stats",
   region: "stall",
   title: "Performance Statistics",
-  sections: [{ id: "counters", label: "Statistics Counters" }, { id: "kinds", label: "Kinds of Statistics" }, { id: "tracked", label: "What's Tracked, Structure by Structure" }],
+  sections: [{ id: "counters", label: "Statistics Counters" }, { id: "kinds", label: "Kinds of Statistics" }, { id: "tracked", label: "What's Tracked, Structure by Structure" }, { id: "rates", label: "Per-Instruction Rates and What Moves Them" }],
   body: `
 <h3 id="sec-counters">Statistics Counters</h3>
 
@@ -90,6 +90,38 @@ if (!hit) stats.l1d_misses++;</code></pre>
 <tr><td>Power-related activity</td><td>Access counts for every structure (reads and writes of each array, CAM searches, wakeup broadcasts), which power models multiply by energy per access</td></tr>
 </table></div>
 <p>These are the numbers used for every decision in this section: for example, a ROB-size study looks at IPC, ROB-full stall cycles, ROB occupancy, and outstanding misses together. They're also what gets compared against RTL and emulation during correlation, which is why model and hardware counters are usually given matching names and definitions.</p>
+<h3 id="sec-rates">Per-Instruction Rates and What Moves Them</h3>
+<p>Rates per 1000 instructions (MPKI, branch MPKI, and a cache's <a href="#/cache-size/miss-curve">APKI</a>, its accesses per 1000 instructions) divide by retired instructions, so they change when the code changes, even if the memory traffic doesn't. Within one binary that is harmless, since every configuration runs the same instructions. Across binaries (another compiler, another optimization level, another ISA), compare them only with care, or normalize by work done (per element, per query) instead of per instruction.</p>
+<p>APKI is the clearest case. It is a ratio, so a change can move it by changing the accesses (the numerator) or the instructions (the denominator).</p>
+<ul>
+<li><strong>Compiler optimizations that remove loads and stores (APKI goes down):</strong>
+  <ul>
+  <li><a href="#/comp-regalloc/spill">Spills and fills</a>: better register allocation, or lower register pressure, removes the extra stack stores and reloads.</li>
+  <li><a href="#/c-fast/alias">Redundant load and store elimination</a>: when the compiler can prove two pointers don't alias (<code>restrict</code>, strict aliasing, a value copied to a local), it keeps a value in a register instead of reloading it after every store, and stores an accumulator once instead of every iteration.</li>
+  <li><a href="#/comp-opt/classic">Common subexpression elimination</a>: a repeated expression that includes a load is loaded once and reused.</li>
+  <li><a href="#/comp-ir/promote">Scalar replacement</a> (mem2reg and SROA): local variables and struct fields move from stack slots into registers. This is the main reason <code>-O0</code> code has a much higher L1D APKI than <code>-O2</code> code.</li>
+  <li><a href="#/comp-opt/loops">Loop-invariant code motion</a>: a load whose address and value don't change in the loop is hoisted and runs once instead of every iteration.</li>
+  <li><a href="#/comp-opt/branches">Inlining</a>: removes the call's return-address store, the return's load, argument passing through memory, and the callee's prologue saves and epilogue restores. It can also raise register pressure and add spills, which pushes APKI back up.</li>
+  <li><a href="#/perf-roofline/moving">Loop fusion</a>: two loops over the same arrays become one, so an intermediate value stays in a register instead of being stored by the first loop and loaded by the second.</li>
+  </ul></li>
+<li><strong>Compiler optimizations that remove instructions but not accesses (APKI goes up):</strong>
+  <ul>
+  <li><a href="#/comp-opt/loops">Loop unrolling</a>: unrolling 4× removes 3 of every 4 counter increments, compares, and branches, but every load and store stays. APKI and MPKI both rise by the same factor, so the miss rate and the cache traffic don't change.</li>
+  <li><a href="#/comp-ir/codegen">Instruction selection and the ISA</a>: an x86-64 load-op instruction such as <code>add rax, [rbx]</code> folds a load into an ALU instruction, where AArch64 needs a separate <code>ldr</code>. The same source has a higher APKI on x86-64 for the same accesses.</li>
+  </ul></li>
+<li><strong>Compiler optimizations that change both:</strong>
+  <ul>
+  <li><a href="#/comp-opt/loops">Vectorization</a>: one 256-bit AVX2 load brings in 8 floats, so a loop like <code>c[i] = a[i] + b[i]</code> issues about 8× fewer loads and stores per element and about 8× fewer instructions. APKI barely moves while the L1D sees an eighth of the accesses for the same work, which only a per-element count shows.</li>
+  <li>Software prefetching: each prefetch instruction adds an instruction and an L1D access (most cores count it as a load), so APKI goes up. It turns later demand misses into hits, so the demand miss rate goes down, and whether the next level counts the prefetch as an access depends on the counter.</li>
+  </ul></li>
+<li><strong>Data and code layout (mostly moves the APKI of the levels below the L1):</strong>
+  <ul>
+  <li><a href="#/cache-patterns/tiled">Blocking or tiling</a>: the L1D's loads and stores stay about the same (register blocking lowers them), but fewer L1 misses means fewer L2 accesses, so the L2's APKI goes down.</li>
+  <li><a href="#/c-hood/structs">Alignment</a>: an access that crosses a 64 B line boundary is a split access that touches two lines, and many cores count it as two L1D accesses. Aligned, line-sized records also touch fewer lines per record, which lowers the APKI of every level below.</li>
+  <li><a href="#/false-sharing/fixing-it">Reducing false sharing</a>: padding per-thread data onto separate lines removes the coherence misses, so the L1 misses less and the L2 and LLC see fewer accesses (and fewer snoops).</li>
+  <li><a href="#/comp-opt/branches">Hot and cold code placement</a>: packing hot code together and making likely paths fall through means fewer taken branches and fewer fetch blocks per instruction, which lowers the L1I's APKI and the L2's instruction-side APKI.</li>
+  </ul></li>
+</ul>
 `,
   practice: {
     guided: [
