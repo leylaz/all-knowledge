@@ -567,15 +567,19 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 </ul>
 <p>For an L1, the bigger problem is the law itself. Because of the VIPT limit in <a href="#/cache-size/small">Small, Fast L1 Caches</a>, an L1 grows by adding ways, so a sweep changes capacity and associativity together and the fitted α mixes the two. Real L1 sizes also come in only a few steps, such as 32, 48, and 64 KB, which is too short a range to trust a fit.</p>
 <p>APKI also depends on the code. Compiler optimizations and data layout change it between binaries, as <a href="#/perf-stats/rates">Per-Instruction Rates and What Moves Them</a> lists, but within one size sweep the binary is fixed, so they don't affect α.</p>
-<p><strong>The cost of halving the misses.</strong> Each doubling multiplies the misses by 2<sup>−α</sup>, so n doublings multiply them by 2<sup>−αn</sup>. Setting that to one half gives the number of doublings per halving, and the capacity factor r that halves the misses.</p>
-<div class="math chain"><span>\\(\\displaystyle 2^{-\\alpha n} = \\frac{1}{2} \\)</span><span>\\(\\displaystyle \\Rightarrow\\ \\alpha n = 1 \\)</span><span>\\(\\displaystyle \\Rightarrow\\ n = \\frac{1}{\\alpha}\\ \\text{doublings} \\)</span></div>
-<div class="math chain"><span>\\(\\displaystyle r = 2^{n} \\)</span><span>\\(\\displaystyle = 2^{1/\\alpha} \\)</span></div>
+<p><strong>The cost of halving the misses.</strong> Each doubling multiplies the misses by 2<sup>−α</sup>, so n doublings multiply them by 2<sup>−αn</sup>. Call the resulting miss ratio r, the misses m after the n doublings over the misses m<sub>0</sub> before them.</p>
+<div class="math chain"><span>\\(\\displaystyle r = \\frac{m}{m_0} \\)</span><span>\\(\\displaystyle = 2^{-\\alpha n} \\)</span></div>
+<p>Taking log<sub>2</sub> of both sides brings n down, and solving for it gives the number of doublings that reach any target ratio r.</p>
+<div class="math chain"><span>\\(\\displaystyle \\log_2 r = -\\alpha n \\)</span><span>\\(\\displaystyle \\Rightarrow\\ n = -\\frac{1}{\\alpha} \\log_2 r \\)</span></div>
+<p>Since r is below 1, log<sub>2</sub> r is negative and n comes out positive. Halving the misses sets r to 1/2. Its log<sub>2</sub> is exactly −1, so one halving takes 1/α doublings, and the capacity grows by 2<sup>n</sup>. Quartering them (r = 1/4) takes twice as many.</p>
+<div class="math chain"><span>\\(\\displaystyle n = -\\frac{1}{\\alpha} \\log_2 \\frac{1}{2} \\)</span><span>\\(\\displaystyle = -\\frac{1}{\\alpha} \\times (-1) \\)</span><span>\\(\\displaystyle = \\frac{1}{\\alpha}\\ \\text{doublings} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\frac{C}{C_0} = 2^{n} \\)</span><span>\\(\\displaystyle = 2^{1/\\alpha} \\)</span></div>
 <div class="tbl"><table><tr><th>α</th><th>Doublings per halving</th><th>Capacity per halving</th></tr>
 <tr><td>0.5</td><td>2</td><td>4×</td></tr>
 <tr><td>0.37, the fit above</td><td>2.7</td><td>About 6.5×</td></tr>
 <tr><td>0.3</td><td>3.3</td><td>About 10×</td></tr>
 <tr><td>Near 0</td><td>Very many</td><td>Out of reach</td></tr></table></div>
-<p>These are the dots on the graph above. The factor doesn't depend on the starting size, so every further halving costs the same factor again. Area and leakage grow about linearly with capacity (<a href="#/cache-size/power-performance-area">Power, Performance, Area</a>), so each halving of the misses multiplies the array's area by r. That constant price per halving is the diminishing return of cache sizing.</p>
+<p>These are the dots on the graph above. The factor doesn't depend on the starting size, so every further halving costs the same factor again. Area and leakage grow about linearly with capacity (<a href="#/cache-size/power-performance-area">Power, Performance, Area</a>), so each halving of the misses multiplies the array's area by 2<sup>1/α</sup>. That constant price per halving is the diminishing return of cache sizing.</p>
 <p><strong>Where it breaks.</strong> A fit through two measurements is a straight line on the log-log plot, so its error depends on what the real curve does outside them. Each kind of break pushes the estimate a known way. <a href="#/cache-size/cliffs">Why a Curve Has Cliffs</a>, next, graphs both cliff cases.</p>
 <ul>
 <li><strong>A cliff beyond the measured sizes:</strong> the law is a smooth average. If a hot working set fits somewhere above the larger measured size, the real curve drops there, and the law is pessimistic. It asks for more capacity than the real curve needs.</li>
