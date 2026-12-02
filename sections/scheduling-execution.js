@@ -895,6 +895,13 @@ section({
 <li><strong>Squashing replay:</strong> Re-issue everything that issued in the load's shadow, dependent or not. It's simple, but it wastes issue slots.</li>
 <li><strong>Selective replay:</strong> Re-issue only the load's dependence chain, Tyson and Austin's idea applied to scheduling. It needs a way to tell which instructions depend on which in-flight loads.</li>
 </ul>
+<p><strong>Two kinds of replay around a load miss.</strong></p>
+<ul>
+<li><strong>Replaying the dependents:</strong> the dependents woken in time for a hit are cancelled and reissued. This is the cost of speculative wakeup. The Pentium 4 sent µops that issued in a missing load's shadow around a replay loop until their data arrived. The Alpha 21264 instead pulled back the instructions issued in the load's shadow and let them issue again from the queue, a mini-restart. Because the wakeup timing is built around the L1 hit latency, changing that latency is a pipeline change, not just a cache parameter.</li>
+<li><strong>Getting the data to the load itself:</strong> either the fill is bypassed straight to the load's destination register when it arrives, or the load is reissued down the cache pipe when the fill arrives and reads the line like a hit.</li>
+</ul>
+<p><strong>The TLB on replay.</strong> In a VIPT L1 the TLB lookup runs in parallel with set indexing (<a href="#/cache-size/small">Small, Fast L1 Caches</a>), so a reissued load can probe the TLB again at no extra latency, and a uniform pipe keeps every pass the same. Reusing a physical address stored in the load queue entry instead saves TLB energy and a TLB port, but every stored physical address must then be invalidated or rechecked on a TLB shootdown or remap. A load replayed after a DTLB miss has to look again, or take its physical address straight from the page walker.</p>
+<p><strong>Woken or retried.</strong> A load that can't proceed, such as one rejected because every MSHR is busy (<a href="#/dcache/non-blocking">Non-Blocking Caches</a>) or one blocked behind a store (<a href="#/lsq/stores">The Store Queue</a>), either waits to be woken by an event, such as an MSHR freeing or a store draining, or retries blindly every few cycles. Blind retries are simpler, but each one takes a cache-port slot another load could have used. How a model counts these retries is on <a href="#/cache-stats/replays">Load Replays</a>.</p>
 <p>Store-load ordering violations, the hard case Chrysos and Emer studied, are still usually handled by a full squash. The load has to re-read memory, the violation shows up long after issue, and a good dependence predictor keeps violations rare.</p>
 
 <h3 id="sec-takeaways">Takeaways</h3>
