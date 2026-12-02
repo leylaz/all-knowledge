@@ -45,7 +45,12 @@ section({
   body: `
 <p>A set-associative cache splits an address into tag, index, and offset. Typical L1D choices are write-back, write-allocate, and LRU or pseudo-LRU replacement.</p>
 <h3 id="sec-non-blocking">Non-Blocking Caches</h3>
-<p>MSHRs track outstanding misses so hits continue; secondary misses to the same line merge into an existing MSHR. MSHR count caps memory-level parallelism.</p>
+<p>MSHRs track outstanding misses so hits continue. A secondary miss is a later load to a line whose fill is still in flight: it merges into the existing MSHR instead of sending a second request. The longer a fill takes, the more loads find their line in flight, so the speed of the level below changes how many secondary misses this cache sees. MSHR count caps memory-level parallelism.</p>
+<ul>
+<li><strong>A full set of MSHRs is not like a full ROB.</strong> A full ROB stalls rename and dispatch for every instruction. A full set of MSHRs rejects only a load that needs a new MSHR, at the cache. That load stays in the load queue or scheduler and tries again (<a href="#/replay/later">Replay in Later Cores</a>), and independent instructions keep issuing, including loads that hit. The window fills and dispatch stalls only indirectly, if rejected loads back up.</li>
+<li><strong>Merging needs a target slot, not a free MSHR.</strong> A load to a line that already has an MSHR merges into it even when every MSHR is busy, as long as that MSHR has a free target slot. Each MSHR records only a few waiting loads (Kroft 1981). If its slots are full, that load is rejected too.</li>
+<li><strong>Counters disagree on secondary misses.</strong> Some count them as misses, some as hits (often a separate "hit in fill buffer" event), and some as neither because the load is replayed. Counting MSHR allocations gives the primary misses. <a href="#/cache-stats/levels">Upper-Level Misses vs Lower-Level Accesses</a> and <a href="#/cache-stats/sweep">Counting for a Cache Size Sweep</a> cover how to count them.</li>
+</ul>
 <h3 id="sec-sectored">Sectored Caches</h3>
 <p>One tag covers a large block split into sectors with their own valid (and often dirty) bits. A miss fetches only the missing sector.</p>
 
@@ -177,7 +182,7 @@ section({
 
 <h3 id="sec-misses">Classifying Misses</h3>
 <p>Compulsory, capacity, conflict, and in multicore systems, coherence. <a href="#/cache-misses">Classifying Cache Misses</a> defines each class and shows how a model sorts every miss with a seen set and a shadow cache.</p>
-<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Chapter 2 (way prediction and way selection) · Powell et al., "Reducing Set-Associative Cache Energy via Way-Prediction and Selective Direct-Mapping," MICRO 2001 · AMD, <em>Software Optimization Guide for AMD Family 17h Processors</em> (the L1D microtag) · Lipp et al., "Take A Way: Exploring the Security Implications of AMD's Cache Way Predictors," AsiaCCS 2020</p>`,
+<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Chapter 2 (way prediction and way selection) · Kroft, "Lockup-Free Instruction Fetch/Prefetch Cache Organization," ISCA 1981 · Powell et al., "Reducing Set-Associative Cache Energy via Way-Prediction and Selective Direct-Mapping," MICRO 2001 · AMD, <em>Software Optimization Guide for AMD Family 17h Processors</em> (the L1D microtag) · Lipp et al., "Take A Way: Exploring the Security Implications of AMD's Cache Way Predictors," AsiaCCS 2020</p>`,
   practice: {
     guided: [
       {
@@ -219,7 +224,7 @@ section({
 <h3 id="sec-common-designs">Common Designs</h3>
 <ul><li><strong>Next-line:</strong> on a miss to line X, fetch X+1.</li><li><strong>Stride:</strong> a PC-indexed table holds last address, stride, and confidence.</li><li><strong>Stream:</strong> detect sequential miss streams and run ahead.</li></ul>
 <h3 id="sec-three-metrics">Three Metrics</h3>
-<ul><li><strong>Accuracy:</strong> useful over issued.</li><li><strong>Coverage:</strong> baseline misses eliminated.</li><li><strong>Timeliness:</strong> whether data arrives before demand.</li></ul>
+<ul><li><strong>Accuracy:</strong> useful over issued.</li><li><strong>Coverage:</strong> baseline misses eliminated.</li><li><strong>Timeliness:</strong> whether data arrives before demand. A late prefetch whose demand load arrives during the fill becomes a secondary miss at that cache instead of a hit (<a href="#/dcache/non-blocking">Non-Blocking Caches</a>). A prefetch that hits in the next level returns sooner, so the size of the next level changes timeliness. Many L1 prefetchers also drop requests that miss in the L2 under bandwidth pressure. How both move a cache's counters, and α in a size sweep, is in <a href="#/cache-stats/sweep">Counting for a Cache Size Sweep</a>.</li></ul>
 <p>Inaccurate prefetches pollute the cache and waste bandwidth, so good prefetchers throttle.</p>`,
   practice: {
     guided: [
