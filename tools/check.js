@@ -53,7 +53,9 @@ const byId = new Map(NOTES.map(n => [n.id, n]));
 const regionById = new Map(REGIONS.map(r => [r.id, r]));
 
 /* ---------- Anchors: every sections entry needs id="sec-<id>" in the body ---------- */
-const secIds = page => new Set([...(page.sections || []).filter(s => !s.group).map(s => s.id), ...(page.practice ? ["practice"] : [])]);
+// Listed sections, practice, and any other id="sec-..." in the body (such as a run-in paragraph heading).
+const secIds = page => new Set([...(page.sections || []).filter(s => !s.group).map(s => s.id), ...(page.practice ? ["practice"] : []),
+  ...[...(page.body || "").matchAll(/id="sec-([^"]+)"/g)].map(m => m[1])]);
 function checkAnchors(where, page) {
   for (const s of (page.sections || []).filter(s => !s.group))
     if (!(page.body || "").includes(`id="sec-${s.id}"`)) err(where, `section "${s.id}" has no id="sec-${s.id}" in the body`);
