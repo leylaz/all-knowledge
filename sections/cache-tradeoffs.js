@@ -460,7 +460,7 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 </div>
 
 <h3 id="sec-miss-curve">The Miss Curve</h3>
-<p>The √2 rule is one case of a power law. Hartstein et al. ("Cache Miss Behavior: Is It √2?", 2006) fit it across many workloads and found the exponent varies around 0.5 rather than sitting at it. The same law is used for any capacity-limited structure, including TLBs and BTBs.</p>
+<p>The √2 rule is one case of a power law. Hartstein et al. ("Cache Miss Behavior: Is It √2?", 2006) fit it across many workloads and found the exponent varies around 0.5 rather than sitting at it. The same law is used for any capacity-limited structure, including TLBs and BTBs. It is an empirical fit, not derived from first principles, and the exact fact underneath it is that in a fully associative LRU cache the miss rate at capacity C equals the share of accesses whose reuse distance is C lines or more (<a href="#/cache-size/cliffs">Why a Curve Has Cliffs</a>).</p>
 <div class="math">\\[ M(C) = M_{0} \\left(\\frac{C}{C_{0}}\\right)^{-\\alpha} \\]</div>
 <ul>
 <li><strong>M(C):</strong> the miss rate at capacity C, in misses per access to this cache. Misses per 1000 instructions can stand in for it when this cache's access rate doesn't change with its size (<a href="#/cache-size/miss-curve">Why misses per 1000 instructions work</a>, below).</li>
