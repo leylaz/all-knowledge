@@ -10,7 +10,7 @@ section({
     { id: "workload-types", label: "The Workload Types Used Throughout" }
   ],
   body: `
-<p>The first two pages set up the vocabulary: <a href="#/cache-misses">Classifying Cache Misses</a> sorts misses into compulsory, capacity, conflict, and coherence, and <a href="#/cache-patterns">Workload Access Patterns</a> describes the access patterns programs are built from. Each later page takes one cache parameter and splits it into options. Every option covers its motivation, how it works, an example, its implementation, and the access patterns and workloads it helps and hurts. The page then ends with the math, its power, performance, and area (PPA) cost, and how it plays out for every workload type below.</p>
+<p>The first three pages set up the vocabulary and the measurements: <a href="#/cache-misses">Classifying Cache Misses</a> sorts misses into compulsory, capacity, conflict, and coherence, <a href="#/cache-stats">Tracking Cache Behavior in a Simulator</a> lists the counters a model keeps and when to increment them, and <a href="#/cache-patterns">Workload Access Patterns</a> describes the access patterns programs are built from. Each later page takes one cache parameter and splits it into options. Every option covers its motivation, how it works, an example, its implementation, and the access patterns and workloads it helps and hurts. The page then ends with the math, its power, performance, and area (PPA) cost, and how it plays out for every workload type below.</p>
 <h3 id="sec-workload-types">The Workload Types Used Throughout</h3>
 <div class="tbl"><table>
 <tr><th>Workload</th><th>Examples</th><th>Memory signature</th></tr>
@@ -139,6 +139,7 @@ return CONFLICT;</code></pre>
 <tr><td>Conflict</td><td><ul><li>More ways</li><li>Index hashing or skewing</li><li>Padding arrays and rows</li></ul></td><td><a href="#/cache-assoc">Associativity</a>, <a href="#/cache-patterns/strided">Strided Access</a></td></tr>
 <tr><td>Coherence</td><td><ul><li>Padding per-thread data to separate lines (false sharing)</li><li>Fewer shared writes, batching, or per-core copies (true sharing)</li></ul></td><td><a href="#/cache-patterns/shared">Shared and Producer-Consumer Data</a>, <a href="#/cache-write">Write Policies</a></td></tr>
 </table></div>
+<p>Miss classes are one breakdown of a single counter. <a href="#/cache-stats">Tracking Cache Behavior in a Simulator</a> covers the rest of what a model counts: MSHR merges, traffic to the next level, replays, and which counts belong at retirement.</p>
 <p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Appendix B (the three Cs) · Hill, "Aspects of Cache Memory and Instruction Buffer Performance," PhD thesis, UC Berkeley, 1987 · Mattson et al., "Evaluation Techniques for Storage Hierarchies," IBM Systems Journal, 1970 · Dubois et al., "The Detection and Elimination of Useless Misses in Multiprocessors," ISCA 1993 · Qureshi and Patt, "Utility-Based Cache Partitioning," MICRO 2006</p>`,
   practice: {
     guided: [
@@ -159,6 +160,237 @@ return CONFLICT;</code></pre>
       {
         q: `<p>Two threads increment their own counters in an array of 8-byte counters, and your model reports many coherence misses. How do you prove they are false sharing rather than true sharing, and what does the fix cost?</p>`,
         a: `<p>Record a byte mask per line of what each remote write changed, and on each coherence miss check whether the missing access touches any of those bytes. If the masks never overlap, every such miss is false sharing. Here thread 0 writes bytes 0 to 7 and thread 1 bytes 8 to 15 of the same line. Fix: align each counter to its own line (64 B, or 128 B on Intel parts whose L2 spatial prefetcher fetches line pairs). That costs 56 or 120 bytes of padding per counter, which is trivial for per-thread counters but can matter for large arrays of per-object locks.</p>`
+      }
+    ]
+  }
+},
+
+{
+  id: "cache-stats",
+  region: "ctr",
+  title: "Tracking Cache Behavior in a Simulator",
+  sections: [
+    { id: "keys", label: "Keying Every Counter" },
+    { id: "counters", label: "The Counter Set" },
+    { id: "when", label: "Counting at the Event vs at Retirement" },
+    { id: "speculative", label: "Speculative and Flushed Accesses" },
+    { id: "levels", label: "Upper-Level Misses vs Lower-Level Accesses" },
+    { id: "checks", label: "Conservation Checks" },
+    { id: "replays", label: "Load Replays" },
+    { id: "occupancy", label: "Occupancy, MLP, and Latency" },
+    { id: "derived", label: "Derived Metrics and Their Sources" },
+    { id: "pitfalls", label: "Pitfalls" }
+  ],
+  body: `
+<p>Miss rate alone hides most of what a cache model has to report. It doesn't say whether a miss went to the next level or merged with one already in flight, whether the load that took it ever retired, how many misses were outstanding at once, or how many times the load ran before it got its data. This page lays out the counters a performance model keeps for each cache, the moment each one is incremented, and the checks that keep them honest. <a href="#/cache-misses">Classifying Cache Misses</a> splits the miss counter by cause. Here the miss counter is one row among many.</p>
+
+<h3 id="sec-keys">Keying Every Counter</h3>
+<p>Count each access once, along independent dimensions, so that every total is the sum of its breakdown and no access lands in two cells. Four dimensions cover almost everything:</p>
+<ul>
+<li><strong>Level and requester:</strong> which cache (L1I, L1D, L2, an LLC slice) and which core or SMT thread (core 0, core 1, and so on) sent the request. A shared cache needs the requester, or one noisy core hides inside the totals.</li>
+<li><strong>Access type:</strong><ul>
+<li>Demand load</li>
+<li>Demand store, or the read-for-ownership (RFO) it sends on a miss</li>
+<li>Upgrade: a store to a line held Shared, which needs ownership but no data</li>
+<li>Instruction fetch</li>
+<li>Hardware prefetch, split by prefetcher (L1 stride, L2 stream, and so on)</li>
+<li>Software prefetch</li>
+<li>Page-walk load</li>
+<li>Writeback from the level above</li>
+<li>Incoming snoop or invalidation</li>
+</ul></li>
+<li><strong>Outcome:</strong><ul>
+<li>Hit</li>
+<li>Hit on a prefetched line: the first demand use of a line a prefetch brought in (clear the line's prefetch bit once it is counted)</li>
+<li>Primary miss: no request for the line is in flight, so the access allocates an MSHR (miss status holding register, a fill buffer on Intel cores) and sends a request to the next level</li>
+<li>Secondary miss: an MSHR already holds a request for the line, so the access joins it as another target and sends nothing</li>
+<li>Blocked: no free MSHR, no free target slot in the matching MSHR, or a busy bank, so the access has to try again</li>
+</ul></li>
+<li><strong>Path:</strong> whether the access came from an instruction that retired, from one that was squashed, or (for prefetches, writebacks, and snoops) from no instruction at all. This dimension decides when a counter can be incremented, which the <a href="#/cache-stats/when">next</a> <a href="#/cache-stats/speculative">two sections</a> cover.</li>
+</ul>
+<p>In C, the first three dimensions fit one array, with scalars beside it for what isn't per access:</p>
+<pre><code>enum acc  { LD, ST, UPG, IFETCH, PF_HW, PF_SW, WALK, WB, SNOOP, N_ACC };
+enum outc { HIT, HIT_PF, MISS_PRI, MISS_SEC, BLOCKED, N_OUT };
+
+struct cache_stats {
+    uint64_t acc[N_THREADS][N_ACC][N_OUT];
+    uint64_t mshr_alloc, mshr_free;
+    uint64_t mshr_full_cycles, target_full_cycles;
+    uint64_t mshr_occ_sum, mshr_busy_cycles;   /* added every cycle */
+    uint64_t fills[N_SRC], evict_clean, evict_dirty, back_inval;
+    uint64_t pf_issued, pf_dropped, pf_useful, pf_late, pf_unused;
+    uint64_t lat_hist[N_ACC][N_SRC][N_BUCKETS];
+};</code></pre>
+<p><code>BLOCKED</code> counts rejected attempts, not accesses. When a blocked access is tried again and accepted, it is counted once under its real outcome, so the number of accesses is the sum of the other four outcomes. Reset the struct when warmup ends, and dump it at fixed intervals as well as at the end, so phase changes show up.</p>
+
+<h3 id="sec-counters">The Counter Set</h3>
+<div class="tbl"><table>
+<tr><th>Group</th><th>Counters</th><th>What they answer</th></tr>
+<tr><td>Accesses</td><td><ul><li>Accesses by type and outcome (the array above)</li></ul></td><td>How often each kind of request hits, and how many misses actually leave the cache</td></tr>
+<tr><td>MSHRs</td><td><ul><li>Allocations and frees</li><li>Merges (the secondary misses)</li><li>Cycles with every MSHR allocated</li><li>Cycles with a target list full</li><li>Occupancy added up every cycle</li><li>Cycles with at least one MSHR allocated</li></ul></td><td>Memory-level parallelism, mean miss lifetime, and whether the MSHR count is the limit</td></tr>
+<tr><td>Fills and evictions</td><td><ul><li>Fills by source (L2, LLC, another core's cache, DRAM)</li><li>Clean evictions</li><li>Dirty evictions (writebacks)</li><li>Back-invalidations from an inclusive LLC</li></ul></td><td>Traffic to the next level, where data comes from, inclusion victims</td></tr>
+<tr><td>Prefetch</td><td><ul><li>Issued</li><li>Dropped before issue (line present or already in flight, queue full)</li><li>Useful: a demand access hit the prefetched line</li><li>Late: a demand access merged into the prefetch's MSHR</li><li>Unused: evicted with its prefetch bit still set</li></ul></td><td>Accuracy, coverage, and timeliness (<a href="#/prefetch">Prefetching</a>)</td></tr>
+<tr><td>Coherence</td><td><ul><li>Invalidations received</li><li>Upgrades (Shared to Modified)</li><li>Snoops that hit</li><li>Coherence misses, split into true and false sharing</li></ul></td><td>What sharing costs (<a href="#/cache-misses/coherence">Detecting Coherence Misses</a>)</td></tr>
+<tr><td>Latency</td><td><ul><li>Histogram of miss latency per access type and data source</li><li>Total miss cycles</li></ul></td><td>The latency distribution, not just its mean</td></tr>
+<tr><td>Ports and banks</td><td><ul><li>Bank conflicts</li><li>Cycles with every port busy</li><li>Tag-only lookups</li></ul></td><td>Whether hits are delayed even without misses</td></tr>
+<tr><td>Replays</td><td><ul><li>Replay events, distinct loads, and cancelled dependents, per cause (<a href="#/cache-stats/replays">below</a>)</li></ul></td><td>Issue bandwidth lost to wrong guesses about the cache</td></tr>
+</table></div>
+<p>Simulators and real cores name many of the same events, and those are the numbers a model gets validated against:</p>
+<ul>
+<li><strong>gem5 caches:</strong> <code>mshrHits</code> (secondary misses) and <code>mshrMisses</code> (primary misses) next to the plain hit and miss counts, and <code>blockedCycles</code> split into "no MSHRs" and "no targets".</li>
+<li><strong>Intel cores, Skylake and later:</strong> <code>MEM_LOAD_RETIRED.FB_HIT</code> (a retired load whose line was already in flight in a fill buffer), <code>L1D.REPLACEMENT</code> (lines filled into the L1D), <code>L1D_PEND_MISS.PENDING</code> (outstanding misses added up every cycle), and <code>L1D_PEND_MISS.FB_FULL</code>.</li>
+</ul>
+
+<h3 id="sec-when">Counting at the Event vs at Retirement</h3>
+<p>A counter can be incremented at two moments, and the choice decides what it means.</p>
+<p><strong>At the event.</strong> The cache increments its counters when it handles the access, in the cycle it looks up its tags. For most of what a cache sees this is the only option: prefetches, writebacks, and snoops belong to no instruction, and an L2 or LLC can't tell which instruction, if any, caused a request. Event counts describe what the hardware did. They include every lookup: those from wrong-path loads, from loads that were later flushed, and from each replay of the same load.</p>
+<p><strong>At retirement.</strong> The core records how each memory instruction was served while it executes, and increments the counters only when the instruction commits. Retired counts describe the program: each instruction the program actually ran is counted once, wherever it got its data. Intel's <code>MEM_LOAD_RETIRED.*</code> events work this way: a load is counted as <code>L1_HIT</code>, <code>FB_HIT</code>, <code>L2_HIT</code>, <code>L3_HIT</code>, and so on only when it retires.</p>
+<p><strong>Implementing retire-time counts.</strong> Give each load queue entry a small record that the memory pipeline fills in as the load executes:</p>
+<pre><code>struct mem_record {
+    uint8_t  src;        /* final data source: L1, FB, L2, LLC, DRAM, STQ forward */
+    uint8_t  first_out;  /* outcome of the first L1D lookup */
+    uint8_t  lookups;    /* L1D lookups made, replays included */
+    uint8_t  replays;    /* times the load was reissued */
+    uint16_t latency;    /* issue to data, last execution */
+};</code></pre>
+<p>Commit reads the record and increments the retired counters. A squash moves the record into the squashed counters (<a href="#/cache-stats/speculative">next section</a>) and frees the entry. Two choices have to be made explicitly:</p>
+<ul>
+<li><strong>Which execution counts.</strong> A replayed load runs more than once. Its final data source goes in <code>src</code>, but the scheduler's wakeup guess was tested against the first lookup, so keep that outcome too.</li>
+<li><strong>Stores.</strong> A store writes the L1D after it commits, from the store buffer, so its write already happens after retirement. An RFO sent early, while the store is still speculative, is an event and may belong to a store that never commits.</li>
+</ul>
+<p><strong>Which questions each clock answers.</strong></p>
+<ul>
+<li><strong>Retired counts answer questions about the program:</strong> MPKI charged to the program's own loads, where retired loads got their data, per-PC miss profiles, load-to-use latency of the loads that mattered, and the memory part of a CPI stack. A wrong-path load's miss isn't part of the program, and a per-PC profile that includes it blames code that never ran.</li>
+<li><strong>Event counts answer questions about the hardware:</strong> the cache's own miss rate, traffic and bandwidth to the next level, MSHR occupancy and MLP, port and bank pressure, prefetch accuracy and timeliness, energy, and every counter at the L2 and below.</li>
+</ul>
+<p><strong>MPKI is the metric most often computed with mixed clocks.</strong> Its denominator is always retired instructions. With an event-time numerator it counts the misses the hardware took per 1000 instructions of program, wrong-path and flushed loads included, which is what the next level has to serve. With a retire-time numerator it counts the misses the program's own loads took, which is what a CPI stack should charge. gem5's cache miss counts are event counts, so misses divided by committed instructions from gem5 output is the first kind. Neither is wrong, but the label has to say which one, and comparing a model's event-time MPKI with an MPKI built from <code>MEM_LOAD_RETIRED</code> makes the model look worse than it is. The full list of metrics and their clocks is in <a href="#/cache-stats/derived">Derived Metrics and Their Sources</a>.</p>
+
+<h3 id="sec-speculative">Speculative and Flushed Accesses</h3>
+<p>An out-of-order core runs loads it later throws away: loads on a mispredicted path, loads younger than a memory-ordering violation or an exception, and loads caught in any other pipeline flush. Their cache accesses were real. They took a port, they may have allocated an MSHR, and their fills now sit in the cache, where they may help a later load or push out a line it needed.</p>
+<ul>
+<li><strong>Never decrement event counters on a squash.</strong> The access happened, used bandwidth, and changed the cache. Subtracting it would make traffic and energy too low and break the <a href="#/cache-stats/checks">conservation checks</a>.</li>
+<li><strong>Count the squash itself.</strong> When a load is squashed, add its record to a squashed set of counters, split by cause: branch mispredict (wrong path), memory-ordering flush (right path, it will run again), and exception or other flush. Then every L1D lookup is accounted for, where each term adds up the <code>lookups</code> field of that group's records:<div class="math chain"><span>\\(\\displaystyle L_{\\text{event}} = L_{\\text{retired}} + L_{\\text{squashed}} + L_{\\text{in flight}} \\)</span></div>The squashed share of misses by cause shows how much of the L2's traffic comes from loads the program never kept.</li>
+<li><strong>Leave the MSHR's request alone.</strong> A squashed load that allocated an MSHR doesn't cancel the request: the line still arrives and is filled, and the data may be useful. Remove only the squashed load's target, so the response doesn't wake a load that no longer exists. A squashed secondary miss just leaves the MSHR with one target fewer.</li>
+<li><strong>Track what wrong-path fills did.</strong> Treat a line filled for a load that never retired like a prefetched line. Set a bit on the fill, count it useful when a retired load first hits it, and unused when it is evicted with the bit still set. Wrong-path loads often touch data the right path needs right after the branch resolves, so on some workloads they act as a free prefetcher. Also record which lines their fills evicted, and count a pollution miss when a retired load misses on one of those next. A model that never executes the wrong path loses both effects, which changes its miss counts and its IPC.</li>
+<li><strong>Miss classification sees them too.</strong> The seen set and shadow cache of <a href="#/cache-misses/classify">Classifying Every Miss</a> run on the cache's input stream, so a line first touched on the wrong path takes its compulsory miss there, and the right-path load that uses it later hits.</li>
+<li><strong>Trace-driven models only see the right path.</strong> Their event and retired counts differ only by replays. Their L2 traffic is therefore closer to hardware's retired counts than to its event counts, which matters when validating against L2 request counters.</li>
+</ul>
+
+<h3 id="sec-levels">Upper-Level Misses vs Lower-Level Accesses</h3>
+<p>The number of requests an L2 receives from an L1D is not the L1D's miss count. For a write-back L1D with MSHR merging, the requests are:</p>
+<div class="math chain"><span>\\(\\displaystyle A_{\\text{L2}} = M_{\\text{primary}} + U + P_{\\text{sent}} + W_{\\text{dirty}} \\)</span></div>
+<p>where M<sub>primary</sub> counts primary misses (loads and RFOs), U upgrades, P<sub>sent</sub> the prefetch requests that left the L1D, and W<sub>dirty</sub> dirty evictions. The terms differ from the miss count in both directions:</p>
+<ul>
+<li><strong>Secondary misses never leave.</strong> They merge into an MSHR, so the L1D's miss count is larger than the number of requests its demand misses send.</li>
+<li><strong>Prefetches, upgrades, and writebacks arrive without a demand miss.</strong> An L1 prefetcher's requests are L2 accesses that no load missed on, an upgrade asks for ownership of a line the L1D already holds, and a dirty eviction sends a line down.</li>
+<li><strong>Retries can be counted twice.</strong> If the L2 rejects a request because its queue is full and the L1D sends it again, count it once, in the cycle it is accepted, on both sides.</li>
+<li><strong>A unified L2 has other requesters.</strong> It also takes L1I misses and page-walk loads, so split its count by requester before comparing.</li>
+</ul>
+<p>The same holds at every boundary: LLC accesses from an L2, and DRAM reads from the LLC. Hennessy and Patterson define two miss rates for a lower level. The local miss rate is L2 misses over L2 accesses, and the global miss rate is L2 misses over the CPU's memory accesses. An L2's local miss rate looks poor because the L1 already took the easy hits. MPKI per level avoids choosing a denominator at all.</p>
+<p><strong>Why this comparison is the most valuable check on the page.</strong></p>
+<ul>
+<li><strong>It catches the bugs that don't crash.</strong> A model that occasionally drops a request, sends a retry as a new request, or never merges secondary misses still runs to the end and reports an IPC a few percent off. Nothing looks wrong. Comparing what one level sent against what the next level received finds the bug in the interval where it starts.</li>
+<li><strong>It sets the load on the next level.</strong> L2 bank and port pressure, queue occupancy, and DRAM bandwidth follow from the L2's request count, not from the L1's MPKI. A model that skips merging sends every secondary miss down and overstates L2 traffic. One that forgets prefetches or writebacks understates it.</li>
+<li><strong>It explains mismatches with hardware.</strong> Hardware L2 request counters count what the L2 received, prefetches and RFOs included, while L1 miss counters count what the L1 missed. When the two don't line up, the identity above turns "the L2 numbers don't match" into a check of each term.</li>
+<li><strong>It ties each level's classification to its input.</strong> A level classifies misses against its own input stream (<a href="#/cache-misses/pitfalls">Pitfalls</a> of miss classification). The per-requester split of that stream tells whether an L2 capacity problem comes from demand data, prefetches, or writebacks.</li>
+</ul>
+
+<h3 id="sec-checks">Conservation Checks</h3>
+<p>Turn the identities into assertions that run at every stats dump. Each one is cheap, and each catches a whole class of bugs:</p>
+<div class="tbl"><table>
+<tr><th>Check</th><th>What a failure means</th></tr>
+<tr><td>Hits + prefetched-line hits + primary misses + secondary misses = accesses, for each type</td><td>An access was counted under two outcomes, or under none</td></tr>
+<tr><td>Requests the L1D sent = requests the L2 accepted from that L1D, for each type</td><td>A request was lost or duplicated at the interface</td></tr>
+<tr><td>MSHR allocations = MSHR frees + MSHRs allocated at the dump</td><td>A leaked MSHR, which shows up as a deadlock long after the bug</td></tr>
+<tr><td>Fills = MSHR frees, apart from uncacheable requests</td><td>A response that never filled, or a fill that no request asked for</td></tr>
+<tr><td>Dirty evictions at the L1D = writebacks the L2 accepted from it</td><td>Lost writebacks, which in a model that carries data means silently wrong values</td></tr>
+<tr><td>Event-time lookups = retired + squashed + in-flight lookups</td><td>A record lost on some squash path</td></tr>
+<tr><td>Occupancy sum = sum of MSHR lifetimes, counting those still allocated up to the dump</td><td>Occupancy sampled at the wrong point in the cycle, or an MSHR freed without being logged</td></tr>
+</table></div>
+
+<h3 id="sec-replays">Load Replays</h3>
+<p>A load replays when it was issued, or its dependents were woken, on an assumption that turned out false, so it and possibly its dependents go through the pipeline again (<a href="#/replay">Selective Replay</a>). Replays are not misses. One miss can cause several, and a replay can happen with no miss at all. Count them separately, split by cause:</p>
+<ul>
+<li><strong>L1D miss after a speculative wakeup:</strong> the scheduler woke dependents in time for a hit (<a href="#/scheduler/speculative-wakeup">Speculative Wakeup</a>).</li>
+<li><strong>Late hit after a way mispredict:</strong> the way predictor or microtag picked the wrong way (<a href="#/dcache/way-pred">Way Prediction in the Data Cache</a>).</li>
+<li><strong>Bank conflict:</strong> two loads in one cycle needed the same bank.</li>
+<li><strong>No MSHR or no target slot:</strong> the load missed and couldn't allocate or merge, so it retries later.</li>
+<li><strong>Store-to-load forwarding failure:</strong> the older store's data isn't ready, or the load only partly overlaps it.</li>
+<li><strong>DTLB miss:</strong> the load waits for a page walk and reissues.</li>
+<li><strong>Cache-line split:</strong> a load that spans two lines needs a second pass.</li>
+</ul>
+<p>Memory-ordering violations are flushes, not replays: they refetch from the load and squash everything younger. Report them in the same table anyway, because they come from the same speculation. For each cause count three things:</p>
+<ul>
+<li><strong>Replay events:</strong> how often it happened.</li>
+<li><strong>Distinct loads:</strong> how many loads replayed for it at least once. Many events per load means the same load replays over and over, as when it retries every cycle while the MSHRs stay full.</li>
+<li><strong>Cancelled dependent µops:</strong> how many issue slots the replay wasted. This is the cost, and it is what a CPI stack should charge.</li>
+</ul>
+<p>Report them per 1000 retired instructions next to MPKI. Each load's record carries its replay count to retirement, so a retire-time histogram of replays per load shows how replays fall on the loads the program kept.</p>
+
+<h3 id="sec-occupancy">Occupancy, MLP, and Latency</h3>
+<p>Add the number of allocated MSHRs N(t) to a running sum every cycle, and count the cycles in which at least one is allocated. <a href="#/math-little">Little's Law</a> turns these two event-time counters into the two most useful numbers about misses:</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{MLP} = \\frac{\\sum_t N(t)}{\\text{cycles with } N(t) \\gt 0} \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\bar{W} = \\frac{\\sum_t N(t)}{\\text{MSHR allocations}} \\)</span></div>
+<p>MLP is the mean number of misses in flight while any is in flight (<a href="#/latency-tolerance/mlp">What Memory-Level Parallelism Means</a>), and W̄ is the mean time an MSHR stays allocated. Intel cores count the same sum as <code>L1D_PEND_MISS.PENDING</code> and the busy cycles as <code>L1D_PEND_MISS.PENDING_CYCLES</code>, and Intel's top-down analysis divides them the same way. Its mean miss latency, though, divides the pending sum by retired loads that missed the L1D or hit a fill buffer. That mixes the two clocks: the sum includes misses from loads that never retired and the count doesn't, so the mean comes out high when many misses are wrong-path.</p>
+<ul>
+<li><strong>Keep a histogram, not just a mean.</strong> L1D miss latency mixes L2 hits, LLC hits at different distances on the ring or mesh, and DRAM row hits and conflicts, and one mean hides which of them moved. Bucket by data source and by power-of-two latency, for each access type.</li>
+<li><strong>Read MLP against the MSHR count.</strong> If MLP sits near the number of MSHRs and the all-allocated counter is high, the MSHRs are the limit, and more of them, or prefetching into the L2 instead of the L1D, would help. If MLP is far below the count, the misses are serialized by dependences, and more MSHRs do nothing.</li>
+</ul>
+
+<h3 id="sec-derived">Derived Metrics and Their Sources</h3>
+<p>A ratio is safest when both sides come from the same clock. A mixed ratio, such as MPKI with an event-time numerator, is fine as long as its label says so.</p>
+<div class="tbl"><table>
+<tr><th>Metric</th><th>Computed as</th><th>Clock</th></tr>
+<tr><td>MPKI, program view</td><td>Retired loads that missed the L1D or hit a fill buffer, per 1000 retired instructions</td><td>Retired</td></tr>
+<tr><td>MPKI, hardware view</td><td>Event-time demand misses per 1000 retired instructions</td><td>Event over retired</td></tr>
+<tr><td>Miss rate of the cache</td><td>(Primary + secondary misses) / accesses, for each type</td><td>Event</td></tr>
+<tr><td>Local and global miss rate</td><td>L2 misses / L2 accesses, and L2 misses / CPU memory accesses</td><td>Event</td></tr>
+<tr><td>Data-source breakdown</td><td>Retired loads by <code>src</code></td><td>Retired</td></tr>
+<tr><td>Load-to-use latency</td><td>Sum of <code>latency</code> / retired loads</td><td>Retired</td></tr>
+<tr><td>Per-PC miss profile</td><td>Retired records grouped by load PC</td><td>Retired</td></tr>
+<tr><td>Memory part of a CPI stack</td><td>Cycles the ROB head is a load waiting on data, by data source</td><td>Retired (the ROB head is almost always a right-path instruction)</td></tr>
+<tr><td>Bandwidth to the next level</td><td>(Fills + writebacks) × line size / cycles</td><td>Event</td></tr>
+<tr><td>MLP and mean MSHR lifetime</td><td>As in the previous section</td><td>Event</td></tr>
+<tr><td>Prefetch accuracy</td><td>(Useful + late) / issued</td><td>Event</td></tr>
+<tr><td>Prefetch coverage</td><td>(Misses without prefetching − misses with it) / misses without it</td><td>Retired misses from two runs, so wrong-path changes don't count as coverage</td></tr>
+<tr><td>Prefetch timeliness</td><td>Late / (useful + late)</td><td>Event</td></tr>
+<tr><td>Replay rate</td><td>Replay events and cancelled µops, per 1000 retired instructions</td><td>Event over retired</td></tr>
+<tr><td>Energy</td><td>Lookups and fills by type × energy of each</td><td>Event</td></tr>
+</table></div>
+
+<h3 id="sec-pitfalls">Pitfalls</h3>
+<ul>
+<li><strong>Counting replays as new accesses.</strong> A replayed load usually hits the second time, so counting each lookup as a fresh demand access inflates accesses and hits, and the hit rate looks better than the program's loads saw.</li>
+<li><strong>Splitting one instruction into two.</strong> A line-crossing load makes two lookups. Count both at event time and the instruction once at retirement.</li>
+<li><strong>Counting at different points on two sides of an interface.</strong> If the L1D counts a request when it is sent and the L2 when it is accepted, every retry shows up as a mismatch.</li>
+<li><strong>Warmup.</strong> Reset the counters after warmup, but start the occupancy sum from the MSHRs already allocated, and don't count the fills of requests sent during warmup as unrequested.</li>
+<li><strong>Prefetch bits that are never cleared.</strong> A line counted useful on every hit makes accuracy exceed 1.</li>
+<li><strong>Interval boundaries.</strong> An instruction that executes in one interval and retires in the next puts its event counts and retired counts in different dumps. Compare the two clocks over whole runs or long intervals.</li>
+</ul>
+<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Chapter 2 and Appendix B (local and global miss rates, nonblocking caches) · Kroft, "Lockup-Free Instruction Fetch/Prefetch Cache Organization," ISCA 1981 · Binkert et al., "The gem5 Simulator," SIGARCH Computer Architecture News, 2011 · Yasin, "A Top-Down Method for Performance Analysis and Counters Architecture," ISPASS 2014 · Intel, <em>Intel 64 and IA-32 Architectures Optimization Reference Manual</em> (performance monitoring events) · Mutlu et al., "Understanding the Effects of Wrong-Path Memory References on Processor Performance," WMPI 2004 · Srinath et al., "Feedback Directed Prefetching," HPCA 2007</p>`,
+  practice: {
+    guided: [
+      {
+        q: `<p>A model of an out-of-order core reports its L1D demand-load misses at event time and at retirement. What is the L1D MPKI by each count, what share of the misses the hardware took came from loads that never retired, and how useful were the lines those loads brought in?</p><p>Given:</p><ul><li>Retired instructions: 400 M</li><li>Event-time counters at the L1D, for every demand-load lookup, wrong-path and flushed loads included:<ul><li>Primary misses: 9.6 M</li><li>Secondary misses: 3.6 M</li></ul></li><li>Retire-time counters, one per retired load, by how its execution was served:<ul><li>Primary miss: 7.2 M loads</li><li>Secondary miss (fill-buffer hit): 2.0 M loads</li></ul></li><li>Every retired load executed exactly once (no replays), so every event-time miss without a matching retired miss came from a load that never retired</li><li>Each primary miss fills one line</li><li>Lines filled for loads that never retired and later hit by a retired load before eviction: 1.5 M lines</li><li>MPKI counts primary plus secondary misses per 1000 retired instructions</li></ul>`,
+        a: `<ol class="steps"><li><strong>Event-time MPKI.</strong> Every lookup the cache handled is in the event counters, so add the two kinds of misses and divide by the retired instructions.<div class="math chain"><span>\\(\\displaystyle \\text{MPKI}_{\\text{event}} = \\frac{9.6\\ \\text{M misses} + 3.6\\ \\text{M misses}}{400\\ \\text{M instructions}} \\)</span><span>\\(\\displaystyle = \\frac{13.2\\ \\text{M misses}}{400\\ \\text{M instructions}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{33}\\ \\textbf{misses}}{\\mathbf{1000}\\ \\textbf{instructions}} \\)</span></div></li><li><strong>Retired MPKI.</strong> Only the program's own loads are in the retired counters, each counted once.<div class="math chain"><span>\\(\\displaystyle \\text{MPKI}_{\\text{retired}} = \\frac{7.2\\ \\text{M misses} + 2.0\\ \\text{M misses}}{400\\ \\text{M instructions}} \\)</span><span>\\(\\displaystyle = \\frac{9.2\\ \\text{M misses}}{400\\ \\text{M instructions}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{23}\\ \\textbf{misses}}{\\mathbf{1000}\\ \\textbf{instructions}} \\)</span></div></li><li><strong>Misses from loads that never retired.</strong> Each retired load made one lookup, so its miss is also one of the event-time misses. The rest belong to loads that were squashed.<div class="math chain"><span>\\(\\displaystyle N_{\\text{squashed}} = 13.2\\ \\text{M misses} - 9.2\\ \\text{M misses} \\)</span><span>\\(\\displaystyle = 4.0\\ \\text{M misses} \\)</span></div><div class="math chain"><span>\\(\\displaystyle s = \\frac{4.0\\ \\text{M misses}}{13.2\\ \\text{M misses}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{30.3\\%} \\)</span></div></li><li><strong>Lines those loads filled.</strong> Only a primary miss sends a request and fills a line, so the squashed loads' fills are the primary misses the retired loads don't account for.<div class="math chain"><span>\\(\\displaystyle F_{\\text{squashed}} = 9.6\\ \\text{M fills} - 7.2\\ \\text{M fills} \\)</span><span>\\(\\displaystyle = 2.4\\ \\text{M fills} \\)</span></div><div class="math chain"><span>\\(\\displaystyle u = \\frac{1.5\\ \\text{M lines}}{2.4\\ \\text{M lines}} \\)</span><span>\\(\\displaystyle = \\mathbf{62.5\\%} \\)</span></div></li><li><strong>What it shows.</strong> The CPI stack and per-PC profile should use 23 misses per 1000 instructions, since those are the program's loads. The L2 has to serve every primary miss, 9.6 M requests, not the 7.2 M the retired counts suggest, so an L2 model sized from retired counts would see a quarter too little demand traffic. And the squashed loads acted as a prefetcher: 62.5% of their fills were later used by retired loads. Without wrong-path execution, those 1.5 M hits could become misses, raising retired MPKI by up to 1.5 M misses / 400 M instructions, 3.75 misses per 1000 instructions.</li></ol>`
+      },
+      {
+        q: `<p>A model of a Golden Cove-like core reports these L1D and L2 counters for one interval. Does the L1D-to-L2 interface balance, and what are the L1D's MLP and mean fill-buffer lifetime?</p><p>Given:</p><ul><li>Interval length: 200 M cycles</li><li>L1D primary misses, each allocating a fill buffer and sending one request to the L2:<ul><li>Demand loads: 6.0 M</li><li>RFOs for stores: 1.1 M</li></ul></li><li>L1D secondary misses, merged into a fill buffer: 2.3 M</li><li>L1D hardware prefetcher:<ul><li>Requests generated: 4.3 M</li><li>Dropped before sending because the line was already in the L1D or in a fill buffer: 0.9 M</li><li>Every request sent allocates a fill buffer and sends one request to the L2</li></ul></li><li>Dirty L1D evictions, each sending one writeback to the L2 without allocating a fill buffer: 1.6 M</li><li>No upgrades, and no other request types travel from this L1D to the L2</li><li>Requests the L2 rejected because its queue was full, each sent again later by the L1D from the fill buffer it already holds: 0.7 M rejections</li><li>The L2 counts every request that arrives from this L1D, rejected ones included: 12.8 M arrivals</li><li>Fill buffers: 16</li><li>Fill-buffer occupancy added up every cycle: 504 M fill-buffer-cycles</li><li>Cycles with at least one fill buffer allocated: 84 M cycles</li><li>No fill buffer is allocated at the start or the end of the interval</li></ul>`,
+        a: `<ol class="steps"><li><strong>Prefetch requests sent.</strong> Dropped prefetches never leave the L1D, so only the rest reach the L2.<div class="math chain"><span>\\(\\displaystyle P_{\\text{sent}} = 4.3\\ \\text{M requests} - 0.9\\ \\text{M requests} \\)</span><span>\\(\\displaystyle = 3.4\\ \\text{M requests} \\)</span></div></li><li><strong>Requests the L1D sent.</strong> Primary misses, sent prefetches, and writebacks each send one request. Secondary misses merge into a fill buffer and send nothing, so the 2.3 M are left out.<div class="math chain"><span>\\(\\displaystyle A_{\\text{sent}} = 6.0\\ \\text{M requests} + 1.1\\ \\text{M requests} + 3.4\\ \\text{M requests} + 1.6\\ \\text{M requests} \\)</span><span>\\(\\displaystyle = 12.1\\ \\text{M requests} \\)</span></div></li><li><strong>Requests the L2 accepted.</strong> The L2 counted rejected arrivals too, and each rejected request arrived again later, so subtract the rejections.<div class="math chain"><span>\\(\\displaystyle A_{\\text{accepted}} = 12.8\\ \\text{M arrivals} - 0.7\\ \\text{M rejections} \\)</span><span>\\(\\displaystyle = \\mathbf{12.1}\\ \\textbf{M requests} \\)</span></div>The interface balances. Compared without the rejection term, the L2 would seem to have received 0.7 M requests nobody sent, so both sides should count at acceptance. Compared with the L1D's miss count instead of its requests, the L2 would seem to have received far more than it should:<div class="math chain"><span>\\(\\displaystyle M_{\\text{L1D}} = 6.0\\ \\text{M misses} + 1.1\\ \\text{M misses} + 2.3\\ \\text{M misses} \\)</span><span>\\(\\displaystyle = 9.4\\ \\text{M misses} \\)</span></div></li><li><strong>Fill-buffer allocations.</strong> Every primary miss and every sent prefetch allocates one. Writebacks don't.<div class="math chain"><span>\\(\\displaystyle N_{\\text{alloc}} = 6.0\\ \\text{M allocations} + 1.1\\ \\text{M allocations} + 3.4\\ \\text{M allocations} \\)</span><span>\\(\\displaystyle = 10.5\\ \\text{M allocations} \\)</span></div></li><li><strong>Mean fill-buffer lifetime.</strong> No buffer is held at either end of the interval, so the occupancy sum is exactly the total of all the lifetimes, and Little's law divides it by the number of allocations.<div class="math chain"><span>\\(\\displaystyle \\bar{W} = \\frac{504\\ \\text{M fill-buffer-cycles}}{10.5\\ \\text{M allocations}} \\)</span><span>\\(\\displaystyle = \\frac{\\mathbf{48}\\ \\textbf{cycles}}{\\mathbf{1}\\ \\textbf{allocation}} \\)</span></div></li><li><strong>MLP.</strong> Divide the same sum by the cycles in which anything was outstanding.<div class="math chain"><span>\\(\\displaystyle \\text{MLP} = \\frac{504\\ \\text{M fill-buffer-cycles}}{84\\ \\text{M cycles}} \\)</span><span>\\(\\displaystyle = \\mathbf{6}\\ \\textbf{fill buffers} \\)</span></div></li><li><strong>What it shows.</strong> While misses are outstanding, about 6 of the 16 fill buffers are in use on average, so the buffer count isn't the usual limit. Check the all-buffers-full cycles before adding any: a few bursts can still fill all 16 while the average stays low.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>In your model, the L2 reports about 18% more requests from the L1D than the L1D reports misses. Is the model broken? List the legitimate reasons and the counter that confirms each.</p>`,
+        a: `<p>Not necessarily, because the L1D's miss count was never supposed to equal the L2's request count. Assume both are event-time counts from the same interval, and that the L2 counter is for this L1D only. Rebuild the L2's count term by term:</p><ul><li><strong>L1 prefetches:</strong> requests the L1D prefetcher sent, which no load missed on. Confirm with prefetches issued minus dropped.</li><li><strong>Writebacks:</strong> each dirty eviction sends a request. Confirm with the L1D's dirty-eviction count.</li><li><strong>Upgrades:</strong> stores to Shared lines ask for ownership without missing. Confirm with the upgrade count.</li><li><strong>Retries:</strong> if the L2 counts arrivals and rejects some, each retry arrives twice. Confirm with the L2's rejection count, and fix it by counting at acceptance.</li><li><strong>Other requesters:</strong> if the L2 counter is really per core rather than per L1D, it also includes L1I misses and page walks. Confirm with a split by requester.</li></ul><p>Merging pulls the other way: secondary misses are L1D misses that never reach the L2, so subtract them. If the L1D count is a retire-time count instead, wrong-path primary misses are also missing from it. After all of that, the two sides must match exactly. Any remaining difference is a lost or duplicated request, and the interval where it first appears says where to look.</p>`
+      },
+      {
+        q: `<p>One load is replayed and then flushed, and runs again before it retires. How many times does each L1D and replay counter increment, at event time and at retirement?</p><p>Given:</p><ul><li>Execution 1: the load's L1D lookup misses with no request for the line in flight, so it allocates a fill buffer. Three dependent µops had been woken for a hit, and they are cancelled.</li><li>Execution 2: the load replays after the fill and hits in the L1D.</li><li>An older store then resolves to the same address, so the load and everything younger are flushed as a memory-ordering violation and fetched again.</li><li>Execution 3: the refetched load takes its data from the store queue by forwarding. Its L1D lookup runs in parallel and hits, and that data is discarded.</li><li>The load then retires.</li><li>Every L1D lookup counts as an access at event time, and a retired load is counted by where its data came from.</li></ul>`,
+        a: `<p>The hardware did three lookups and one miss, but the program's load never missed:</p><ul><li><strong>Event time:</strong><ul><li>L1D demand-load lookups: 3 (a miss, then two hits)</li><li>Primary misses: 1, and secondary misses: 0</li><li>Fill-buffer allocations: 1, and fills: 1</li><li>Replay events: 1, cause L1D miss after a speculative wakeup</li><li>Cancelled dependent µops: 3</li><li>Memory-ordering flushes: 1</li><li>Squashed load records: 1 (the first instance, carrying 2 lookups and 1 replay)</li></ul></li><li><strong>At retirement:</strong> 1 retired load with data source store-queue forward, so the L1 hit, fill-buffer hit, and L1 miss counters each get 0. Its record shows 1 lookup and 0 replays.</li></ul><p>The lookup identity holds: 3 event lookups = 1 retired + 2 squashed. The two views disagree for a good reason. Retired MPKI correctly says this load cost the program no miss, since the data it used came from the store. Event counts correctly say the L2 served a request and the scheduler wasted 3 issue slots. A model that counted the load at retirement by its first lookup would wrongly charge the program a miss, and one that counted all 3 lookups as demand accesses would inflate the hit rate.</p>`
+      },
+      {
+        q: `<p>After a change to the L1D model, IPC on one benchmark drops 3%, yet the retired L1D MPKI and its split into compulsory, capacity, conflict, and coherence misses are unchanged. Which counters do you check next, and what would each one show?</p><p class="given">Assume the same binary, the same retired instruction count, and the same retired MPKI at the L2 and LLC.</p>`,
+        a: `<p>Unchanged retired MPKI means the program's loads find their data in the same places, so the loss has to be in time per access, in work the program didn't keep, or in issue slots. Check in this order:</p><ul><li><strong>Replays by cause and cancelled µops:</strong> a new bank conflict, way mispredict, or MSHR-full retry costs issue slots without adding a miss.</li><li><strong>Hit and miss latency histograms by data source:</strong> a longer hit pipeline or a slower fill path moves the whole distribution while counts stay put.</li><li><strong>MSHR all-allocated cycles, target-full cycles, and MLP:</strong> fewer MSHRs or targets serialize misses that used to overlap. MPKI is the same, but the misses no longer hide each other.</li><li><strong>Event-time misses against retired ones:</strong> if more wrong-path or flushed loads now miss, the L2 gets extra traffic and the right path waits behind it.</li><li><strong>Prefetch timeliness:</strong> if prefetches now arrive late, loads that used to hit the prefetched line merge into its fill buffer. That moves loads from the L1 hit counter to the fill-buffer hit counter and adds latency. With MPKI defined to include fill-buffer hits, it would rise, so check whether MPKI was defined that way.</li><li><strong>Port and bank busy cycles:</strong> fewer load ports or a bank-mapping change lowers the number of loads per cycle without touching any miss.</li></ul><p>Then confirm with the CPI stack: whichever counter moved should explain about 3% of the cycles.</p>`
       }
     ]
   }
