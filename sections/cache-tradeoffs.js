@@ -596,6 +596,13 @@ struct { _Alignas(64) long n; } hits_padded[NTHREADS];   /* one line each */</co
 <div class="math">\\[ F(d) = F_{0} \\left(\\frac{d}{d_{0}}\\right)^{-\\alpha} \\]</div>
 <p>Group the distances into bins one doubling wide, from d up to 2d. A bin holds the accesses that reach d but not 2d.</p>
 <div class="math chain"><span>\\(\\displaystyle F(d) - F(2d) = F(d) - 2^{-\\alpha} F(d) \\)</span><span>\\(\\displaystyle = \\left(1 - 2^{-\\alpha}\\right) F(d) \\)</span></div>
+<p>The next bin is 2d up to 4d, not 2d up to 3d. Each bin starts where the last one ended and ends at twice its own start, for two reasons.</p>
+<ul>
+<li><strong>It matches how caches grow.</strong> Capacities step by doublings, 32 KB, 64 KB, 128 KB, so each doubling-wide bin is exactly the set of reuses that one more doubling of the cache turns into hits.</li>
+<li><strong>It matches what the power law can say.</strong> The law fixes the ratio F(2x) / F(x) = 2<sup>−α</sup> for every x, but only for a doubling. A bin from 2d to 3d spans a ratio of 1.5, while the bin from d to 2d spans 2, so the two bins don't have the same shape and their sizes don't keep a fixed ratio. Equal-width bins (d to 2d, then 2d to 3d, then 3d to 4d) do shrink, but by a factor that keeps changing.</li>
+</ul>
+<p>The bin from 2d to 4d has the same form as the first one, starting at 2d instead of d, and F(2d) = 2<sup>−α</sup> F(d) links it back to the first bin.</p>
+<div class="math chain"><span>\\(\\displaystyle F(2d) - F(4d) = \\left(1 - 2^{-\\alpha}\\right) F(2d) \\)</span><span>\\(\\displaystyle = \\left(1 - 2^{-\\alpha}\\right) 2^{-\\alpha} F(d) \\)</span><span>\\(\\displaystyle = 2^{-\\alpha} \\left[F(d) - F(2d)\\right] \\)</span></div>
 <p>Every bin takes the same share, 1 − 2<sup>−α</sup>, of the accesses still left at its left edge, so each bin is 2<sup>−α</sup> times the one before. With α = 0.5, a bin takes about 29% of what remains and holds 0.71 times as many accesses as the bin before it. Read the other way, a histogram whose doubling-wide bins shrink by a steady factor r has α = −log<sub>2</sub> r. Counted per single line of distance, the histogram falls faster, as d<sup>−1.5</sup>, because each bin is twice as wide as the one before. That steep fall is why reuse-distance histograms are drawn with log-scale distance.</p>
 <div class="example"><div class="ex-label">Example · The Histogram of a √2 Workload</div>
 <p>A trace of 100,000 accesses goes to a fully associative LRU cache with 64 B lines. 3200 of them, 3.2%, have a reuse distance of 512 lines (32 KB) or more, and that tail follows α = 0.5 out to 2 MB. Each bin is labeled by the capacity its distances need, so the bar from 32 KB to 64 KB holds distances of 512 to 1023 lines.</p>
