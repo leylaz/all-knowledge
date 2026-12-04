@@ -205,7 +205,11 @@ return CONFLICT;</code></pre>
 <li>Hit on a prefetched line: the first demand use of a line a prefetch brought in (clear the line's prefetch bit once it is counted)</li>
 <li>Primary miss: no request for the line is in flight, so the access allocates an MSHR (miss status holding register, a fill buffer on Intel cores) and sends a request to the next level</li>
 <li>Secondary miss: an MSHR already holds a request for the line, so the access joins it as another target and sends nothing</li>
-<li>Blocked: no free MSHR, no free target slot in the matching MSHR, or a busy bank, so the access has to try again</li>
+<li>Blocked: no free MSHR, no free target slot in the matching MSHR, or a busy bank, so the access has to try again<ul>
+<li>An MSHR holds the line's address and a short, fixed list of targets, one per load waiting on the line. Each target records which load it is (its load-queue entry or destination register) and the offset and size of its part of the line, so the fill can be handed to every waiting load.</li>
+<li>A secondary miss merges by taking a free target slot. When every slot in the matching MSHR is taken, the load can't merge, and it can't allocate a second MSHR for the same line, so it is rejected like a load that found no free MSHR (<a href="#/dcache/non-blocking">Non-Blocking Caches</a>).</li>
+<li>The two limits are different. No free MSHR means too many different lines are in flight. A full target list means too many loads are waiting on one line, as when a loop reads consecutive words of a line that hasn't arrived yet. A load can be blocked by a full target list while other MSHRs are free, and can merge while every MSHR is busy. Counting the two separately says whether a design needs more MSHRs or more targets per MSHR.</li>
+</ul></li>
 </ul></li>
 <li><strong>Path:</strong> whether the access came from an instruction that retired, from one that was squashed, or (for prefetches, writebacks, and snoops) from no instruction at all. This dimension decides when a counter can be incremented, which the <a href="#/cache-stats/when">next</a> <a href="#/cache-stats/speculative">two sections</a> cover.</li>
 </ul>
