@@ -180,15 +180,28 @@ return CONFLICT;</code></pre>
     { id: "occupancy", label: "Occupancy, MLP, and Latency" },
     { id: "derived", label: "Derived Metrics and Their Sources" },
     { id: "sweep", label: "Counting for a Cache Size Sweep" },
+    { id: "pf-shadow", label: "A Demand-Only Shadow for the Prefetcher" },
+    { id: "pf-alpha", label: "How the Prefetcher Changes α" },
     { id: "pitfalls", label: "Pitfalls" }
   ],
   body: `
 <p>Miss rate alone hides most of what a cache model has to report. It doesn't say whether a miss went to the next level or merged with one already in flight, whether the load that took it ever retired, how many misses were outstanding at once, or how many times the load ran before it got its data. This page lays out the counters a performance model keeps for each cache, the moment each one is incremented, and the checks that keep them honest. <a href="#/cache-misses">Classifying Cache Misses</a> splits the miss counter by cause. Here the miss counter is one row among many.</p>
 
 <h3 id="sec-keys">Keying Every Counter</h3>
-<p>Count each access once, along independent dimensions, so that every total is the sum of its breakdown and no access lands in two cells. Four dimensions cover almost everything:</p>
+<p>Count each access once, along independent dimensions, so that every total is the sum of its breakdown and no access lands in two cells. The keys come from two kinds of attributes. Per-request attributes belong to the access and are known when it arrives. Per-line attributes are stored beside the line's tag and say how the line got there and what has happened to it since.</p>
+<p>Keep the level apart from the requester. Each cache (L1I, L1D, L2, an LLC slice) keeps its own counter set, so the level decides which set an access lands in and is not a key inside it. The requester says who sent the access, and one level has many of them.</p>
+<p><strong>Per-request attributes.</strong></p>
 <ul>
-<li><strong>Level and requester:</strong> which cache (L1I, L1D, L2, an LLC slice) and which core or SMT thread (core 0, core 1, and so on) sent the request. A shared cache needs the requester, or one noisy core hides inside the totals.</li>
+<li><strong>Requester:</strong> the agent the request came from. At the L2 there are seven:<ul>
+<li>L1D demand (loads, and the RFOs and upgrades of stores)</li>
+<li>L1I demand</li>
+<li>L1D prefetcher</li>
+<li>L1I prefetcher</li>
+<li>L2 prefetcher</li>
+<li>L1 dirty writeback</li>
+<li>Page-table walker</li>
+</ul>Incoming snoops come from the coherence fabric rather than from a level above, so the code below gives them a requester of their own.</li>
+<li><strong>Core and SMT thread:</strong> which core or hardware thread (core 0, core 1, and so on) the request belongs to. A shared cache needs it, or one noisy core hides inside the totals. A prefetch carries the thread whose accesses trained it.</li>
 <li><strong>Access type:</strong><ul>
 <li>Demand load</li>
 <li>Demand store, or the read-for-ownership (RFO) it sends on a miss</li>
@@ -200,12 +213,11 @@ return CONFLICT;</code></pre>
 <li>Writeback from the level above</li>
 <li>Incoming snoop or invalidation</li>
 </ul></li>
-<li><strong>Outcome:</strong><ul>
+<li><strong>Lookup and MSHR outcome:</strong><ul>
 <li>Hit</li>
-<li>Hit on a prefetched line: the first demand use of a line a prefetch brought in (clear the line's prefetch bit once it is counted)</li>
 <li>Primary miss: no request for the line is in flight, so the access allocates an MSHR (miss status holding register, a fill buffer on Intel cores) and sends a request to the next level</li>
-<li>Secondary miss: an MSHR already holds a request for the line, so the access joins it as another target and sends nothing</li>
-<li>Blocked: no free MSHR, no free target slot in the matching MSHR, or a busy bank, so the access has to try again<ul>
+<li>Secondary (merged) miss: an MSHR already holds a request for the line, so the access joins it as another target and sends nothing</li>
+<li>Rejected, to be retried: no free MSHR, no free target slot in the matching MSHR, or a busy bank, so the access has to try again<ul>
 <li>An MSHR holds the line's address and a short, fixed list of targets, one per load waiting on the line. Each target records which load it is (its load-queue entry or destination register) and the offset and size of its part of the line, so the fill can be handed to every waiting load.</li>
 <li>A secondary miss merges by taking a free target slot. When every slot in the matching MSHR is taken, the load can't merge, and it can't allocate a second MSHR for the same line, so it is rejected like a load that found no free MSHR (<a href="#/dcache/non-blocking">Non-Blocking Caches</a>).</li>
 <li>The two limits are different. No free MSHR means too many different lines are in flight. A full target list means too many loads are waiting on one line, as when a loop reads consecutive words of a line that hasn't arrived yet. A load can be blocked by a full target list while other MSHRs are free, and can merge while every MSHR is busy. Counting the two separately says whether a design needs more MSHRs or more targets per MSHR.</li>
@@ -213,27 +225,79 @@ return CONFLICT;</code></pre>
 </ul></li>
 <li><strong>Path:</strong> whether the access came from an instruction that retired, from one that was squashed, or (for prefetches, writebacks, and snoops) from no instruction at all. This dimension decides when a counter can be incremented, which the <a href="#/cache-stats/when">next</a> <a href="#/cache-stats/speculative">two sections</a> cover.</li>
 </ul>
-<p>In C, the first three dimensions fit one array, with scalars beside it for what isn't per access:</p>
-<pre><code>enum acc  { LD, ST, UPG, IFETCH, PF_HW, PF_SW, WALK, WB, SNOOP, N_ACC };
-enum outc { HIT, HIT_PF, MISS_PRI, MISS_SEC, BLOCKED, N_OUT };
+<p><strong>Per-line attributes.</strong></p>
+<ul>
+<li><strong>Fill requester:</strong> the requester whose miss brought the line in, written at the fill. A line the L1D prefetcher brought in stays an L1D-prefetcher line until it is evicted, however many demand loads hit it.</li>
+<li><strong>Data source:</strong> the LLC, DRAM, or another core's cache. It isn't known at the miss, because the level below decides where the data comes from. It arrives with the fill response.</li>
+<li><strong>Dirty bit:</strong> set by a store or by a dirty writeback from above, and it decides whether the eviction sends a writeback.</li>
+<li><strong>Demand access count:</strong> how many demand accesses the line has served, saturating at 3 (the usefulness histogram below).</li>
+<li><strong>Late flag:</strong> set when a demand access merged into the line's in-flight prefetch, so the prefetch was used but arrived after the demand needed it.</li>
+</ul>
+<p><strong>Which key each counter takes.</strong></p>
+<ul>
+<li><strong>Accesses, hits, and misses</strong> are keyed by requester and access type, because they describe the request.</li>
+<li><strong>Inserts, evictions, and usefulness</strong> are keyed by fill requester, because they describe the line.</li>
+<li><strong>Hits that need both</strong> go in <code>hit[requester][fill_requester]</code>. An L1D demand hit on a line the L2 prefetcher brought in lands in <code>hit[L1D demand][L2 prefetcher]</code>: a demand hit for the request, and a hit on a prefetched line for the line. A row sums to the requester's hits, and a column to the hits each kind of fill earned.</li>
+</ul>
+<p>Keying accesses by the line's fill requester instead fails twice:</p>
+<ul>
+<li><strong>A miss has no line yet.</strong> There is nothing to read a fill requester from, so misses would need a different key than hits, and hits plus misses would no longer add up to accesses for any key.</li>
+<li><strong>A demand hit on a prefetched line is two events.</strong> It is a demand access, and it is a useful prefetch. Filing it under the prefetcher takes it out of the demand accesses and demand hits, so the demand hit rate drops and demand accesses stop matching what the level above sent.</li>
+</ul>
+<p>ChampSim keeps the two apart the same way: hits are counted by the request's type, and a demand hit on a block whose prefetch bit is set also counts one useful prefetch and clears the bit, so only the first demand hit makes the prefetch useful.</p>
+<p><strong>The usefulness histogram.</strong> When a line leaves the cache, <code>line_access[fill_requester][bucket]</code> gets one count in bucket 0, 1, 2, or 3+, by the line's demand access count.</p>
+<ul>
+<li><strong>Starting value:</strong> a prefetch fill starts at 0, since no demand access has used it yet. A demand fill starts at 1, since the miss that brought it in was its first use. A writeback fill starts at 0, and page-walk loads count as demand.</li>
+<li><strong>Only demand accesses increment it.</strong> A prefetch probe that hits, a writeback, or a snoop doesn't make a line useful.</li>
+<li><strong>Late prefetches:</strong> a demand load that merges into an in-flight prefetch's MSHR marks the MSHR late. The fill copies the flag into the line and starts its count at 1, since the demand load used the data. Without the flag, a prefetch that arrived late but was used would reach eviction at 0 and be counted useless.</li>
+<li><strong>Lines still resident:</strong> at the end of the run, walk the cache and add every valid line to its bucket as if it were evicted. Otherwise the histogram covers only lines that left, and the long-lived, heavily used lines are the ones missing.</li>
+</ul>
+<p>In a prefetcher's row, bucket 0 holds its useless prefetches and the other buckets its useful ones, with the late flag splitting off the late ones. In a demand row, bucket 1 holds lines that were filled and never touched again, the dead-on-arrival lines that insertion policies such as <a href="#/cache-replacement/lip">LIP</a> insert at the LRU position so they leave first.</p>
+<p><strong>Eviction as its own event.</strong> An eviction isn't an access. Its counters are keyed by the victim's line attributes, not by the request that made room. For each victim, record:</p>
+<ul>
+<li><strong>Its fill requester and demand access count:</strong> into <code>evict[fill_requester]</code> and the usefulness histogram.</li>
+<li><strong>Its dirty bit:</strong> a dirty victim sends a writeback to the next level, counted in <code>evict_dirty</code> here and as a writeback access there.</li>
+<li><strong>Back-invalidation:</strong> an inclusive L2 has to remove any L1 copy of its victim, counted in <code>back_inval</code>. A later L1 miss to that line is an inclusion victim, not a capacity miss of the L1.</li>
+</ul>
+<p>Victims are often chosen at fill time, when the response arrives, rather than at the miss. The eviction counters then move in the fill's cycle, and the replacement state at that moment decides which line goes.</p>
+<p>In C, the per-request keys fit one array, the per-line attributes sit beside each tag, and the line counters are keyed by fill requester:</p>
+<pre><code>enum req  { RQ_L1D, RQ_L1I, RQ_PF_L1D, RQ_PF_L1I, RQ_PF_L2,
+            RQ_WB, RQ_WALK, RQ_SNOOP, N_REQ };
+enum acc  { LD, ST, UPG, IFETCH, PF_HW, PF_SW, WALK, WB, SNOOP, N_ACC };
+enum outc { HIT, MISS_PRI, MISS_SEC, REJECTED, N_OUT };
+enum src  { SRC_L2, SRC_LLC, SRC_PEER, SRC_DRAM, N_SRC };  /* levels below this one */
+
+struct line_meta {                /* beside each tag */
+    uint8_t fill_req;             /* enum req of the miss that filled it */
+    uint8_t src;                  /* from the fill response */
+    uint8_t dirty, late;
+    uint8_t demand_acc;           /* saturates at 3 */
+};
 
 struct cache_stats {
-    uint64_t acc[N_THREADS][N_ACC][N_OUT];
+    /* per request */
+    uint64_t acc[N_THREADS][N_REQ][N_ACC][N_OUT];
+    uint64_t hit[N_REQ][N_REQ];            /* [requester][fill_requester] */
+    /* per line, by fill requester */
+    uint64_t fill[N_REQ][N_SRC];
+    uint64_t evict[N_REQ], evict_dirty[N_REQ], back_inval[N_REQ];
+    uint64_t line_access[N_REQ][4];        /* demand accesses 0, 1, 2, 3+ */
+    uint64_t late[N_REQ];
+    /* MSHRs, prefetch issue, latency */
     uint64_t mshr_alloc, mshr_free;
     uint64_t mshr_full_cycles, target_full_cycles;
     uint64_t mshr_occ_sum, mshr_busy_cycles;   /* added every cycle */
-    uint64_t fills[N_SRC], evict_clean, evict_dirty, back_inval;
-    uint64_t pf_issued, pf_dropped, pf_useful, pf_late, pf_unused;
+    uint64_t pf_issued, pf_dropped;
     uint64_t lat_hist[N_ACC][N_SRC][N_BUCKETS];
 };</code></pre>
-<p><code>BLOCKED</code> counts rejected attempts, not accesses. When a blocked access is tried again and accepted, it is counted once under its real outcome, so the number of accesses is the sum of the other four outcomes. Reset the struct when warmup ends, and dump it at fixed intervals as well as at the end, so phase changes show up.</p>
+<p><code>REJECTED</code> counts rejected attempts, not accesses. When a rejected access is tried again and accepted, it is counted once under its real outcome, so the number of accesses is the sum of the other three outcomes. A prefetcher's useful, late, and unused counts come out of its rows of <code>line_access</code> and <code>late</code>. Reset the struct when warmup ends, and dump it at fixed intervals as well as at the end, so phase changes show up.</p>
 
 <h3 id="sec-counters">The Counter Set</h3>
 <div class="tbl"><table>
 <tr><th>Group</th><th>Counters</th><th>What they answer</th></tr>
-<tr><td>Accesses</td><td><ul><li>Accesses by type and outcome (the array above)</li></ul></td><td>How often each kind of request hits, and how many misses actually leave the cache</td></tr>
+<tr><td>Accesses</td><td><ul><li>Accesses by requester, type, and outcome (the array above)</li><li>Hits by requester and fill requester</li></ul></td><td>How often each kind of request hits, and how many misses actually leave the cache</td></tr>
 <tr><td>MSHRs</td><td><ul><li>Allocations and frees</li><li>Merges (the secondary misses)</li><li>Cycles with every MSHR allocated</li><li>Cycles with a target list full</li><li>Occupancy added up every cycle</li><li>Cycles with at least one MSHR allocated</li></ul></td><td>Memory-level parallelism, mean miss lifetime, and whether the MSHR count is the limit</td></tr>
-<tr><td>Fills and evictions</td><td><ul><li>Fills by source (L2, LLC, another core's cache, DRAM)</li><li>Clean evictions</li><li>Dirty evictions (writebacks)</li><li>Back-invalidations from an inclusive LLC</li></ul></td><td>Traffic to the next level, where data comes from, inclusion victims</td></tr>
+<tr><td>Fills and evictions</td><td><ul><li>Fills by fill requester and source (L2, LLC, another core's cache, DRAM)</li><li>Evictions by fill requester</li><li>Dirty evictions (writebacks)</li><li>Back-invalidations from an inclusive L2 or LLC</li><li>The usefulness histogram, demand accesses per line by fill requester</li></ul></td><td>Traffic to the next level, where data comes from, inclusion victims</td></tr>
 <tr><td>Prefetch</td><td><ul><li>Issued</li><li>Dropped before issue (line present or already in flight, queue full)</li><li>Useful: a demand access hit the prefetched line</li><li>Late: a demand access merged into the prefetch's MSHR</li><li>Unused: evicted with its prefetch bit still set</li></ul></td><td>Accuracy, coverage, and timeliness (<a href="#/prefetch">Prefetching</a>)</td></tr>
 <tr><td>Coherence</td><td><ul><li>Invalidations received</li><li>Upgrades (Shared to Modified)</li><li>Snoops that hit</li><li>Coherence misses, split into true and false sharing</li></ul></td><td>What sharing costs (<a href="#/cache-misses/coherence">Detecting Coherence Misses</a>)</td></tr>
 <tr><td>Latency</td><td><ul><li>Histogram of miss latency per access type and data source</li><li>Total miss cycles</li></ul></td><td>The latency distribution, not just its mean</td></tr>
@@ -305,7 +369,9 @@ struct cache_stats {
 <p>Turn the identities into assertions that run at every stats dump. Each one is cheap, and each catches a whole class of bugs:</p>
 <div class="tbl"><table>
 <tr><th>Check</th><th>What a failure means</th></tr>
-<tr><td>Hits + prefetched-line hits + primary misses + secondary misses = accesses, for each type</td><td>An access was counted under two outcomes, or under none</td></tr>
+<tr><td>Hits + primary misses + secondary misses = accesses, for each requester and type</td><td>An access was counted under two outcomes, or under none</td></tr>
+<tr><td>Sum of <code>hit[r][f]</code> over fill requesters f = hits of requester r</td><td>A hit counted on the request side but not the line side, or the other way round</td></tr>
+<tr><td>Lines resident at the reset + fills = evictions + lines resident at the dump, for each fill requester</td><td>A fill or eviction that wasn't logged, or a line whose fill requester changed while it was resident</td></tr>
 <tr><td>Requests the L1D sent = requests the L2 accepted from that L1D, for each type</td><td>A request was lost or duplicated at the interface</td></tr>
 <tr><td>MSHR allocations = MSHR frees + MSHRs allocated at the dump</td><td>A leaked MSHR, which shows up as a deadlock long after the bug</td></tr>
 <tr><td>Fills = MSHR frees, apart from uncacheable requests</td><td>A response that never filled, or a fill that no request asked for</td></tr>
@@ -369,13 +435,20 @@ struct cache_stats {
 <p>A size sweep is how α in the power law of <a href="#/cache-size/miss-curve">The Miss Curve</a> gets measured, the way Hartstein et al. (2006) fit it across many workloads:</p>
 <div class="math chain"><span>\\(\\displaystyle M(C) = M_{0} \\left(\\frac{C}{C_{0}}\\right)^{-\\alpha} \\)</span></div>
 <p>M is in misses per access to this cache. Most sweeps report MPKI instead, which is the miss rate times APKI. MPKI gives the same α only if this cache's APKI is the same at every size, and only if "access" and "miss" mean the same thing at every size. Compiler and code changes (spills, loop-invariant code motion, fusion, unrolling, vectorization) change APKI only between binaries. A sweep uses one fixed binary, so the only question is whether the cache's size feeds back into its own APKI or into what the counters record.</p>
+<p><strong>Which APKI.</strong> The L2's access counters split into classes by requester (<a href="#/cache-stats/keys">Keying Every Counter</a>), and the law needs only one of them. Each is per 1000 retired instructions:</p>
+<ul>
+<li><strong>Demand APKI:</strong> L1D load and RFO misses plus L1I misses, counted as primary misses after MSHR merging, since a secondary miss never reaches the L2.</li>
+<li><strong>Prefetch APKI:</strong> requests from the L1D prefetcher, the L1I prefetcher, and the L2 prefetcher.</li>
+<li><strong>Total APKI:</strong> demand + prefetch + writebacks + page-walk reads + upgrades, plus snoops if the L2 counts them as accesses.</li>
+</ul>
+<p>The L2 prefetcher's requests start as probes of the L2's own tags. Count them in three counters: probes, probe hits (the line is already there, so the prefetch is dropped), and probe misses (sent to the LLC). Probes belong in total APKI, since they take tag ports and energy, but keep them out of the APKI and the misses used in the law. A probe miss is a prefetch, not a demand miss, and how many probes miss moves with L2 size.</p>
 <p>The table takes an L2 sweep unless a row says otherwise.</p>
 <div class="tbl"><table>
 <tr><th>Mechanism</th><th>What changes with size</th><th>Counter it contaminates</th><th>How to count cleanly</th><th>Explained in</th></tr>
 <tr><td>Late L1D prefetches</td><td>An L1D prefetch that hits in a bigger L2 returns sooner, so more are on time</td><td>The L1's miss count: the demand load is a secondary miss when the prefetch is late and a hit when it is on time. The L2's APKI moves only if the late demand load reaches the L2 again, as when the prefetch is tracked only at the L2 and the load merges in the L2's MSHR.</td><td>Count late and useful prefetches apart from demand outcomes, and fit on primary misses</td><td><a href="#/prefetch/three-metrics">Three Metrics</a></td></tr>
 <tr><td>Dropped L1D prefetches</td><td>Fewer prefetches miss in a bigger L2, so fewer are dropped under bandwidth pressure</td><td>L2 demand APKI: a dropped prefetch followed by a demand miss costs two L2 accesses, and a prefetch that hits costs one</td><td>Count prefetch requests and drops in their own counters</td><td><a href="#/prefetch/three-metrics">Three Metrics</a></td></tr>
 <tr><td>Prefetch requests counted as accesses</td><td>How many prefetches are sent, and how many hit, both move with size</td><td>Whether APKI is demand-only or total</td><td>Keep prefetch requests out of the demand counters, split by prefetcher</td><td><a href="#/cache-stats/keys">Keying Every Counter</a></td></tr>
-<tr><td>The cache's own prefetcher</td><td>An L2 prefetcher trained on L2 misses issues fewer requests when a bigger L2 misses less</td><td>Total L2 accesses and misses, and the L3's input</td><td>Count its requests separately, and run the sweep with it off as well</td><td><a href="#/prefetch/common-designs">Common Designs</a></td></tr>
+<tr><td>The cache's own prefetcher</td><td>An L2 prefetcher trained on L2 misses issues fewer requests when a bigger L2 misses less, and how many demand misses it removes or causes changes with size</td><td><ul><li>Total L2 accesses and misses, and the L3's input</li><li>Which demand accesses miss, the numerator itself: covered misses become hits, and pollution misses appear</li><li>With an inclusive L2, demand APKI: its fills evict victims that back-invalidate L1 copies, and the L1 misses that follow raise it</li></ul></td><td>A prefetcher-off sweep for the capacity-only α, plus a prefetcher-on sweep with a demand-only shadow at each size</td><td><ul><li><a href="#/cache-stats/pf-shadow">A Demand-Only Shadow for the Prefetcher</a></li><li><a href="#/prefetch/common-designs">Common Designs</a></li></ul></td></tr>
 <tr><td>Inclusion</td><td>A bigger inclusive L2 evicts less often, so it back-invalidates fewer L1 lines</td><td>L1 re-misses, and with them L2 demand APKI</td><td>Count back-invalidations and the L1 misses to lines they removed</td><td><a href="#/cache-size/mpki-inclusion">The Miss Curve</a></td></tr>
 <tr><td>Writebacks</td><td>Only through inclusion: a back-invalidated dirty L1 line forces a writeback</td><td>L2 accesses, if writebacks count as accesses. L2 misses, if writebacks that miss are counted as misses, which mixes non-demand misses into the count.</td><td>Keep writebacks in their own access and miss counters</td><td><a href="#/cache-stats/levels">Upper-Level Misses vs Lower-Level Accesses</a></td></tr>
 <tr><td>Secondary misses, at a fixed L1 size</td><td>A bigger L2 returns fills sooner, so fewer later loads find their line in flight</td><td>The L1 miss count, if it includes secondary misses</td><td>Count primary and secondary misses separately</td><td><a href="#/dcache/non-blocking">Non-Blocking Caches</a></td></tr>
@@ -400,14 +473,74 @@ struct cache_stats {
 <p>The same cache looks about half as sensitive to capacity by the all-misses count. None of the gap comes from the cache. It comes from counting streaming loads that no capacity can help.</p>
 <p><strong>A counting recipe for fitting α.</strong></p>
 <ul>
-<li><strong>Demand accesses only:</strong> loads and stores, with no prefetches, writebacks, or snoops in the access or miss count.</li>
+<li><strong>In M and in the access count:</strong> demand loads, RFOs, and instruction fetches.</li>
+<li><strong>In buckets of their own:</strong><ul>
+<li>Upgrades, which are coherence traffic, not capacity misses</li>
+<li>Page-walk loads, with α reported both with and without them</li>
+</ul></li>
+<li><strong>Out of both:</strong><ul>
+<li>Prefetches, L1D prefetcher requests included. If an L1D prefetch fails, its demand load is already counted on its own. The number of prefetches and how they turn out both move with L2 size. And useless prefetches add a floor of misses that capacity doesn't touch.</li>
+<li>Writebacks</li>
+<li>Incoming invalidations</li>
+</ul></li>
 <li><strong>Primary and secondary misses counted separately:</strong> primary misses are MSHR allocations. Fit on primary misses unless the study is about secondary ones.</li>
+<li><strong>Merges into an L2 prefetch labeled:</strong> a demand load that merges into an in-flight L2 prefetch is a secondary miss of the L2 and a late prefetch. Say whether M counts it as a miss, as a hit, or leaves it out, since its share moves with size.</li>
 <li><strong>Each load counted once:</strong> per instruction or at retirement, not per lookup or replay.</li>
-<li><strong>Everything else in its own counter:</strong> prefetch requests, split by prefetcher, and writebacks and snoops.</li>
-<li><strong>Prefetchers off, then on:</strong> run the sweep with prefetchers off for the raw curve, then with them on, and report both.</li>
+<li><strong>Two run sets:</strong> a prefetcher-off sweep for the capacity-only α, and a prefetcher-on sweep with the <a href="#/cache-stats/pf-shadow">demand-only shadow</a> running at every size. Keep the L1D prefetcher in the same setting in both, so only the L2 prefetcher differs between them.</li>
 <li><strong>One parameter changed at a time:</strong> an L1 grows by adding ways, so its capacity and associativity move together (<a href="#/cache-size/small">Small, Fast L1 Caches</a>). Say so when reporting its α.</li>
-<li><strong>Demand APKI checked across the sweep:</strong> if it moves, fit on the miss rate instead of MPKI, and label which one was used.</li>
+<li><strong>Demand APKI checked across the sweep:</strong> if it moves, as it does with an inclusive L2, fit on the demand miss rate instead of demand MPKI (<a href="#/cache-stats/pf-metric">which metric</a>), and label which one was used.</li>
 <li><strong>A third size:</strong> confirm the two-point fit against a third measured size (<a href="#/cache-size/miss-curve">The Miss Curve</a>).</li>
+</ul>
+
+<h3 id="sec-pf-shadow">A Demand-Only Shadow for the Prefetcher</h3>
+<p>A prefetcher-on run reports what the shipped chip does, but its demand misses mix capacity with what the prefetcher added and removed. A shadow tag array pulls the two apart inside the same run.</p>
+<ul>
+<li><strong>What it is:</strong> a tag-only copy of the L2, with the same sets, ways, and replacement policy, and no data. It is fed only demand accesses and never prefetch fills, so it holds what the L2 would hold if the same demand stream ran without the prefetcher.</li>
+<li><strong>How it reads:</strong> every demand access looks up both arrays, and the pair of outcomes says what the prefetcher did to it.</li>
+</ul>
+<div class="tbl"><table>
+<tr><th>Real L2</th><th>Shadow</th><th>What it means</th></tr>
+<tr><td>Hit</td><td>Miss</td><td>Covered miss: the prefetcher turned a miss into a hit</td></tr>
+<tr><td>Miss</td><td>Hit</td><td>Pollution miss: a prefetch fill pushed out a line demand still needed</td></tr>
+<tr><td>Miss</td><td>Miss</td><td>A miss the L2 would have had anyway</td></tr>
+<tr><td>Hit</td><td>Hit</td><td>A hit either way</td></tr>
+</table></div>
+<p>Every shadow miss is a miss the L2 would have had without the prefetcher, so the shadow's miss count stands in for the prefetcher-off demand misses, covered ones included. A late prefetch needs no special bucket. Its demand load merges into the prefetch's MSHR, a miss in the real L2, and misses in the shadow, so it lands in "a miss either way". The prefetch saved only part of that miss's latency, and the late flag records it.</p>
+<p><strong>Why simpler bookkeeping falls short.</strong></p>
+<ul>
+<li><strong>Primary misses plus hits on prefetched lines.</strong> Adding the demand hits on prefetched lines back to the real primary misses rebuilds the prefetcher-off misses from the covered side only. It misses pollution: a pollution miss looks like any other miss, so it is kept as if it would have happened anyway. The estimate of prefetcher-off misses comes out too high by the pollution, and the prefetcher's net benefit looks that much larger than it is.</li>
+<li><strong>Storing the prefetch victim's address in the prefetched line.</strong> When prefetch P evicts V, P keeps V's tag, and a later demand miss to V counts as pollution. The record is inexact in both directions:<ul>
+<li>It is lost when P is evicted, so a miss to V after that isn't counted as pollution even when it is.</li>
+<li>While P lives, it claims V would have hit, even when later demand fills to the set would have evicted V anyway. In a 4-way LRU set, P evicts V. Demand loads keep hitting P, so it stays most recently used, while 4 new demand lines fill the other ways in turn. Without the prefetcher, 4 new lines in a 4-way LRU set push out every line that was there before, V included, so a demand access to V would miss either way. P still names V, so the miss is counted as pollution.</li>
+</ul></li>
+</ul>
+<p>Feedback Directed Prefetching (Srinath et al., HPCA 2007) uses the published approximation: a pollution filter, a bit array indexed by a hash of the address of each demand-fetched line a prefetch evicts. A demand miss that finds its bit set counts as pollution. The filter outlives the prefetched line, so it fixes the first error, but it keeps the second and adds aliasing between addresses. The shadow has neither problem, at the cost of a second tag array in the simulator.</p>
+<p><strong>The shadow's caveat.</strong> Its input is the demand stream of the prefetcher-on run, and the prefetcher changes that stream in two ways:</p>
+<ul>
+<li><strong>Inclusion re-fetches:</strong> with an inclusive L2, prefetch fills evict victims whose L1 copies are back-invalidated, and the L1 fetches them again. These are extra demand accesses the prefetcher-off run never makes, and they mostly hit in the shadow, which never lost the line.</li>
+<li><strong>Timing:</strong> faster fills change the order in which accesses reach a set, and LRU depends on that order. They also resolve miss-dependent mispredicted branches sooner, so fewer wrong-path loads issue.</li>
+</ul>
+<p>So the shadow approximates the prefetcher-off run but doesn't replace it. Fit the capacity-only α from the real prefetcher-off sweep, and use the shadow to say what the prefetcher did at each size of the prefetcher-on sweep.</p>
+
+<h3 id="sec-pf-alpha">How the Prefetcher Changes α</h3>
+<p>Take an L2 doubling from 1 MB to 2 MB with the prefetcher off. Demand MPKI falls from 12.0 to 8.5, and 3.0 MPKI of that is a streaming floor that misses at both sizes. For one doubling, α = log<sub>2</sub>(M<sub>0</sub>/M<sub>1</sub>):</p>
+<div class="math chain"><span>\\(\\displaystyle \\alpha_{\\text{off}} = \\log_2 \\frac{12.0\\ \\text{MPKI}}{8.5\\ \\text{MPKI}} \\)</span><span>\\(\\displaystyle \\approx 0.50 \\)</span></div>
+<p>Now turn the prefetcher on, and suppose it covers exactly the streaming floor at both sizes, with no pollution. It removes 3.0 MPKI at each size, leaving 9.0 and 5.5:</p>
+<div class="math chain"><span>\\(\\displaystyle \\alpha_{\\text{on}} = \\log_2 \\frac{12.0\\ \\text{MPKI} - 3.0\\ \\text{MPKI}}{8.5\\ \\text{MPKI} - 3.0\\ \\text{MPKI}} \\)</span><span>\\(\\displaystyle = \\log_2 \\frac{9.0\\ \\text{MPKI}}{5.5\\ \\text{MPKI}} \\)</span><span>\\(\\displaystyle \\approx 0.71 \\)</span></div>
+<p>The curve is steeper with the prefetcher on. Capacity removed the same 3.5 MPKI either way, but with the prefetcher off the floor sat in both counts and diluted the drop. This is the floor-subtracted fit of <a href="#/cache-size/miss-curve">The Miss Curve</a>, done by the prefetcher instead of by arithmetic.</p>
+<p><strong>When it flattens instead.</strong> A prefetcher-on α below the prefetcher-off one, such as 0.3 against 0.5, means the prefetcher covers misses that extra capacity would also remove, and it removes a bigger share of them at the small size. Say it covers 4.0 MPKI at 1 MB and 2.0 MPKI at 2 MB, all of them misses a bigger L2 would also have caught:</p>
+<div class="math chain"><span>\\(\\displaystyle \\alpha_{\\text{on}} = \\log_2 \\frac{12.0\\ \\text{MPKI} - 4.0\\ \\text{MPKI}}{8.5\\ \\text{MPKI} - 2.0\\ \\text{MPKI}} \\)</span><span>\\(\\displaystyle = \\log_2 \\frac{8.0\\ \\text{MPKI}}{6.5\\ \\text{MPKI}} \\)</span><span>\\(\\displaystyle \\approx 0.30 \\)</span></div>
+<ul>
+<li><strong>Training on L2 misses adds to it.</strong> A prefetcher trained on L2 misses sees fewer misses at the bigger size, so it trains less and covers less there, which flattens the curve further.</li>
+<li><strong>Pollution can't explain a flatter curve.</strong> Pollution usually shrinks as the cache grows, since a bigger L2 has more room for prefetches beside the demand lines. It adds more misses at the small size than at the big one, which steepens the curve.</li>
+<li><strong>The shadow says which effect is at work.</strong> Its covered and pollution counts at each size show whether coverage fell with size, which flattens, or pollution fell with size, which steepens.</li>
+</ul>
+<p><strong>For sizing,</strong> the prefetcher-on α is the one that describes a chip that ships with the prefetcher. When it is lower, doubling the L2 is worth less on that chip than the prefetcher-off curve suggests, because the prefetcher already removed part of what the extra capacity would have.</p>
+<p id="sec-pf-metric"><strong>Which metric.</strong> Switching from MPKI to miss rate changes only the denominator, while the prefetcher changes the numerator, so neither metric isolates capacity by itself. Removing the prefetcher's effect takes the shadow or the prefetcher-off run.</p>
+<ul>
+<li><strong>Non-inclusive L2:</strong> demand APKI doesn't move with L2 size, so demand MPKI and the demand miss rate give the same α.</li>
+<li><strong>Inclusive L2:</strong> back-invalidations raise demand APKI more at small sizes, so the demand miss rate is safer.</li>
+<li><strong>Either way,</strong> keep the numerator and the denominator in the same class, demand misses over demand accesses. Prefetch accesses in the denominator would mix in a count that moves with size.</li>
 </ul>
 
 <h3 id="sec-pitfalls">Pitfalls</h3>
