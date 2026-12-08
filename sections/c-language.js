@@ -13,6 +13,7 @@ section({
 <ul>
 <li><a href="#/c-hood">C Under the Hood</a>: where each variable lives, how types and structs are laid out in bytes, pointers as addresses, the x86-64 calling convention, what <code>malloc</code> does, and how the optimizer uses undefined behavior.</li>
 <li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, and what each standard from C89 to C23 added.</li>
+<li><a href="#/c-widths">C Integer Widths and Register Extension on AArch64</a>: why C sets minimum sizes rather than exact ones, what <code>sizeof</code> counts, exact, least, and fast types, and the zero and sign extensions a narrow type costs in a 64-bit register.</li>
 <li><a href="#/c-fast">Writing Fast C</a>: measuring, aliasing and <code>restrict</code>, data layout, branches, arithmetic that costs more than it looks, inlining and whole-program builds, and allocation in hot paths.</li>
 </ul>
 <p>Related pages: the toolchain from parsing to loading in <a href="#/r/comp">Compilers and the Toolchain</a>, atomics and cache-line layout in <a href="#/r/conc">Concurrency in C</a>, and SIMD intrinsics in <a href="#/r/avx">AVX and SIMD</a>. The same view of C++ is in <a href="#/r/cpph">C++ Under the Hood</a>, and its library in <a href="#/r/stl">Using C++ and the STL</a>.</p>
@@ -416,6 +417,200 @@ Table *dispatch;                   // pointer to such an array
 
 int r = (*dispatch)[3](insn);      // dereference, index, call</code></pre>
 <p><code>(*dispatch)</code> is needed because <code>[]</code> binds tighter than <code>*</code>. <code>dispatch[3]</code> would index a hypothetical array of tables. In machine terms the call is two loads (the table address, then slot 3 at byte offset 3 × 8 B = 24 B) and an indirect <code>call</code>.</p>`
+      }
+    ]
+  }
+},
+
+{
+  id: "c-widths",
+  region: "clang",
+  title: "C Integer Widths and Register Extension on AArch64",
+  sections: [
+    { id: "min", label: "Minimum Sizes, Not Exact Sizes" },
+    { id: "sizeof", label: "What sizeof Measures" },
+    { id: "stdint", label: "Exact, Least, and Fast Types" },
+    { id: "extend", label: "Why Narrow Values Need Extension" },
+    { id: "example", label: "Worked Example: A uint16_t Loop on AArch64" },
+    { id: "ref", label: "Extension Instructions on AArch64" }
+  ],
+  body: `
+<p>C fixes how many values an integer type must hold, not how many bits it takes. On a 64-bit machine that gap shows up as extra instructions: a 16-bit variable lives in a wider register, and the compiler has to keep the bits above it clean. This page covers why the standard is written that way, what <code>&lt;stdint.h&gt;</code> adds on top, and what the extension instructions look like on AArch64. The x86-64 sizes and the promotion rules are on <a href="#/c-hood/types">Types as Bytes</a> and <a href="#/c-syntax/conv">Integer Promotions and Conversions</a>.</p>
+
+<h3 id="sec-min">Minimum Sizes, Not Exact Sizes</h3>
+<p>C was designed to compile for very different hardware, and an exact size would have fit only some of it:</p>
+<ul>
+<li><strong>8-bit microcontrollers:</strong> a single-chip computer whose CPU works on 8 bits at a time, such as the AVR in older Arduinos. With avr-gcc, <code>int</code> is 16 bits, so every <code>int</code> add is two 8-bit adds.</li>
+<li><strong>36-bit mainframes:</strong> the IBM 7090 and DEC PDP-10 had 36-bit words that held six 6-bit characters. C compilers for the PDP-10 used 9-bit <code>char</code>s, four to a word.</li>
+<li><strong>DSPs:</strong> processors built for fast multiply-accumulate on sample streams. Many can only address 16-bit or 32-bit words, so even <code>char</code> is that wide. On TI's C28x, <code>char</code>, <code>short</code>, and <code>int</code> are all 16 bits.</li>
+</ul>
+<p>So the standard sets minimum ranges and an ordering instead. Each type must hold at least the range of the one before it:</p>
+<div class="tbl"><table>
+<tr><th>Type</th><th>Minimum width</th><th>Guaranteed range (unsigned form)</th></tr>
+<tr><td><code>char</code></td><td>8 bits (<code>CHAR_BIT</code> ≥ 8)</td><td>0 to 255</td></tr>
+<tr><td><code>short</code>, <code>int</code></td><td>16 bits</td><td>0 to 65,535</td></tr>
+<tr><td><code>long</code></td><td>32 bits</td><td>0 to 4,294,967,295</td></tr>
+<tr><td><code>long long</code></td><td>64 bits</td><td>0 to 2<sup>64</sup> − 1</td></tr>
+</table></div>
+<p>Each compiler then picks widths that suit its target and records them in <code>&lt;limits.h&gt;</code>. Code that assumes <code>int</code> is 32 bits or <code>long</code> is 64 bits is relying on the platform, not on C.</p>
+
+<h3 id="sec-sizeof">What sizeof Measures</h3>
+<ul>
+<li><strong>It is an operator, not a function.</strong> <code>sizeof x</code> needs no parentheses, and only a type name does: <code>sizeof(int)</code>. The compiler works it out at compile time (except for a variable-length array) and never evaluates the operand, so <code>sizeof f()</code> doesn't call <code>f</code>.</li>
+<li><strong>It counts <code>char</code>s, not 8-bit bytes.</strong> The result is a <code>size_t</code> in units of <code>char</code>, so <code>sizeof(char)</code> is 1 by definition, even where a <code>char</code> is 16 bits. On the C28x, <code>sizeof(int)</code> is also 1 and <code>sizeof(long)</code> is 2. The width in bits is <code>sizeof(T) * CHAR_BIT</code>.</li>
+<li><strong>An array gives the whole array, a pointer gives only the pointer.</strong> For <code>uint32_t a[64]</code>, <code>sizeof a</code> is 256 on a platform with 8-bit <code>char</code>s. Inside <code>void f(uint32_t a[64])</code>, the parameter is really a <code>uint32_t *</code>, so <code>sizeof a</code> is 8 on a 64-bit target. <code>sizeof a / sizeof a[0]</code> counts elements only where the array itself is in scope.</li>
+</ul>
+
+<h3 id="sec-stdint">Exact, Least, and Fast Types</h3>
+<p><code>&lt;stdint.h&gt;</code> (C99) adds three families of named widths on top of the basic types:</p>
+<ul>
+<li><strong><code>uintN_t</code>, exact width:</strong> exactly N bits with no padding bits. It is optional: it exists only if the hardware has a type of that exact width. A DSP whose smallest unit is 16 bits has no <code>uint8_t</code>, so code using it doesn't compile there, which is better than silently getting 16 bits. Every mainstream ISA (x86, Arm, RISC-V) provides 8, 16, 32, and 64.</li>
+<li><strong><code>uint_leastN_t</code>, least width:</strong> the smallest type with at least N bits. It always exists for 8, 16, 32, and 64. On the C28x, <code>uint_least8_t</code> is 16 bits.</li>
+<li><strong><code>uint_fastN_t</code>, fastest:</strong> a type with at least N bits that the implementation considers quickest, usually the native register width. A narrow type can cost extra instructions: masking or sign/zero extension after arithmetic, partial-register writes, or sub-word memory accesses.</li>
+</ul>
+<p>The ABI fixes the fast types, once, for every program on the platform, and they are not always the best choice:</p>
+<div class="tbl"><table>
+<tr><th>Platform</th><th><code>int_fast8_t</code></th><th><code>int_fast16_t</code></th><th><code>int_fast32_t</code></th></tr>
+<tr><td>glibc on any 64-bit target (x86-64, AArch64, RISC-V)</td><td>8 bits</td><td>64 bits</td><td>64 bits</td></tr>
+<tr><td>musl</td><td>8 bits</td><td>32 bits</td><td>32 bits</td></tr>
+<tr><td>Apple platforms</td><td>8 bits</td><td>16 bits</td><td>32 bits</td></tr>
+<tr><td>Windows (MSVC)</td><td>8 bits</td><td>32 bits</td><td>32 bits</td></tr>
+</table></div>
+<ul>
+<li><strong>glibc's 64-bit choice can hurt.</strong> A 64-bit value is fine in a register, but an array of <code>int_fast16_t</code> takes 4 times the memory and cache of an array of <code>int16_t</code>. In a simulator's big tables, that costs far more than an occasional extension instruction saves.</li>
+<li><strong>The choice can't change later.</strong> The fast types appear in library interfaces, so changing their width would break the ABI. glibc's answer dates from early 64-bit hardware and stays.</li>
+<li><strong>Rule of thumb:</strong> fast types for locals and loop counters, exact types for anything stored in bulk (arrays, structs, trace records, file formats).</li>
+</ul>
+
+<h3 id="sec-extend">Why Narrow Values Need Extension</h3>
+<p>Registers are wider than the narrow type. After arithmetic, the bits above the narrow width can hold a value that the narrow type isn't allowed to have. Before the value is used as a full-width number (compared, used as an index, divided), those upper bits must be made consistent:</p>
+<ul>
+<li><strong>Zero extension</strong> clears them, for unsigned types.</li>
+<li><strong>Sign extension</strong> fills them with copies of the narrow value's sign bit, for signed types, so that 0xFFFF as an <code>int16_t</code> stays −1 at 32 or 64 bits.</li>
+</ul>
+<p>C itself already works this way. For a <code>uint16_t i</code>, the expression <code>i + 1</code> is computed in <code>int</code>, because <a href="#/c-syntax/conv">integer promotion</a> widens <code>i</code> first. When <code>i</code> is 65,535, <code>i + 1</code> is 65,536, a perfectly good <code>int</code>. Only the assignment back into <code>i</code> converts it to 16 bits, and that store is where the wraparound to 0 happens. In machine terms, that conversion is the extension instruction.</p>
+<p>Unsigned wraparound is defined, so the compiler has to produce it. Signed overflow is undefined, so for a signed narrow type it may skip the extension when it can assume overflow never happens.</p>
+
+<h3 id="sec-example">Worked Example: A uint16_t Loop on AArch64</h3>
+<p>Here is a loop with a 16-bit counter and a 16-bit bound:</p>
+<pre><code>uint32_t sum(uint32_t *a, uint16_t n) {
+    uint32_t s = 0;
+    for (uint16_t i = 0; i != n; i++) s += a[i];
+    return s;
+}</code></pre>
+<p>A direct translation into AArch64, keeping every step the C code asks for:</p>
+<pre><code><span class="cm">// AArch64: x0 = a, w1 = n</span>
+sum:
+    uxth  w1, w1              <span class="cm">// n = zero-extend the 16-bit argument</span>
+    mov   w8, #0              <span class="cm">// s = 0</span>
+    mov   w9, #0              <span class="cm">// i = 0</span>
+    cbz   w1, .done
+.loop:
+    ldr   w10, [x0, w9, uxtw #2]  <span class="cm">// a[i]</span>
+    add   w8, w8, w10         <span class="cm">// s += a[i]</span>
+    add   w9, w9, #1          <span class="cm">// i + 1 in a 32-bit reg: 0x0000FFFF -> 0x00010000</span>
+    uxth  w9, w9              <span class="cm">// wrap: keep low 16 bits -> 0x00000000</span>
+    cmp   w9, w1
+    b.ne  .loop
+.done:
+    mov   w0, w8
+    ret</code></pre>
+<ul>
+<li><strong><code>x0</code> and <code>w0</code> are the same register.</strong> <code>x0</code> names all 64 bits and <code>w0</code> the low 32. Writing a <code>w</code> register zeroes the upper 32 bits of the <code>x</code> register, so a 32-bit result never leaves stale bits above it.</li>
+<li><strong>AArch64 has no 16-bit registers.</strong> A <code>uint16_t</code> keeps its exact 16-bit size and range in memory, but in the core it lives in the low half of a 32-bit <code>w</code> register, and the code has to keep the upper 16 bits zero.</li>
+<li><strong>Arguments.</strong> <code>a</code> arrives in <code>x0</code> and <code>n</code> in <code>w1</code>. <code>uxth w1, w1</code> is needed because AAPCS64, the standard Arm procedure call standard, doesn't promise that the caller cleared the upper bits of an argument narrower than 32 bits. Apple's arm64 ABI does make the caller extend such arguments to 32 bits, so on Apple platforms this instruction disappears.</li>
+<li><strong><code>cbz</code></strong> is "compare and branch if zero" (<code>cbnz</code> branches if not zero). It doesn't change the condition flags. Here it skips the loop when <code>n</code> is 0.</li>
+<li><strong><code>[x0, w9, uxtw #2]</code></strong> computes the address <code>x0 + (zero_extend(w9) &lt;&lt; 2)</code>.
+<ul>
+<li>The index <code>w9</code> is what gets zero-extended to 64 bits, not the base address in <code>x0</code>.</li>
+<li><code>#2</code> shifts left by 2 (multiplies by 4) to turn the element index into a byte offset, because each <code>uint32_t</code> is 4 bytes. In a load, the shift must be 0 or the log<sub>2</sub> of the access size.</li>
+<li>In Arm syntax the modifier comes after the register it modifies (<code>Rm, extend #amount</code>), and the order matches the hardware: extend first, then shift.</li>
+</ul></li>
+<li><strong><code>uxth w9, w9</code></strong> is the wraparound. <code>i</code> is a local <code>uint16_t</code>, not an argument. When it is 0xFFFF, the 32-bit add gives 0x00010000. <code>uxth</code> keeps bits 0 to 15 (0x0000) and clears bit 16 and up, which gives 0, as C requires.</li>
+</ul>
+<div class="tbl"><svg viewBox="0 0 700 210" role="img" aria-label="Register x9 before and after uxth. x9 is 64 bits wide, and w9 is its low 32 bits. After add w9, w9, #1 with i equal to 0xFFFF, bits 63 to 32 are 0, bits 31 to 16 hold 0x0001, so bit 16 is set, and bits 15 to 0 are 0x0000. After uxth w9, w9, bits 31 to 16 are cleared to 0x0000, so the register holds 0, the wrapped uint16_t value." style="max-width:700px">
+<g style="fill:none;stroke:var(--muted);stroke-width:1.2">
+<path d="M190,28 v-6 h500 v6"/><path d="M430,56 v-6 h260 v6"/>
+</g>
+<g style="fill:var(--muted);font-family:var(--mono);font-size:12px;text-anchor:middle">
+<text x="440" y="16">x9 (64 bits)</text><text x="560" y="44">w9 (low 32 bits)</text>
+<text x="310" y="200">bits 63–32</text><text x="495" y="200">bits 31–16</text><text x="625" y="200">bits 15–0</text>
+</g>
+<g style="fill:var(--surface);stroke:var(--muted);stroke-width:1.2">
+<rect x="190" y="66" width="240" height="40"/><rect x="560" y="66" width="130" height="40"/>
+<rect x="190" y="136" width="240" height="40"/><rect x="430" y="136" width="130" height="40"/><rect x="560" y="136" width="130" height="40"/>
+</g>
+<rect x="430" y="66" width="130" height="40" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1.5"/>
+<g style="fill:var(--ink);font-family:var(--mono);font-size:13px;text-anchor:middle">
+<text x="310" y="91">0x00000000</text><text x="495" y="91">0x0001</text><text x="625" y="91">0x0000</text>
+<text x="310" y="161">0x00000000</text><text x="495" y="161">0x0000</text><text x="625" y="161">0x0000</text>
+</g>
+<g style="font-family:var(--mono);font-size:12px;text-anchor:end">
+<text x="178" y="83" style="fill:var(--ink)">add w9, w9, #1</text><text x="178" y="99" style="fill:var(--muted)">bit 16 is set</text>
+<text x="178" y="153" style="fill:var(--ink)">uxth w9, w9</text><text x="178" y="169" style="fill:var(--muted)">i wraps to 0</text>
+</g>
+</svg></div>
+<p><strong>What the optimizer does.</strong> In this exact loop, the compiler can prove that <code>i</code> never passes <code>n</code>, which is at most 0xFFFF, so <code>i</code> never wraps and the <code>uxth</code> inside the loop can go. GCC 15 at <code>-O2</code> zero-extends <code>n</code> once on entry (as <code>ands w1, w1, 65535</code>) and turns the loop into a pointer walk with no extension at all, and Clang 21 also vectorizes it. The compiler has to keep the extension when it can't prove the counter stays in range, for example a <code>uint16_t</code> counter that runs until some unrelated condition. GCC 15 at <code>-O2</code> for <code>for (uint16_t i = 0; a[i] != stop; i++) s += a[i];</code>:</p>
+<pre><code>.L9:
+    add   w0, w0, w2          <span class="cm">// s += a[i]</span>
+    add   w2, w3, 1           <span class="cm">// i + 1</span>
+    and   w3, w2, 65535       <span class="cm">// wrap i to 16 bits (the same operation as uxth)</span>
+    ubfiz x2, x2, 2, 16       <span class="cm">// byte offset = low 16 bits of i + 1, shifted left by 2</span>
+    ldr   w2, [x4, x2]        <span class="cm">// a[i]</span>
+    cmp   w2, w1
+    bne   .L9</code></pre>
+<p>Compilers often print the extension as <code>and</code> with 0xFF or 0xFFFF instead of <code>uxtb</code> or <code>uxth</code>. The result is the same. With a counter as wide as the register, the extension isn't needed at all. That holds for <code>uint32_t</code>, and for <code>uint_fast16_t</code> on glibc (64 bits) and musl (32 bits). On Apple platforms, <code>uint_fast16_t</code> is 16 bits, so it doesn't help there.</p>
+<p>x86-64 differs in one way. It does have 16-bit and 8-bit registers (<code>ax</code>, <code>al</code>), but writing one leaves the rest of the 64-bit register unchanged, so the result depends on the old value. Compilers avoid that partial-register write and use <code>movzx</code> or <code>movsx</code>, x86's zero and sign extensions, in the same places AArch64 uses <code>uxth</code> and <code>sxth</code>.</p>
+
+<h3 id="sec-ref">Extension Instructions on AArch64</h3>
+<div class="tbl"><table>
+<tr><th>Instruction</th><th>What it does</th><th>Notes</th></tr>
+<tr><td><code>uxtb w0, w0</code>, <code>uxth w0, w0</code></td><td>Zero-extend a byte or a halfword</td><td>Writing a <code>w</code> register clears bits 32 to 63, so <code>uxtb w0, w0</code> zero-extends a byte all the way to 64 bits. There is no <code>x</code> form, and none is needed.</td></tr>
+<tr><td><code>sxtb</code>, <code>sxth</code>, <code>sxtw</code>, as in <code>sxtb x0, w0</code></td><td>Sign-extend a byte, halfword, or word, by copying the narrow value's top bit into every higher bit</td><td><code>sxtb</code> and <code>sxth</code> have both a <code>w</code> and an <code>x</code> destination form, because a 32-bit sign extension doesn't reach bits 32 to 63.</td></tr>
+<tr><td><code>uxtw</code>, <code>sxtw</code> as operand modifiers</td><td>Extend a 32-bit word to 64 bits inside another instruction</td><td><code>ldr w10, [x0, w9, uxtw #2]</code> above, or <code>add x0, x1, w2, sxtw #3</code>. <code>uxtw</code> is only a modifier, not a standalone instruction. The standalone way to zero-extend <code>w0</code> into <code>x0</code> is <code>mov w0, w0</code>, or any instruction that writes <code>w0</code>.</td></tr>
+</table></div>
+<ul>
+<li><strong>Match the extension to the width.</strong> For a 16-bit value, use <code>uxth</code>, not <code>uxtw</code>: <code>uxtw</code> starts from bit 31, so it would keep whatever sits in bits 16 to 31.</li>
+<li><strong>Plain <code>char</code> is implementation-defined.</strong> It is unsigned on AArch64 Linux, and signed on Apple platforms and on x86. So for <code>int f(char c) { return c; }</code>, a compiler for AArch64 Linux zero-extends with <code>uxtb</code> (printed as <code>and w0, w0, #0xff</code>), while on Apple platforms the value would need <code>sxtb</code>. Write <code>signed char</code>, <code>unsigned char</code>, <code>int8_t</code>, or <code>uint8_t</code> when the sign matters.</li>
+</ul>
+<p class="refs">References: ISO/IEC 9899:2018 (C17), sections 5.2.4.2.1 (sizes of integer types), 6.3.1.1 (integer promotions), 6.5.3.4 (<code>sizeof</code>), and 7.20 (<code>&lt;stdint.h&gt;</code>) · Arm, <em>Arm Architecture Reference Manual for A-profile Architecture</em>, the UBFM, SBFM, and LDR (register) instruction descriptions · Arm, <em>Procedure Call Standard for the Arm 64-bit Architecture (AAPCS64)</em>, parameter passing · Apple, "Writing ARM64 Code for Apple Platforms" · glibc and musl <code>stdint.h</code> · GCC 15.2 and Clang 21.1 <code>-O2</code> output checked on Compiler Explorer · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., Appendix A (operand types and sizes)</p>
+`,
+  practice: {
+    guided: [
+      {
+        q: `<p>A cache model declares its partial-tag array with the wrong type. How much memory does the array take, and how many host cache lines does one set lookup touch, before and after the fix?</p><p>Given:</p><ul><li>Modeled cache: the L3 of one AMD Zen 4 CCD, 32 MiB, 16-way set-associative, 64 B lines</li><li>One partial tag stored per modeled line, in an array ordered by set, with a set's 16 tags next to each other</li><li>The tags fit in 16 bits</li><li>Before the fix, each tag is an <code>int_fast16_t</code>. After the fix, each is a <code>uint16_t</code>.</li><li>Host: Linux on x86-64 with glibc, 64 B cache lines, 1 MiB L2 per core</li><li>The tag array starts on a 64 B boundary</li><li>A lookup reads all 16 tags of one set</li></ul>`,
+        a: `<ol class="steps"><li><strong>Number of tags.</strong> There is one tag per modeled line, so count the lines in 32 MiB.<div class="math chain"><span>\\(\\displaystyle L = 32\\ \\text{MiB} \\times \\frac{1{,}048{,}576\\ \\text{B}}{1\\ \\text{MiB}} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = 524{,}288\\ \\text{lines} \\)</span></div></li><li><strong>Width of each type.</strong> <code>int_fast16_t</code> is <code>long</code> on any 64-bit glibc target, 8 B. <code>uint16_t</code> is exactly 2 B.</li><li><strong>Footprint before.</strong> Multiply the tag count by 8 B per tag.<div class="math chain"><span>\\(\\displaystyle F_{\\text{fast}} = 524{,}288\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 4{,}194{,}304\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{4}\\ \\textbf{MiB} \\)</span></div></li><li><strong>Footprint after.</strong> The same count at 2 B per tag.<div class="math chain"><span>\\(\\displaystyle F_{16} = 524{,}288\\ \\text{tags} \\times \\frac{2\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 1{,}048{,}576\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{1}\\ \\textbf{MiB} \\)</span></div></li><li><strong>Bytes per lookup.</strong> A lookup reads one set's 16 tags, which sit next to each other.<div class="math chain"><span>\\(\\displaystyle B_{\\text{fast}} = 16\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 128\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle B_{16} = 16\\ \\text{tags} \\times \\frac{2\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 32\\ \\text{B} \\)</span></div></li><li><strong>Host lines per lookup.</strong> Before the fix, each set starts at a multiple of 128 B, so it covers exactly two aligned 64 B lines.<div class="math chain"><span>\\(\\displaystyle N_{\\text{fast}} = 128\\ \\text{B} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{2}\\ \\textbf{lines} \\)</span></div>After the fix, each set starts at a multiple of 32 B, and 32 B divides 64 B, so a set never straddles a line boundary: <strong>1 line</strong>, half of it used.</li><li><strong>What it shows.</strong> The fix cuts the array from 4 times the host's 1 MiB L2 to the size of that L2, and halves the lines each lookup touches. The 8 B type made no single operation faster, because the tag compare is one instruction either way, but it multiplied the data the model drags through the host's caches by 4.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>One C function compiles to different code for AArch64 Linux and for Apple silicon. Explain each version, and say what would change if the function returned <code>long</code>.</p><p>Given:</p><ul><li>Source: <code>int f(char c) { return c; }</code></li><li>Clang 21 at <code>-O2</code> for <code>aarch64-linux-gnu</code>: <code>and w0, w0, #0xff</code> then <code>ret</code></li><li>Clang 21 at <code>-O2</code> for <code>arm64-apple-macos</code>: <code>ret</code> alone</li><li>On Linux the code follows AAPCS64. On Apple platforms it follows Apple's arm64 ABI.</li></ul>`,
+        a: `<ul>
+<li><strong>Two things differ, not one.</strong> Plain <code>char</code> is unsigned on AArch64 Linux and signed on Apple platforms, and the two ABIs disagree on who extends a narrow argument.</li>
+<li><strong>Linux.</strong> AAPCS64 leaves bits 8 to 31 of <code>w0</code> unspecified for a <code>char</code> argument. Returning it as an <code>int</code> requires the value 0 to 255, so the callee zero-extends with <code>and w0, w0, #0xff</code>, which is the same operation as <code>uxtb w0, w0</code>.</li>
+<li><strong>Apple.</strong> Apple's ABI makes the caller sign- or zero-extend any argument narrower than 32 bits to 32 bits. <code>char</code> is signed there, so <code>w0</code> already holds the sign-extended <code>int</code> value, and the function is just <code>ret</code>. A hand-written caller in assembly that skipped the extension would break this function on Apple, but not on Linux.</li>
+<li><strong>Returning <code>long</code>.</strong> Now the result needs 64 bits.
+<ul>
+<li>On Linux, the zero extension already covers it, because writing <code>w0</code> clears bits 32 to 63. The code would be <code>and x0, x0, #0xff</code> or the same <code>w</code> form.</li>
+<li>On Apple, the caller's extension reaches only bit 31, so the callee must sign-extend from 32 to 64 bits with <code>sxtw x0, w0</code>. For <code>unsigned char</code> it would be <code>mov w0, w0</code>, the standalone zero extension from 32 bits, since <code>uxtw</code> exists only as an operand modifier.</li>
+</ul></li>
+<li><strong>Takeaway:</strong> where an extension appears depends on the type's signedness, the platform's <code>char</code>, and the ABI's split of work between caller and callee. When comparing instruction counts across platforms, check all three before blaming the compiler.</li>
+</ul>`
+      },
+      {
+        q: `<p>A trace scanner walks an array until a sentinel with a <code>uint16_t</code> counter. GCC and Clang produce different loops. Find each loop's bound in cycles per iteration and its run time, and say what a 32-bit counter would give.</p><p>Given:</p><ul><li>Source: <code>for (uint16_t i = 0; a[i] != stop; i++) s += a[i];</code> with <code>uint32_t *a</code></li><li>The sentinel is at index 40,000, so the loop runs 40,000 iterations and <code>i</code> never wraps</li><li>GCC 15 <code>-O2</code> loop body, 7 instructions:<pre><code>add   w0, w0, w2
+add   w2, w3, 1
+and   w3, w2, 65535
+ubfiz x2, x2, 2, 16
+ldr   w2, [x4, x2]
+cmp   w2, w1
+bne   .L9</code></pre></li><li>Clang 21 <code>-O2</code> loop body, 6 instructions:<pre><code>add   w10, w10, #1
+add   w8, w9, w8
+and   x11, x10, #0xffff
+ldr   w9, [x0, x11, lsl #2]
+cmp   w9, w1
+b.ne  .LBB1_3</code></pre></li><li>Host: AWS Graviton4 (Arm Neoverse V2) at 2.8 GHz</li><li>The core sustains at most 6 instructions/cycle in this loop (its decode width)</li><li><code>add</code>, <code>and</code>, and <code>ubfiz</code> have 1-cycle latency</li><li>Every load hits the L1D, and loads are pipelined, so load latency is hidden unless a load is on a loop-carried chain</li><li>The loop branch is always predicted correctly. Ignore loop entry and exit.</li></ul>`,
+        a: `<ol class="steps"><li><strong>Two bounds.</strong> A loop runs no faster than its longest loop-carried dependency chain allows, and no faster than the core can push its instructions through. The time per iteration is the larger of the two.</li><li><strong>GCC's loop-carried chains.</strong> The counter lives in <code>w3</code>. Each iteration computes <code>w2 = w3 + 1</code>, then <code>w3 = w2 &amp; 0xFFFF</code>, and the next iteration starts from that <code>w3</code>. The mask sits on the counter's chain. The load's address comes from the counter, but nothing the load produces feeds back into the address, so the load is off the chain. The sum <code>w0</code> is a 1-cycle chain of its own.<div class="math chain"><span>\\(\\displaystyle T_{\\text{rec,GCC}} = \\frac{1\\ \\text{cycle}}{1\\ \\text{add}} + \\frac{1\\ \\text{cycle}}{1\\ \\text{and}} \\)</span><span>\\(\\displaystyle = \\frac{2\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span></div></li><li><strong>GCC's instruction bound.</strong><div class="math chain"><span>\\(\\displaystyle T_{\\text{issue,GCC}} = \\frac{7\\ \\text{instructions}}{1\\ \\text{iteration}} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle \\approx \\frac{1.17\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span></div>The chain is longer, so GCC's loop takes <strong>2 cycles per iteration</strong>.</li><li><strong>Clang's chains.</strong> Clang keeps the counter unmasked in <code>w10</code> and masks a copy into <code>x11</code> only for the address. The masked value never feeds back, so the counter's chain is one <code>add</code>. Letting <code>w10</code> run past 0xFFFF is legal, because only its low 16 bits are ever used, and 2<sup>32</sup> is a multiple of 2<sup>16</sup>, so those bits wrap correctly.<div class="math chain"><span>\\(\\displaystyle T_{\\text{rec,Clang}} = \\frac{1\\ \\text{cycle}}{1\\ \\text{iteration}} \\)</span></div><div class="math chain"><span>\\(\\displaystyle T_{\\text{issue,Clang}} = \\frac{6\\ \\text{instructions}}{1\\ \\text{iteration}} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle = \\frac{1\\ \\text{cycle}}{1\\ \\text{iteration}} \\)</span></div>Both bounds agree: <strong>1 cycle per iteration</strong>.</li><li><strong>Run times.</strong><div class="math chain"><span>\\(\\displaystyle t_{\\text{GCC}} = 40{,}000\\ \\text{iterations} \\times \\frac{2\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span><span>\\(\\displaystyle = 80{,}000\\ \\text{cycles} \\times \\frac{1\\ \\text{s}}{2.8 \\times 10^{9}\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx 2.857 \\times 10^{-5}\\ \\text{s} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{28.6}\\ \\boldsymbol{\\mu}\\textbf{s} \\)</span></div><div class="math chain"><span>\\(\\displaystyle t_{\\text{Clang}} = 40{,}000\\ \\text{iterations} \\times \\frac{1\\ \\text{cycle}}{1\\ \\text{iteration}} \\)</span><span>\\(\\displaystyle = 40{,}000\\ \\text{cycles} \\times \\frac{1\\ \\text{s}}{2.8 \\times 10^{9}\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx 1.429 \\times 10^{-5}\\ \\text{s} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{14.3}\\ \\boldsymbol{\\mu}\\textbf{s} \\)</span></div></li><li><strong>A 32-bit counter.</strong> With <code>uint32_t i</code>, no mask is needed. The loop becomes <code>add</code> (counter), <code>ldr w9, [x0, w10, uxtw #2]</code>, <code>add</code> (sum), <code>cmp</code>, and the branch: a 1-cycle counter chain and 5 instructions.<div class="math chain"><span>\\(\\displaystyle T_{\\text{issue,32}} = \\frac{5\\ \\text{instructions}}{1\\ \\text{iteration}} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle \\approx \\frac{0.83\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span></div>The chain still sets the pace at 1 cycle per iteration, the same 14.3 µs as Clang's loop. It is not faster in this model, but it no longer depends on the compiler moving the mask off the chain. Note that the meaning changes too: a <code>uint32_t</code> counter that misses the sentinel reads past index 65,535 instead of wrapping back to <code>a[0]</code>.</li><li><strong>What it shows.</strong> An extension costs an instruction slot everywhere, but it costs latency only when it sits on a loop-carried chain. GCC put it there and doubled the time. Clang kept it off the chain.</li></ol>`
       }
     ]
   }
