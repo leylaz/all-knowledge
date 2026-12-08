@@ -61,7 +61,39 @@ section({
 <li><strong>Vector registers</strong> for SIMD or vector extensions.</li>
 </ul>
 <h3 id="sec-abi">ISA vs. ABI</h3>
-<p>The ISA defines only some register roles, such as the zero register and the PC. Conventions like "the first function argument goes in a0," "the return value goes in a0," or "these registers must be preserved across a call" come from the <strong>ABI</strong> (application binary interface), a separate agreement between compilers, libraries, and operating systems. Two programs compiled for the same ISA but different ABIs can't call each other's functions correctly.</p>
+<p>The <strong>ABI</strong> (application binary interface) is the binary-level contract that lets separately compiled code (a program, its libraries, and the operating system) work together. An API is a source-level contract: function names and types in a header. An ABI is about compiled bytes and registers. Two object files must agree on it to call each other, even when they were built from matching source.</p>
+<p><strong>What the ISA defines</strong> is what the hardware can operate on:</p>
+<ul>
+<li><strong>Operand sizes:</strong> on x86-64, byte, word, dword, and qword (8, 16, 32, and 64 bits).</li>
+<li><strong>Two's complement integers:</strong> <code>add</code> and <code>sub</code> are the same instruction for signed and unsigned values. Only some instructions and flags treat the bits as signed: the one-operand <code>imul</code> (full product), <code>idiv</code>, the OF and SF flags with the signed conditions (<code>jl</code>, <code>jg</code>), and <code>movsx</code>. Their unsigned partners are <code>mul</code>, <code>div</code>, CF, and <code>movzx</code>.</li>
+<li><strong>Floating-point formats:</strong> IEEE 754 binary32 and binary64, plus the x87 80-bit extended format on x86.</li>
+<li><strong>Memory:</strong> byte addressing, little-endian byte order, and the alignment and atomicity rules (which access sizes and alignments are single-copy atomic).</li>
+<li><strong>A few register roles</strong> the hardware itself depends on, such as the PC and the zero register.</li>
+</ul>
+<p>The ISA has no notion of <code>int</code>, <code>long</code>, or a struct. <strong>The ABI maps language types onto the ISA's formats</strong>, normally choosing the ones the hardware handles efficiently, and fixes everything else separately compiled code must agree on:</p>
+<ul>
+<li>Type sizes and alignments.</li>
+<li>Struct padding and bit-field layout.</li>
+<li>Whether plain <code>char</code> is signed.</li>
+<li>The calling convention: argument and return registers, which registers are callee-saved and which caller-saved, and stack alignment. "The first argument goes in a0" on RISC-V is an ABI rule, not an ISA rule.</li>
+<li>For C++: name mangling, vtable layout, and exception unwinding. Linux uses the Itanium C++ ABI on every ISA, x86-64 and AArch64 included, despite its name.</li>
+<li>The object file format (ELF on Linux) and the system call interface.</li>
+</ul>
+<p><strong>One ISA can have several ABIs.</strong> x86-64 has two in wide use, and they map the same types differently:</p>
+<div class="tbl"><table>
+<tr><th>What</th><th>System V AMD64 (Linux, BSD, macOS)</th><th>Microsoft x64 (Windows)</th></tr>
+<tr><td><code>int</code></td><td>32-bit dword</td><td>32-bit dword</td></tr>
+<tr><td><code>long</code></td><td>64-bit qword</td><td>32-bit dword</td></tr>
+<tr><td><code>long double</code></td><td>x87 80-bit extended, stored in 16 bytes</td><td>The same as <code>double</code> (binary64)</td></tr>
+<tr><td>First integer argument</td><td><code>rdi</code></td><td><code>rcx</code></td></tr>
+</table></div>
+<p>The same happens on AArch64: plain <code>char</code> is unsigned under the standard Arm ABI on Linux and signed under Apple's arm64 ABI. Two programs compiled for the same ISA but different ABIs can't call each other's functions correctly. The full x86-64 register conventions are in <a href="#/c-hood/abi">Calls and the x86-64 ABI</a>.</p>
+<p><strong>Three layers set a C type's size:</strong></p>
+<ol>
+<li>The language standard sets minimum widths and the ordering between types (see <a href="#/c-widths/order">The Ordering Guarantee</a>).</li>
+<li>The ISA sets which sizes exist in hardware.</li>
+<li>The ABI picks the actual sizes within both.</li>
+</ol>
 <h3 id="sec-fp">Floating-Point Formats</h3>
 <p>Almost every ISA uses the IEEE 754 standard. A floating-point number works like scientific notation in binary, with three fields:</p>
 <ul>
