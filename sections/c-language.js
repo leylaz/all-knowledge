@@ -12,8 +12,9 @@ section({
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <ul>
 <li><a href="#/c-hood">C Under the Hood</a>: where each variable lives, how types and structs are laid out in bytes, pointers as addresses, the x86-64 calling convention, what <code>malloc</code> does, and how the optimizer uses undefined behavior.</li>
-<li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, and what each standard from C89 to C23 added.</li>
+<li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, <code>typedef</code> versus <code>#define</code>, and what each standard from C89 to C23 added.</li>
 <li><a href="#/c-widths">C Integer Widths and Register Extension on AArch64</a>: why C sets minimum sizes rather than exact ones, what <code>sizeof</code> counts, exact, least, and fast types, and the zero and sign extensions a narrow type costs in a 64-bit register.</li>
+<li><a href="#/c-index">size_t, Index Types, and Loop Codegen</a>: what <code>size_t</code> is and why it exists, signed versus unsigned overflow, and how <code>int</code>, <code>unsigned</code>, and <code>size_t</code> indices change the address arithmetic, strength reduction, and vectorization of a loop.</li>
 <li><a href="#/c-fast">Writing Fast C</a>: measuring, aliasing and <code>restrict</code>, data layout, branches, arithmetic that costs more than it looks, inlining and whole-program builds, and allocation in hot paths.</li>
 </ul>
 <p>Related pages: the toolchain from parsing to loading in <a href="#/r/comp">Compilers and the Toolchain</a>, atomics and cache-line layout in <a href="#/r/conc">Concurrency in C</a>, and SIMD intrinsics in <a href="#/r/avx">AVX and SIMD</a>. The same view of C++ is in <a href="#/r/cpph">C++ Under the Hood</a>, and its library in <a href="#/r/stl">Using C++ and the STL</a>.</p>
@@ -250,6 +251,7 @@ struct B { double v; int n; char tag; };   // sizeof = 16
     { id: "qual", label: "Storage Classes and Qualifiers" },
     { id: "agg", label: "Structs, Unions, Enums, and Initializers" },
     { id: "pre", label: "The Preprocessor" },
+    { id: "typedef", label: "typedef Versus #define" },
     { id: "std", label: "C Standards from C89 to C23" }
   ],
   body: `
@@ -371,6 +373,24 @@ static const uint8_t op_lat[] = { OPS(AS_LAT) };</code></pre>
 <li><strong>Include guards</strong> (<code>#ifndef FOO_H</code> / <code>#define FOO_H</code> / <code>#endif</code>) or <code>#pragma once</code> stop double inclusion.</li>
 <li><strong><code>#if</code> on configuration</strong> (<code>#if ROB_SIZE &gt; 256</code>) removes code entirely, so a compile-time configuration costs nothing at run time.</li>
 <li><strong><code>_Generic</code></strong> (C11) picks an expression by type: <code>#define popc(x) _Generic((x), uint32_t: __builtin_popcount, uint64_t: __builtin_popcountll)(x)</code>.</li>
+</ul>
+
+<h3 id="sec-typedef">typedef Versus #define</h3>
+<p>Both can give a type a short name, but they work at different stages:</p>
+<ul>
+<li><strong><code>typedef</code></strong> gives an existing type a new name, and the compiler treats the name as exactly that type. It doesn't create a new type: <code>size_t</code> and <code>uint32_t</code> are typedefs.</li>
+<li><strong><code>#define</code></strong> is text substitution done by the preprocessor before the compiler sees the code.</li>
+</ul>
+<p>The difference shows up as soon as a declaration names more than one variable:</p>
+<pre><code>#define IntPtr int *
+IntPtr a, b;           <span class="cm">// becomes int *a, b: a is a pointer, b is a plain int</span>
+
+typedef int *IntPtr2;
+IntPtr2 c, d;          <span class="cm">// c and d are both int *</span></code></pre>
+<ul>
+<li><strong>Scope:</strong> a <code>typedef</code> follows the normal scope rules, so one declared inside a function or block stays there. A macro is visible from its <code>#define</code> to the end of the file, or until <code>#undef</code>.</li>
+<li><strong>Complex types:</strong> a <code>typedef</code> names declarators that a macro can't express cleanly, such as <code>typedef void (*handler_t)(int);</code> for a pointer to a function taking <code>int</code> (see <a href="#/c-syntax/decl">Reading Declarations</a>).</li>
+<li><strong>Diagnostics:</strong> the typedef name survives into compiler errors and debug info, so the debugger shows <code>handler_t</code>. A macro is gone after preprocessing, and errors show its expansion.</li>
 </ul>
 
 <h3 id="sec-std">C Standards from C89 to C23</h3>
@@ -611,6 +631,190 @@ ldr   w9, [x0, x11, lsl #2]
 cmp   w9, w1
 b.ne  .LBB1_3</code></pre></li><li>Host: AWS Graviton4 (Arm Neoverse V2) at 2.8 GHz</li><li>The core sustains at most 6 instructions/cycle in this loop (its decode width)</li><li><code>add</code>, <code>and</code>, and <code>ubfiz</code> have 1-cycle latency</li><li>Every load hits the L1D, and loads are pipelined, so load latency is hidden unless a load is on a loop-carried chain</li><li>The loop branch is always predicted correctly. Ignore loop entry and exit.</li></ul>`,
         a: `<ol class="steps"><li><strong>Two bounds.</strong> A loop runs no faster than its longest loop-carried dependency chain allows, and no faster than the core can push its instructions through. The time per iteration is the larger of the two.</li><li><strong>GCC's loop-carried chains.</strong> The counter lives in <code>w3</code>. Each iteration computes <code>w2 = w3 + 1</code>, then <code>w3 = w2 &amp; 0xFFFF</code>, and the next iteration starts from that <code>w3</code>. The mask sits on the counter's chain. The load's address comes from the counter, but nothing the load produces feeds back into the address, so the load is off the chain. The sum <code>w0</code> is a 1-cycle chain of its own.<div class="math chain"><span>\\(\\displaystyle T_{\\text{rec,GCC}} = \\frac{1\\ \\text{cycle}}{1\\ \\text{add}} + \\frac{1\\ \\text{cycle}}{1\\ \\text{and}} \\)</span><span>\\(\\displaystyle = \\frac{2\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span></div></li><li><strong>GCC's instruction bound.</strong><div class="math chain"><span>\\(\\displaystyle T_{\\text{issue,GCC}} = \\frac{7\\ \\text{instructions}}{1\\ \\text{iteration}} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle \\approx \\frac{1.17\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span></div>The chain is longer, so GCC's loop takes <strong>2 cycles per iteration</strong>.</li><li><strong>Clang's chains.</strong> Clang keeps the counter unmasked in <code>w10</code> and masks a copy into <code>x11</code> only for the address. The masked value never feeds back, so the counter's chain is one <code>add</code>. Letting <code>w10</code> run past 0xFFFF is legal, because only its low 16 bits are ever used, and 2<sup>32</sup> is a multiple of 2<sup>16</sup>, so those bits wrap correctly.<div class="math chain"><span>\\(\\displaystyle T_{\\text{rec,Clang}} = \\frac{1\\ \\text{cycle}}{1\\ \\text{iteration}} \\)</span></div><div class="math chain"><span>\\(\\displaystyle T_{\\text{issue,Clang}} = \\frac{6\\ \\text{instructions}}{1\\ \\text{iteration}} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle = \\frac{1\\ \\text{cycle}}{1\\ \\text{iteration}} \\)</span></div>Both bounds agree: <strong>1 cycle per iteration</strong>.</li><li><strong>Run times.</strong><div class="math chain"><span>\\(\\displaystyle t_{\\text{GCC}} = 40{,}000\\ \\text{iterations} \\times \\frac{2\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span><span>\\(\\displaystyle = 80{,}000\\ \\text{cycles} \\times \\frac{1\\ \\text{s}}{2.8 \\times 10^{9}\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx 2.857 \\times 10^{-5}\\ \\text{s} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{28.6}\\ \\boldsymbol{\\mu}\\textbf{s} \\)</span></div><div class="math chain"><span>\\(\\displaystyle t_{\\text{Clang}} = 40{,}000\\ \\text{iterations} \\times \\frac{1\\ \\text{cycle}}{1\\ \\text{iteration}} \\)</span><span>\\(\\displaystyle = 40{,}000\\ \\text{cycles} \\times \\frac{1\\ \\text{s}}{2.8 \\times 10^{9}\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle \\approx 1.429 \\times 10^{-5}\\ \\text{s} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{14.3}\\ \\boldsymbol{\\mu}\\textbf{s} \\)</span></div></li><li><strong>A 32-bit counter.</strong> With <code>uint32_t i</code>, no mask is needed. The loop becomes <code>add</code> (counter), <code>ldr w9, [x0, w10, uxtw #2]</code>, <code>add</code> (sum), <code>cmp</code>, and the branch: a 1-cycle counter chain and 5 instructions.<div class="math chain"><span>\\(\\displaystyle T_{\\text{issue,32}} = \\frac{5\\ \\text{instructions}}{1\\ \\text{iteration}} \\times \\frac{1\\ \\text{cycle}}{6\\ \\text{instructions}} \\)</span><span>\\(\\displaystyle \\approx \\frac{0.83\\ \\text{cycles}}{1\\ \\text{iteration}} \\)</span></div>The chain still sets the pace at 1 cycle per iteration, the same 14.3 µs as Clang's loop. It is not faster in this model, but it no longer depends on the compiler moving the mask off the chain. Note that the meaning changes too: a <code>uint32_t</code> counter that misses the sentinel reads past index 65,535 instead of wrapping back to <code>a[0]</code>.</li><li><strong>What it shows.</strong> An extension costs an instruction slot everywhere, but it costs latency only when it sits on a loop-carried chain. GCC put it there and doubled the time. Clang kept it off the chain.</li></ol>`
+      }
+    ]
+  }
+},
+
+{
+  id: "c-index",
+  region: "clang",
+  title: "size_t, Index Types, and Loop Codegen",
+  sections: [
+    { id: "sizet", label: "What size_t Is" },
+    { id: "overflow", label: "Signed and Unsigned Overflow" },
+    { id: "address", label: "An Index Becomes a 64-Bit Address" },
+    { id: "signed", label: "Signed Indices in Loops" },
+    { id: "unsigned", label: "Why a 32-Bit Unsigned Index Costs Optimizations" },
+    { id: "prove", label: "When the Compiler Can Prove No Wrap" },
+    { id: "choose", label: "Choosing an Index Type" },
+    { id: "check", label: "Checking What the Compiler Did" }
+  ],
+  body: `
+<p>An array index looks like a plain integer, but on a 64-bit machine it ends up inside 64-bit address arithmetic, and the index's type decides how much work the compiler must do to get it there. This page covers <code>size_t</code>, the overflow rules that drive the difference, and what <code>int</code>, <code>unsigned</code>, and <code>size_t</code> indices compile to on x86-64. The same story for narrow types on AArch64 is on <a href="#/c-widths">C Integer Widths and Register Extension on AArch64</a>.</p>
+
+<h3 id="sec-sizet">What size_t Is</h3>
+<p><code>size_t</code> is a <code>typedef</code>, not a new type: a name for whichever unsigned integer type can hold the size of any object. It is the result type of <code>sizeof</code>, and it is what <code>malloc</code>, <code>strlen</code>, <code>memcpy</code>, and <code>std::vector::size()</code> take or return.</p>
+<p>It exists because no single built-in type has the right width everywhere (see <a href="#/c-hood/types">Types as Bytes</a>):</p>
+<ul>
+<li><strong><code>unsigned int</code></strong> is 32 bits on almost every 64-bit system, so it can't index past 4 GiB.</li>
+<li><strong><code>unsigned long</code></strong> is 64 bits on Linux and macOS (LP64) but 32 bits on 64-bit Windows (LLP64).</li>
+<li><strong><code>unsigned long long</code></strong> is 64 bits everywhere, which wastes registers and instructions on 32-bit embedded targets.</li>
+</ul>
+<p>So <code>size_t</code> is the portable "pointer-width unsigned" type, and it also documents that a variable holds a size or an index. Strictly, it only has to be wide enough for the largest object, not the largest integer type. On 64-bit targets that matches the address width, 64 bits.</p>
+<p>Two signed counterparts cover the cases where a value can be negative:</p>
+<ul>
+<li><strong><code>ptrdiff_t</code></strong> (standard C) is the type of the difference of two pointers.</li>
+<li><strong><code>ssize_t</code></strong> (POSIX) is a size that can also carry an error, as in <code>read()</code>, which returns a byte count or −1.</li>
+</ul>
+<p>The classic pitfall is counting down:</p>
+<pre><code>for (size_t i = n - 1; i &gt;= 0; --i)   <span class="cm">// never terminates</span>
+    use(a[i]);
+
+for (size_t i = n; i-- &gt; 0; )          <span class="cm">// visits n - 1 down to 0, and is safe for n == 0</span>
+    use(a[i]);</code></pre>
+<p>An unsigned <code>i</code> is always <code>&gt;= 0</code>. After <code>i</code> reaches 0, <code>--i</code> wraps to <code>SIZE_MAX</code> instead of going negative. <code>-Wextra</code> (through <code>-Wtype-limits</code>) warns that the comparison is always true.</p>
+
+<h3 id="sec-overflow">Signed and Unsigned Overflow</h3>
+<ul>
+<li><strong>Signed overflow is undefined behavior.</strong> <code>INT_MAX + 1</code> has no defined result, so the compiler may assume it never happens in a valid program. It may treat <code>i + 1 &gt; i</code> as always true, and it may widen a loop counter to 64 bits without worrying about where a 32-bit one would have wrapped (more cases in <a href="#/c-hood/ub">Undefined Behavior and the Optimizer</a>).</li>
+<li><strong>Unsigned overflow is defined.</strong> An n-bit unsigned value wraps modulo 2<sup>n</sup>, so <code>UINT_MAX + 1 == 0</code>, and the compiler must produce that result whenever the program could observe it.</li>
+</ul>
+<p>Everything below follows from that asymmetry: a signed index gives the compiler a promise, and an unsigned 32-bit index gives it an obligation.</p>
+
+<h3 id="sec-address">An Index Becomes a 64-Bit Address</h3>
+<p><code>arr[i]</code> compiles to the address <code>arr + i * sizeof(elem)</code>, and on x86-64 that sum is computed in 64-bit registers. A 32-bit index has to be widened to 64 bits first. Here is the same function with three index types, compiled by GCC 15 at <code>-O2</code> (System V ABI, so <code>arr</code> is in <code>rdi</code> and <code>i</code> in <code>esi</code> or <code>rsi</code>):</p>
+<pre><code>int get(int *arr, int i) { return arr[i]; }
+    movsxd rsi, esi                    <span class="cm">// sign-extend the 32-bit i to 64 bits</span>
+    mov    eax, DWORD PTR [rdi+rsi*4]  <span class="cm">// load arr[i]</span>
+    ret
+
+int get(int *arr, size_t i) { return arr[i]; }
+    mov    eax, DWORD PTR [rdi+rsi*4]  <span class="cm">// i is already 64 bits</span>
+    ret
+
+int get(int *arr, unsigned i) { return arr[i]; }
+    mov    esi, esi                    <span class="cm">// zero-extend i to 64 bits</span>
+    mov    eax, DWORD PTR [rdi+rsi*4]
+    ret</code></pre>
+<ul>
+<li>With <code>size_t</code>, the widening disappears.</li>
+<li>With <code>unsigned</code>, the widening is a 32-bit <code>mov</code>, because on x86-64 any write to a 32-bit register zero-extends into the full 64-bit register. Clang writes the same thing as <code>mov eax, esi</code>. Either way it is nearly free, and often the instruction that produced <code>i</code> already did it.</li>
+<li>With <code>int</code>, it is a real <code>movsxd</code>, one instruction per access in straight-line code like this.</li>
+</ul>
+
+<h3 id="sec-signed">Signed Indices in Loops</h3>
+<p>In a loop, a signed <code>int</code> index is usually not a cost at all. Because signed overflow is undefined, the compiler assumes <code>i</code> never wraps. It can then replace <code>i</code> with a 64-bit counter or a pointer, set up once before the loop:</p>
+<ul>
+<li>The sign extension happens once per loop entry, not once per iteration.</li>
+<li>Strength reduction and vectorization (both explained in the next section) stay available, because the addresses the loop touches are known to be contiguous and the trip count is computable.</li>
+</ul>
+<p>So the one-instruction cost seen in <code>get()</code> above applies to non-loop code. Inside an optimized loop, a signed index is almost always as fast as <code>size_t</code>.</p>
+
+<h3 id="sec-unsigned">Why a 32-Bit Unsigned Index Costs Optimizations</h3>
+<p>With a 32-bit <code>unsigned i</code>, the wrap itself costs nothing: the 32-bit add wraps in hardware, so the compiler adds no instructions for it, and zero extension is free on x86-64. The problem is what the compiler can no longer assume:</p>
+<ul>
+<li><strong>It can't promote <code>i</code> to a 64-bit counter or pointer.</strong> After a wrap from 4,294,967,295 to 0, a 64-bit counter would hold 4,294,967,296 and point 16 GiB (for 4 B elements) past <code>arr</code>, while the program must access <code>arr[0]</code>. Promoting would change behavior.</li>
+<li><strong>The addresses aren't guaranteed to be contiguous.</strong> A wrap in the middle of the loop jumps back to the start of the array.</li>
+</ul>
+<p>Two optimizations depend on those guarantees:</p>
+<ol>
+<li><strong>Strength reduction</strong> replaces an expensive operation with a cheaper one. In loops this usually means replacing <code>base + i * elem_size</code> with a pointer that advances by <code>elem_size</code> each iteration, so a multiply becomes an add. On x86 the scales 1, 2, 4, and 8 are free in the addressing mode (<code>[rdi+rcx*4]</code>), so it matters most for element sizes that aren't a power of two, for 2D indexing such as <code>arr[row * width + col]</code>, and on ISAs without scaled addressing.</li>
+<li><strong>Vectorization</strong> processes several elements per instruction, for example loading <code>arr[i]</code> to <code>arr[i + 7]</code> with one 256-bit AVX load. It needs those elements to be contiguous, so <code>i + 1</code> to <code>i + 7</code> must not wrap, and it needs a computable trip count, which wraparound can make unknowable or infinite.</li>
+</ol>
+<p>When the compiler can't prove the absence of a wrap, it either keeps a scalar loop that recomputes the address from a 32-bit <code>i</code> every iteration, or vectorizes behind a run-time check with a scalar fallback.</p>
+
+<h3 id="sec-prove">When the Compiler Can Prove No Wrap</h3>
+<p>In the simplest loop, <code>for (unsigned i = 0; i &lt; n; i++)</code>, the compiler can usually prove that <code>i</code> never wraps: it starts at 0, steps by 1, and stops before <code>n</code>, which is itself a 32-bit value. Common, perfectly legitimate patterns break that proof:</p>
+<ul>
+<li>Offset indices, such as <code>arr[i + offset]</code>, where <code>i + offset</code> can wrap even though <code>i</code> can't.</li>
+<li>Strides with an equality exit, such as <code>i += 2</code> with <code>i != end</code>, which never hits an odd <code>end</code>.</li>
+<li>Inclusive bounds, such as <code>i &lt;= n</code>, which loops forever when <code>n</code> is <code>UINT_MAX</code>.</li>
+<li>Mixing 32-bit and 64-bit variables in the index expression.</li>
+</ul>
+<p>What GCC 15 at <code>-O2</code> does with these, for a <code>float</code> loop with <code>restrict</code> pointers:</p>
+<div class="tbl"><table>
+<tr><th>Loop</th><th><code>int</code> index</th><th><code>unsigned</code> index</th><th><code>size_t</code> index</th></tr>
+<tr><td><code>d[i] = s[i + off] * 2.0f</code>, <code>i &lt; n</code></td><td>Vectorized</td><td>Not vectorized, and <code>i + off</code> is re-extended every iteration</td><td>Vectorized</td></tr>
+<tr><td><code>d[i / 2] = s[i] + s[i + 1]</code>, <code>i += 2</code>, <code>i != n</code></td><td>Vectorized</td><td>Not vectorized</td><td>Vectorized</td></tr>
+<tr><td><code>d[i] *= 2.0f</code>, <code>i &lt;= n</code></td><td>Vectorized</td><td>Vectorized behind a run-time check on <code>n</code>, with a scalar fallback</td><td>Vectorized</td></tr>
+</table></div>
+<p>The result is always correct, just possibly slower, and how far each compiler gets differs by version. The fix is the index type, not avoiding the patterns.</p>
+<p><code>size_t</code> is already address-width, so there is nothing to widen. It wraps only at 2<sup>64</sup>, the same point where address arithmetic itself wraps, so the index and the address stay in step and the compiler is free to optimize.</p>
+
+<h3 id="sec-choose">Choosing an Index Type</h3>
+<p>For hot loops on 64-bit targets, in order of preference:</p>
+<ol>
+<li><strong><code>size_t</code></strong>, the safest: no widening, no wrap the compiler has to preserve, and it matches the library's sizes.</li>
+<li><strong><code>int</code></strong>, almost always fine: overflow is undefined, so the compiler promotes it once per loop. Only straight-line accesses pay the <code>movsxd</code>.</li>
+<li><strong>32-bit <code>unsigned</code></strong>, to avoid: its defined wraparound can block promotion, strength reduction, and vectorization whenever the compiler can't prove that it doesn't happen.</li>
+</ol>
+<p>Counting down needs care with <code>size_t</code> (see <a href="#/c-index/sizet">What size_t Is</a>), and a difference of indices that can be negative belongs in <code>ptrdiff_t</code>.</p>
+
+<h3 id="sec-check">Checking What the Compiler Did</h3>
+<p>Compile with <code>-O2 -S</code> (add <code>-masm=intel</code> for Intel syntax), or paste the function into Compiler Explorer (godbolt.org). Find the loop body, the code between the loop label and the backward jump:</p>
+<ul>
+<li>A <code>movsxd</code> or a 32-bit <code>mov</code> of the index inside the body means the widening happens every iteration.</li>
+<li>One that appears only above the label means it happens once, on loop entry.</li>
+</ul>
+<p>For example, the offset loop from the table above, with vectorization turned off (<code>-fno-tree-vectorize</code>) to show the scalar loops:</p>
+<pre><code><span class="cm">// int i, int off: widened once, then a 64-bit byte offset in rax</span>
+    movsxd rcx, ecx
+    lea    rcx, [rsi+rcx*4]          <span class="cm">// rcx = &amp;s[off]</span>
+.L3:
+    movss  xmm0, DWORD PTR [rcx+rax]
+    addss  xmm0, xmm0
+    movss  DWORD PTR [rdi+rax], xmm0
+    add    rax, 4
+    cmp    rdx, rax
+    jne    .L3
+
+<span class="cm">// unsigned i, unsigned off: the 32-bit sum is re-extended every iteration</span>
+.L14:
+    mov    eax, ecx                  <span class="cm">// zero-extend i + off</span>
+    add    ecx, 1
+    add    rdi, 4
+    movss  xmm0, DWORD PTR [rsi+rax*4]
+    addss  xmm0, xmm0
+    movss  DWORD PTR -4[rdi], xmm0
+    cmp    edx, ecx
+    jne    .L14</code></pre>
+<p>The compiler can also say whether a loop was vectorized and, if not, why (see also <a href="#/c-fast/measure">Measure Before Changing Code</a>):</p>
+<ul>
+<li><strong>GCC:</strong> <code>-fopt-info-vec</code> lists vectorized loops, and <code>-fopt-info-vec-missed</code> lists the ones it gave up on with a reason.</li>
+<li><strong>Clang:</strong> <code>-Rpass=loop-vectorize</code> and <code>-Rpass-missed=loop-vectorize</code> do the same, and <code>-Rpass-analysis=loop-vectorize</code> adds the reason.</li>
+</ul>
+<p class="refs">References: ISO/IEC 9899:2018 (C17), sections 6.2.5 (types), 6.5.6 (additive operators), 7.19 (<code>&lt;stddef.h&gt;</code>), and 7.20 (<code>&lt;stdint.h&gt;</code>) · POSIX.1-2017, <code>&lt;sys/types.h&gt;</code> and <code>read()</code> · Intel, <em>Intel 64 and IA-32 Architectures Software Developer's Manual</em>, Vol. 1, section 3.4.1.1 (32-bit operands zero-extend in 64-bit mode) · H. J. Lu et al., <em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em> · Cooper and Torczon, <em>Engineering a Compiler</em>, 3rd ed., chapter 10 (strength reduction) · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., chapter 4 (vector and SIMD loops) · GCC 15.2 <code>-O2</code> output and <code>-fopt-info-vec</code> reports checked locally</p>
+`,
+  practice: {
+    guided: [
+      {
+        q: `<p>A trace reader walks a decompressed trace buffer with a 32-bit byte offset. Does the loop finish, and how many records does it reach?</p><p>Given:</p><ul><li>The whole trace is decompressed into one buffer of 6 GiB, and <code>len</code>, a <code>size_t</code>, holds its size in bytes</li><li>Records are ChampSim's 64 B <code>input_instr</code>, packed back to back from offset 0</li><li>Loop: <code>for (unsigned off = 0; off &lt; len; off += 64) process(buf + off);</code></li><li>Host: Linux on x86-64, where <code>unsigned</code> is 32 bits and <code>size_t</code> is 64 bits</li><li><code>process</code> doesn't change <code>off</code> or <code>len</code></li></ul>`,
+        a: `<ol class="steps"><li><strong>Size of the buffer in bytes.</strong> Convert 6 GiB to bytes.<div class="math chain"><span>\\(\\displaystyle \\text{len} = 6\\ \\text{GiB} \\times \\frac{1{,}073{,}741{,}824\\ \\text{B}}{1\\ \\text{GiB}} \\)</span><span>\\(\\displaystyle = 6{,}442{,}450{,}944\\ \\text{B} \\)</span></div></li><li><strong>Records in the buffer.</strong><div class="math chain"><span>\\(\\displaystyle R = 6{,}442{,}450{,}944\\ \\text{B} \\times \\frac{1\\ \\text{record}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = 100{,}663{,}296\\ \\text{records} \\)</span></div></li><li><strong>The largest offset <code>off</code> can hold.</strong> <code>off</code> steps by 64 from 0, and 2<sup>32</sup> is a multiple of 64, so the last value before the wrap is 2<sup>32</sup> − 64. The next <code>off += 64</code> gives 2<sup>32</sup>, which wraps to 0.<div class="math chain"><span>\\(\\displaystyle \\text{off}_{\\max} = 4{,}294{,}967{,}296\\ \\text{B} - 64\\ \\text{B} \\)</span><span>\\(\\displaystyle = 4{,}294{,}967{,}232\\ \\text{B} \\)</span></div></li><li><strong>The exit test.</strong> In <code>off &lt; len</code>, <code>off</code> is converted to <code>size_t</code>, so the comparison is exact. Every value <code>off</code> can hold is at most 4,294,967,232 B, below <code>len</code> = 6,442,450,944 B, so the test is always true and <strong>the loop never finishes</strong>. Because unsigned wrap is defined, the compiler must keep this behavior.</li><li><strong>Records reached.</strong> Each pass covers offsets 0 B to 4,294,967,232 B and then starts over.<div class="math chain"><span>\\(\\displaystyle R_{\\text{reached}} = 4{,}294{,}967{,}296\\ \\text{B} \\times \\frac{1\\ \\text{record}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{67{,}108{,}864}\\ \\textbf{records} \\)</span></div></li><li><strong>Records never read.</strong><div class="math chain"><span>\\(\\displaystyle R_{\\text{missed}} = 100{,}663{,}296\\ \\text{records} - 67{,}108{,}864\\ \\text{records} \\)</span><span>\\(\\displaystyle = \\mathbf{33{,}554{,}432}\\ \\textbf{records} \\)</span></div>That is the last third of the trace, while the first two thirds are processed again and again, so the statistics silently double-count until someone kills the job.</li><li><strong>Fix.</strong> Declare <code>off</code> as <code>size_t</code>. It then wraps only at 2<sup>64</sup> B, far beyond any buffer, the loop runs 100,663,296 times, and the compiler can keep a single pointer that advances by 64 B per record.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>A squash routine walks a ROB array from the youngest entry back to the oldest and crashes. Explain what happens, what the compiler could have told you, and give two correct ways to write the loop.</p><p>Given:</p><ul><li>Code: <code>for (size_t i = n - 1; i &gt;= 0; --i) squash(&amp;rob[i]);</code></li><li><code>n</code> is a <code>size_t</code> holding the number of valid entries, up to 512 (Golden Cove's ROB size)</li><li>Host: Linux on x86-64, so <code>size_t</code> is 64 bits</li></ul>`,
+        a: `<ul>
+<li><strong>The condition is always true.</strong> <code>i</code> is unsigned, so <code>i &gt;= 0</code> holds for every value, and the compiler is entitled to delete the test. After squashing <code>rob[0]</code>, <code>--i</code> wraps to <code>SIZE_MAX</code>, 18,446,744,073,709,551,615.</li>
+<li><strong>What gets touched next.</strong> <code>&amp;rob[SIZE_MAX]</code> is computed modulo 2<sup>64</sup>, so it lands one element before <code>rob</code>, and the loop keeps walking down through whatever memory precedes the array until it hits an unmapped page and crashes. That is out-of-bounds access, so the program is undefined from the first step past <code>rob[0]</code>.</li>
+<li><strong>The empty case is worse.</strong> With <code>n == 0</code>, <code>n - 1</code> is already <code>SIZE_MAX</code>, so the first access is out of bounds.</li>
+<li><strong>The warning.</strong> <code>-Wextra</code> (via <code>-Wtype-limits</code>) reports that a comparison of an unsigned expression with <code>&gt;= 0</code> is always true.</li>
+<li><strong>Fix 1:</strong> <code>for (size_t i = n; i-- &gt; 0; ) squash(&amp;rob[i]);</code> tests before decrementing, so it visits n − 1 down to 0 and does nothing for <code>n == 0</code>.</li>
+<li><strong>Fix 2:</strong> <code>for (size_t i = n; i &gt; 0; --i) squash(&amp;rob[i - 1]);</code> keeps <code>i</code> one above the index.</li>
+<li>A signed <code>ptrdiff_t i</code> with <code>i &gt;= 0</code> also works, but the unsigned forms keep the index type consistent with <code>n</code> and avoid a signed/unsigned comparison.</li>
+</ul>`
+      },
+      {
+        q: `<p>A cache model copies one window of a sample buffer into another, and the loop doesn't vectorize. Explain why, and how you'd fix it without changing the loop's logic.</p><p>Given:</p><ul><li>Code: <code>void win(float *restrict d, const float *restrict s, unsigned n, unsigned off) { for (unsigned i = 0; i &lt; n; i++) d[i] = s[i + off] * 2.0f; }</code></li><li>GCC 15 at <code>-O2</code> on x86-64 with <code>-fopt-info-vec-missed</code> reports "couldn't vectorize loop"</li><li>The same loop with <code>int</code> or with <code>size_t</code> for all three variables is vectorized</li></ul>`,
+        a: `<ul>
+<li><strong><code>i</code> itself is fine.</strong> It starts at 0, steps by 1, and stops before a 32-bit <code>n</code>, so it can't wrap.</li>
+<li><strong><code>i + off</code> can wrap.</strong> It is a 32-bit unsigned sum, and with a large <code>off</code> it goes from 4,294,967,295 to 0 partway through the loop. Unsigned wrap is defined, so the compiler must read <code>s[0]</code> at that point, not the element 16 GiB further on.</li>
+<li><strong>Consequences.</strong> The source addresses aren't provably contiguous, so a vector load of 4 or 8 consecutive floats isn't legal without a check, and the compiler can't fold <code>s + off</code> into a single 64-bit pointer. The scalar loop it emits re-extends the 32-bit sum every iteration (a <code>mov eax, ecx</code> before the load).</li>
+<li><strong>Why <code>int</code> works.</strong> Signed overflow is undefined, so the compiler assumes <code>i + off</code> never wraps, widens <code>off</code> once, and walks two 64-bit pointers.</li>
+<li><strong>Fix:</strong> make <code>n</code>, <code>off</code>, and <code>i</code> <code>size_t</code>. The sum then wraps only at 2<sup>64</sup>, where the address would wrap anyway, so index and address stay in step and the loop vectorizes. Confirm with <code>-fopt-info-vec</code> (GCC) or <code>-Rpass=loop-vectorize</code> (Clang).</li>
+</ul>`
       }
     ]
   }
