@@ -13,9 +13,9 @@ section({
 <p>An out-of-order core lets loads and stores execute out of program order, but memory still has to look as if they ran in order. The load queue (LQ) and store queue (SQ) make that work. Stores wait in the SQ until they retire and write L1. Loads search the SQ for bytes that an older store hasn't written to L1 yet. Stores and coherence snoops probe the LQ for loads that ran too early. The examples in this region use a core sized like Intel's Golden Cove (114-entry SQ, 192-entry LQ, 512-entry ROB) with 46-bit physical addresses and scalar loads and stores of up to 8 bytes. Whether a load may run ahead of older stores with unknown addresses is up to the memory dependence predictor, in <a href="#/r/mdep">Memory Dependence Prediction</a>. Background comes from Hennessy and Patterson (chapters 2 and 3).</p>
 <h3 id="sec-pages">Pages in This Region</h3>
 <ul>
-<li><a href="#/lsq">The Store Queue</a>: an SQ entry, how a load searches older stores and forwards from them, and what happens when a store's address or data is missing.</li>
-<li><a href="#/lsq-lq">The Load Queue and Ordering Violations</a>: an LQ entry, how a store's probe finds loads that read stale bytes, how coherence snoops keep loads in order, and why the final compare uses physical addresses.</li>
-<li><a href="#/lsq-search">LSQ Search Hardware</a>: the priority encoders that pick one match, the search pipeline beside the L1 access, and what a bigger SQ costs.</li>
+<li><a href="#/lsq">The Store Queue</a>: an SQ entry, how a load searches older stores and forwards from them, why the final compare uses physical addresses, and what happens when a store's address or data is missing.</li>
+<li><a href="#/lsq-lq">The Load Queue and Ordering Violations</a>: an LQ entry, how a store's probe finds loads that read stale bytes, and how coherence snoops keep loads in order.</li>
+<li><a href="#/lsq-search">LSQ Search Hardware</a>: the thermometer decoders that build age masks, the priority encoders that pick one match, the search pipeline beside the L1 access, what a bigger SQ costs, and how designs keep big queues fast.</li>
 <li><a href="#/sq-filters">Store Queue Membership Filters</a>: counting Bloom filters that let most loads skip the SQ search, their corner cases, timing, size, cost, and the workloads they suit.</li>
 <li><a href="#/store-coalescing">Store Coalescing</a>: merging senior stores before they write L1, which merges the memory model allows, and when a merged store counts as visible.</li>
 </ul>`,
@@ -41,10 +41,11 @@ section({
   title: "The Store Queue",
   sections: [
     { id: "stores", label: "Stores" },
+    { id: "physical-addresses", label: "Virtual and Physical Addresses" },
     { id: "missing-fields", label: "Missing Address or Data" }
   ],
   body: `
-<p>The LQ and SQ track memory operations in program order so they can execute out of order without breaking memory semantics. Both are allocated at dispatch, in program order, so an entry's position in its queue says how old it is. The examples on this page use a core sized like Intel's Golden Cove (114-entry SQ, 192-entry LQ, 512-entry ROB) with 46-bit physical addresses and scalar loads and stores of up to 8 bytes. This page covers the SQ: what an entry holds, how a load searches it, and what happens when a store's address or data is missing. The LQ side is on <a href="#/lsq-lq">The Load Queue and Ordering Violations</a>, and the circuits behind both searches are on <a href="#/lsq-search">LSQ Search Hardware</a>.</p>
+<p>The LQ and SQ track memory operations in program order so they can execute out of order without breaking memory semantics. Both are allocated at dispatch, in program order, so an entry's position in its queue says how old it is. The examples on this page use a core sized like Intel's Golden Cove (114-entry SQ, 192-entry LQ, 512-entry ROB) with 46-bit physical addresses and scalar loads and stores of up to 8 bytes. This page covers the SQ: what an entry holds, how a load searches it, why the final compare uses physical addresses, and what happens when a store's address or data is missing. The LQ side is on <a href="#/lsq-lq">The Load Queue and Ordering Violations</a>, and the circuits behind both searches are on <a href="#/lsq-search">LSQ Search Hardware</a>.</p>
 <h3 id="sec-stores">Stores</h3>
 <p>A store keeps its SQ entry from dispatch until it writes L1. On x86 cores a store is split into two µops that execute independently: the store-address µop computes and translates the address, and the store-data µop reads the source register. Either can finish first, so the entry has separate valid bits for its address and its data. The store doesn't write the cache until it commits. After retirement it is a <strong>senior</strong> store and drains from the queue into L1 in order. What happens to a retired store while it waits, including losing its line to another core, is on <a href="#/senior-stores">Senior Stores and Coherence</a>.</p>
 <p>One entry, zoomed in:</p>
@@ -74,14 +75,14 @@ section({
 <li><strong>Physical page (bits 45–12).</strong> It needs the DTLB, which answers a cycle or more later.</li>
 <li><strong>Byte mask.</strong> It is derived from the size and address bits 2–0 and records exactly which bytes of the aligned 8-byte chunk the store writes. Vector stores and stores that cross a chunk boundary need wider masks, so real cores keep more bits or split such stores.</li>
 </ul>
-<p>The LQ position is the LQ tail when the store was allocated. Every load at or past it is younger than the store, which is how the store knows which loads to check when its address resolves (see <a href="#/lsq-lq/loads">The Load Queue and Ordering Violations</a>).</p>
+<p>The LQ position is the LQ tail when the store was allocated. Every load at or past it is younger than the store, which is how the store knows which loads to check when its address resolves (see <a href="#/lsq-lq/catching-violations">The Load Queue and Ordering Violations</a>).</p>
 
 <h4>A Load Searches the Store Queue</h4>
 <p>When a load executes, it has to find out whether an older store that hasn't reached L1 yet writes any of its bytes. It searches the SQ as a <a href="#/cam">CAM</a>: every entry compares itself against the load in parallel, which costs one set of comparators per entry per load port. Each entry runs four checks:</p>
 <ol>
 <li><strong>Age: does this store count?</strong> At allocation, each load records the SQ tail at that moment, i.e., which store was youngest when the load entered. Only the entries from the SQ head up to that recorded position are older than the load. Everything younger is masked out, and so are empty entries. In hardware every entry compares in parallel and its result is ANDed with this age mask, so a younger store's match never counts. Two thermometer decoders, of the SQ head and of the recorded position, build the mask (see <a href="#/lsq-search/thermometer-decoders">Thermometer Decoders and Age Masks</a>).</li>
 <li><strong>Page offset: same chunk within the page?</strong> The search compares addresses down to an 8-byte chunk (some cores use 16 bytes), so bits 2–0 are left to the byte check. Many cores first compare only the page-offset bits, here bits 11–3, because those are untranslated and ready before translation finishes. With 4 KB pages the offset is bits 11–0. With 16 KB pages, as on Apple silicon, it is bits 13–0, so the early partial compare covers 2 more bits and finds fewer false partial matches.</li>
-<li><strong>Physical page: really the same address?</strong> Once the DTLB answers, the match is confirmed with bits 45–12. This final check must use the physical address, not the virtual one (see <a href="#/lsq-lq/physical-addresses">Virtual and Physical Addresses</a>). Matching on the low bits first is what causes Intel's <strong>4K aliasing</strong> stalls: two addresses a multiple of 4 KiB apart match on the low 12 bits and look like a dependence when they aren't, so the load is held and reissued, which costs a few cycles.</li>
+<li><strong>Physical page: really the same address?</strong> Once the DTLB answers, the match is confirmed with bits 45–12. This final check must use the physical address, not the virtual one (see <a href="#/lsq/physical-addresses">Virtual and Physical Addresses</a>). Matching on the low bits first is what causes Intel's <strong>4K aliasing</strong> stalls: two addresses a multiple of 4 KiB apart match on the low 12 bits and look like a dependence when they aren't, so the load is held and reissued, which costs a few cycles.</li>
 <li><strong>Bytes: which of the load's bytes does the store write?</strong> The load's byte mask is ANDed with the store's. If the AND equals the load's mask, the store covers every byte the load reads (full match). If it is nonzero but smaller, the store covers some of them (partial match). If it is zero, the two share a chunk but no bytes (no match).</li>
 </ol>
 <p>Several older stores can pass all four checks. Only the youngest of them matters, because its bytes are the last ones written before the load in program order. A priority encoder, starting at the load's recorded position and moving toward the head, picks it (see <a href="#/lsq-search/priority-encoders">Priority Encoders</a>). An older store whose address is still unknown can't be compared at all. Whether the load waits for it or goes ahead anyway is the memory dependence predictor's call (see <a href="#/mdp">Why Predict Memory Dependences</a>). A store that has its data but not its address counts the same (see <a href="#/lsq/missing-fields">Missing Address or Data</a>).</p>
@@ -171,7 +172,7 @@ section({
 </svg></div>
 <p>What happens next depends on the youngest matching store:</p>
 <ul>
-<li><strong>Miss.</strong> No older store writes any of the load's bytes. The load reads L1 as usual. If it went past an older store whose address was unknown and that store turns out to overlap, the store's probe of the LQ catches it later (see <a href="#/lsq-lq/loads">The Load Queue and Ordering Violations</a>).</li>
+<li><strong>Miss.</strong> No older store writes any of the load's bytes. The load reads L1 as usual. If it went past an older store whose address was unknown and that store turns out to overlap, the store's probe of the LQ catches it later (see <a href="#/lsq-lq/catching-violations">The Load Queue and Ordering Violations</a>).</li>
 <li><strong>Partial hit.</strong> The youngest matching store writes some of the load's bytes but not all. The rest would have to come from L1 or from other, older stores, and the forwarding path takes one store's data and shifts it into place, nothing more. So most cores block the load until the store commits and writes L1, then replay it to read the merged line. This <strong>store-forwarding stall</strong> lasts until the store drains, much longer than a forward. It happens even when an older store would cover the load fully, because the youngest store's bytes override the older one's. Some cores merge a store's bytes with cache data to avoid the stall, at the cost of a wider data path, and some can combine bytes from more than one older store. The blocked load can be woken by the store's drain event instead of retrying until the line is written (<a href="#/replay/later">Replay in Later Cores</a>). When the store's address or data isn't ready yet, a memory dependence predictor such as <a href="#/mdp-store-sets">store sets</a> handles the related case (<a href="#/lsq/missing-fields">Missing Address or Data</a>). Which of these a core implements varies. Compilers avoid a narrow store followed by a wide load from the same place for this reason.</li>
 <li><strong>Full hit.</strong> The youngest matching store writes every byte the load reads. The SQ forwards them: it shifts the store's data by the difference in their offsets and hands the load its bytes at about L1-hit latency, without touching the cache. If the store-data µop hasn't executed yet (data valid is 0), the load waits for the data and then forwards, rather than read a stale value from L1 (see <a href="#/lsq/missing-fields">Missing Address or Data</a>).</li>
 </ul>
@@ -355,6 +356,17 @@ section({
 <text x="20" y="684" style="fill:var(--muted);font-size:11px">that picks the winner’s data i picks its cover bit and data valid bit. The unknown i bits are ORed across</text>
 <text x="20" y="700" style="fill:var(--muted);font-size:11px">entries into one bit saying the load went past a store whose address isn’t known yet.</text>
 </svg></div>
+<h3 id="sec-physical-addresses">Virtual and Physical Addresses</h3>
+<p>The early compare can use the virtual address's page-offset bits because they are the same in the physical address. The final check has to compare the physical page. Comparing virtual addresses alone goes wrong in two ways:</p>
+<ul>
+<li><strong>Homonyms: same virtual address, different physical address.</strong> After a context switch, the new process can use a virtual address that matches a store from the old process that has committed but is still draining from the SQ. A virtual-only compare would forward the old process's data. Cores handle this by tagging entries with an address space ID (ASID) or by draining the SQ at the switch.</li>
+<li><strong>Synonyms: different virtual addresses, same physical address.</strong> These happen within one process. A mirrored ring buffer is a common case: the OS maps two consecutive virtual regions onto the same physical pages, so a write that runs past the end of the buffer lands at its start without a wrap check. A virtual-only compare misses the dependence in both directions:
+<ul>
+<li>If the load executes after the store, its SQ search doesn't find the store, so it doesn't forward and reads stale data from L1.</li>
+<li>If the store executes after the load, its LQ probe doesn't find the load, so the violation goes uncaught.</li>
+</ul></li>
+</ul>
+<p>The two kinds of error aren't equal. A false match, such as 4K aliasing, only costs performance: a stall or a needless flush. A missed true dependence returns a wrong value, which is a correctness bug. So the early partial compare can be approximate, but the final check must be exact and physical.</p>
 <h3 id="sec-missing-fields">Missing Address or Data</h3>
 <p>The store-address and store-data µops wait on different registers, so an SQ entry can sit with only one half filled in for many cycles. The two halves play different roles in a load's search. The address decides <em>whether</em> the store matters to the load, and the data is only what the load takes once it does. So which half is missing decides what the load can do:</p>
 <div class="tbl"><svg viewBox="0 0 680 296" role="img" aria-label="The four states of an older store entry the load's search reaches, by whether its address valid and data valid bits are set. Address valid and data valid: the checks run and the data is there, so a full hit forwards at about L1 latency and a partial hit is a store-forwarding stall. Address valid, data not valid: the match is known but the value is not, so the load blocks on that SQ index and the store-data write wakes it to reissue. Address not valid, data valid: the data can't be matched to anything, so the entry counts as unknown and the memory dependence predictor decides, and waiting means waiting for the address. Neither valid: also unknown, the predictor decides, and if the load waits and the address then matches it may still block on the data. Only the address decides whether a store matters to the load." style="width:100%;min-width:560px;max-width:680px;display:block;font-family:var(--sans)">
@@ -393,7 +405,7 @@ section({
 <p>So the load is blocked on that store. It records the matching SQ index, gives up its pipeline slot, and waits. When the store-data µop executes and writes the entry's data, it wakes the loads blocked on that index, and each one reissues, searches again, and forwards. The wait ends when the data is produced, not when the store commits, so it is much shorter than a partial-match stall. Intel's Core 2 counted these blocks apart from unknown-address blocks, as the <code>LOAD_BLOCK.STD</code> and <code>LOAD_BLOCK.STA</code> events. The scheduler has usually woken the load's dependents already, expecting an L1 hit, so a blocked load also cancels them, and they replay when it reissues (see <a href="#/scheduler/speculative-wakeup">Speculative Wakeup</a>). Memory renaming removes even that round trip for pairs the predictor knows: the load is linked straight to the register the store-data µop reads, as if it were a register dependence, so it completes as soon as the data exists (Moshovos and Sohi, MICRO 1997).</p>
 <p><strong>Data but no address.</strong> This happens when the data is ready early but the address depends on something slow. In <code>a[idx[i]] = 0</code>, the zero is ready at once, but the address waits for the load of <code>idx[i]</code>. The data doesn't help the search at all. Without an address the entry can't be compared, so to a load it looks exactly like an entry with neither half: something that might overlap. The memory dependence predictor decides whether the load waits or goes ahead, as for SQ 3 in the search figure. If the load waits, it waits for the store-address µop, not the data. Once the address is in, the load's search either rules the store out or finds a match, and with the data already there it forwards at once.</p>
 <p>That asymmetry sets what the predictor waits for on a core with split stores. Waiting for the store's address is enough to make the search exact. If the data is still missing at that point, the block-and-wake path above handles it, with no prediction needed.</p>
-<p><strong>An unknown store behind a known match.</strong> The two cases combine in the one that the LQ probe's source check exists for. Suppose the youngest store with a known address fully covers the load, but a younger store, still older than the load, has no address yet. If the predictor lets the load go, it forwards from the known store. That is right only if the unknown store turns out not to overlap. If it does overlap, the load took bytes the unknown store overwrites. When that store's address resolves, its probe finds the load executed, overlapping, and forwarded from a store older than itself, so check ⑥ marks the value stale and the core flushes (see <a href="#/lsq-lq/loads">The Load Queue and Ordering Violations</a>). LQ 2 in the store-probe figure there is the opposite case: it forwarded from a store younger than the probing one, so its bytes were right.</p>`,
+<p><strong>An unknown store behind a known match.</strong> The two cases combine in the one that the LQ probe's source check exists for. Suppose the youngest store with a known address fully covers the load, but a younger store, still older than the load, has no address yet. If the predictor lets the load go, it forwards from the known store. That is right only if the unknown store turns out not to overlap. If it does overlap, the load took bytes the unknown store overwrites. When that store's address resolves, its probe finds the load executed, overlapping, and forwarded from a store older than itself, so check ⑥ marks the value stale and the core flushes (see <a href="#/lsq-lq/catching-violations">The Load Queue and Ordering Violations</a>). LQ 2 in the store-probe figure there is the opposite case: it forwarded from a store younger than the probing one, so its bytes were right.</p>`,
   practice: {
     guided: [
       {
@@ -424,8 +436,7 @@ section({
   title: "The Load Queue and Ordering Violations",
   sections: [
     { id: "loads", label: "Loads" },
-    { id: "catching-violations", label: "Catching Violations" },
-    { id: "physical-addresses", label: "Virtual and Physical Addresses" }
+    { id: "catching-violations", label: "Catching Violations" }
   ],
   body: `
 <p>A load can read its value before older stores have their addresses, and before other cores' older writes reach it. The LQ is where the core finds out it went wrong. Stores probe it when their addresses resolve, coherence invalidations and L1 evictions search it, and a match flushes the load and everything younger. The examples use the same core as <a href="#/lsq">The Store Queue</a>: a Golden Cove-sized core with a 114-entry SQ, a 192-entry LQ, 46-bit physical addresses, and 8-byte chunks.</p>
@@ -461,6 +472,9 @@ section({
 </ul>
 <p>Why an SQ position and not the ROB id? A senior store can sit in the SQ long after it retires. By then its ROB id may have been reused by a younger instruction, possibly more than once, and a single wrap bit can't tell those cases apart. Comparing ROB ids would then call an older store "younger" and skip it. The SQ position doesn't have this problem, because the SQ is allocated and freed in program order.</p>
 
+<h3 id="sec-catching-violations">Catching Violations</h3>
+<p>The LQ catches a load that read the wrong value in two ways. An older store probes it when the store's address resolves, and coherence invalidations and L1 evictions search it by line address. Both end the same way.</p>
+<p>A violation is recovered like a mispredicted branch whose redirect points at the load itself: the core flushes the load and everything younger and refetches from the load (see <a href="#/flush-recovery">Pipeline Flush and Recovery</a>). Re-executing only the load and its dependents would be cheaper, but the core would have to track which instructions consumed the stale value, so most cores flush.</p>
 <h4>A Store Probes the Load Queue</h4>
 <p>A load can execute before an older store whose address is still unknown, either because the memory dependence predictor let it go or because the core always speculates. When that store's address resolves, it probes the LQ for younger loads that already read bytes it writes. Those loads got a stale value, from L1 or from a store older than this one, and must be squashed. The probe is a CAM search like the SQ search, run in the other direction, and each entry runs six checks:</p>
 <ol>
@@ -576,7 +590,7 @@ section({
 <ul>
 <li><strong>No match.</strong> No younger load that executed shares a byte with the store. Nothing happens. This is by far the common case, which is why letting loads run ahead of unknown store addresses pays off.</li>
 <li><strong>Match, but safe.</strong> Overlapping loads that haven't executed, or that forwarded from a store younger than the probing one, need nothing.</li>
-<li><strong>Violation.</strong> The oldest violating load and everything younger than it are squashed, and fetch restarts at that load. The cost is about a branch mispredict's. The core also trains the memory dependence predictor so that next time this load waits for this store (see <a href="#/mdp-store-sets">Store Sets</a>).</li>
+<li><strong>Violation.</strong> The oldest violating load and everything younger than it are squashed, and fetch restarts at that load, the recovery above. The core also trains the memory dependence predictor so that next time this load waits for this store (see <a href="#/mdp-store-sets">Store Sets</a>).</li>
 </ul>
 <p>The same probe as gates. The top half is the logic every LQ entry carries, and the bottom half runs once per probe across all entries. The six checks keep their numbers from the list above:</p>
 <div class="tbl"><svg viewBox="0 0 680 688" role="img" aria-label="Gate-level logic of the LQ probe. Per LQ entry j, one copy for every entry and every store-address port: valid j AND younger j, from the age mask, AND executed j gives checks 1 and 2. Store offset bits 11 to 3 and the entry offset go through a 9-bit XNOR and an AND of all bits, the offset match, check 3. The page bits 45 to 12 go through a 34-bit XNOR and an AND of all bits, the page match, check 4. The byte masks are ANDed bit by bit and the 8 results ORed, any byte shared, check 5. Check 6, stale value: the load forwarded-from SQ index and the store SQ index go into a comparator with less-than and greater-than outputs. The XOR of their wrap bits selects, through a 2 to 1 mux, less-than when the wraps are equal and greater-than when they differ, giving forwarding store older than the probing store. That is ORed with NOT forwarded. Violate j is the AND of all six. Across all N entries, 192 on Golden Cove, once per probe: the violate vector goes into a priority encoder where the oldest younger load, the first past the store mark, wins. Its one-hot grant is ANDed with each entry ROB index and ORed over all entries to give the 9-bit ROB index of the oldest violating load, the flush point. The encoder valid output signals a violation, which flushes and trains the memory dependence predictor." style="width:100%;min-width:600px;max-width:680px;display:block;font-family:var(--sans)">
@@ -703,10 +717,8 @@ section({
 <text x="20" y="660" style="fill:var(--muted);font-size:11px">A load that read L1 (forwarded = 0) is stale outright. The 9-bit ROB index reaches the flush logic, which</text>
 <text x="20" y="676" style="fill:var(--muted);font-size:11px">squashes that load and everything younger and refetches from it.</text>
 </svg></div>
-<h3 id="sec-catching-violations">Catching Violations</h3>
-<p>A violation is recovered like a mispredicted branch whose redirect points at the load itself: the core flushes the load and everything younger and refetches from the load (see <a href="#/flush-recovery">Pipeline Flush and Recovery</a>). Re-executing only the load and its dependents would be cheaper, but the core would have to track which instructions consumed the stale value, so most cores flush.</p>
-<p>Invalidations from other cores also search the LQ, to keep loads in the order the memory model requires. So do evictions from this core's L1: once the line leaves, the core no longer sees invalidations for it, so it has to treat the eviction as if one had arrived. Under TSO, a younger load that read the line before an older load completes may hold a value that is stale relative to the older one, so the core squashes it (see <a href="#/consistency/impl">Speculating Past the Model</a>).</p>
 <h4>A Snoop Probes the Load Queue</h4>
+<p>Invalidations from other cores also search the LQ, to keep loads in the order the memory model requires. So do evictions from this core's L1: once the line leaves, the core no longer sees invalidations for it, so it has to treat the eviction as if one had arrived. Under TSO, a younger load that read the line before an older load completes may hold a value that is stale relative to the older one, so the core squashes it (see <a href="#/consistency/impl">Speculating Past the Model</a>).</p>
 <p>The classic case is a flag and its data. Another core writes the data and then sets the flag. This core runs load A (the flag) and then load B (the data). B executes first and reads the old data. Then the other core's write to the data invalidates B's line, and the write to the flag follows. If A now reads the new flag, the pair has seen the flag set but the old data, which TSO forbids. If A had already read its value before the invalidation, both loads saw memory before both writes, and B's value is fine. So the question the snoop has to answer is whether any load older than B still has no value.</p>
 <p>That takes two searches, and only the first is a CAM:</p>
 <ol>
@@ -721,17 +733,7 @@ section({
 </ul>
 <p>If the encoder for P finds no load without a value, every older load has its value and nothing is squashed. A matching load older than P is also safe, for the same reason. For example, with the LQ head at entry 40, entries 40 to 51 executed, and A at entry 52 still waiting on a miss, P = 52. A snoop that matches entries 45 and 57 squashes from entry 57 and leaves entry 45 alone.</p>
 <p>A simpler design skips the age search: it only sets snooped bits, and any snooped load that reaches retirement is treated as a violation. That needs only the address CAM, but it flushes loads whose older loads had all finished, so it flushes more often than it has to.</p>
-<h3 id="sec-physical-addresses">Virtual and Physical Addresses</h3>
-<p>The early compare can use the virtual address's page-offset bits because they are the same in the physical address. The final check has to compare the physical page. Comparing virtual addresses alone goes wrong in two ways:</p>
-<ul>
-<li><strong>Homonyms: same virtual address, different physical address.</strong> After a context switch, the new process can use a virtual address that matches a store from the old process that has committed but is still draining from the SQ. A virtual-only compare would forward the old process's data. Cores handle this by tagging entries with an address space ID (ASID) or by draining the SQ at the switch.</li>
-<li><strong>Synonyms: different virtual addresses, same physical address.</strong> These happen within one process. A mirrored ring buffer is a common case: the OS maps two consecutive virtual regions onto the same physical pages, so a write that runs past the end of the buffer lands at its start without a wrap check. A virtual-only compare misses the dependence in both directions:
-<ul>
-<li>If the load executes after the store, its SQ search doesn't find the store, so it doesn't forward and reads stale data from L1.</li>
-<li>If the store executes after the load, its LQ probe doesn't find the load, so the violation goes uncaught.</li>
-</ul></li>
-</ul>
-<p>The two kinds of error aren't equal. A false match, such as 4K aliasing, only costs performance: a stall or a needless flush. A missed true dependence returns a wrong value, which is a correctness bug. So the early partial compare can be approximate, but the final check must be exact and physical.</p>`,
+`,
   practice: {
     guided: [
       {
@@ -759,15 +761,23 @@ section({
   sections: [
     { id: "thermometer-decoders", label: "Thermometer Decoders and Age Masks" },
     { id: "priority-encoders", label: "Priority Encoders" },
-    { id: "search-hardware", label: "Search Hardware and Load-to-Use Latency" }
+    { id: "search-hardware", label: "Search Hardware and Load-to-Use Latency" },
+    { id: "big-queues", label: "Making Big Queues Fast" }
   ],
   body: `
-<p>The SQ search on <a href="#/lsq">The Store Queue</a> and the LQ probe on <a href="#/lsq-lq">The Load Queue and Ordering Violations</a> both end with a row of match lines from which one entry has to be picked. Before the pick, each search drops the matches from entries of the wrong age, using an age mask. This page covers the thermometer decoder that builds the mask, then the pick, the priority encoder, and after that the whole SQ search as a pipeline beside the L1 access, including what it costs to make the queue bigger. The examples use the same Golden Cove-sized core (114-entry SQ, 192-entry LQ, 46-bit physical addresses).</p>
+<p>The SQ search on <a href="#/lsq">The Store Queue</a> and the LQ probe on <a href="#/lsq-lq">The Load Queue and Ordering Violations</a> both end with a row of match lines from which one entry has to be picked. Before the pick, each search drops the matches from entries of the wrong age, using an age mask. This page covers, in order:</p>
+<ul>
+<li>the thermometer decoder that builds the mask</li>
+<li>the pick, the priority encoder</li>
+<li>the whole SQ search as a pipeline beside the L1 access, including what it costs to make the queue bigger</li>
+<li>the ways research and products keep big queues fast</li>
+</ul>
+<p>The examples use the same Golden Cove-sized core (114-entry SQ, 192-entry LQ, 46-bit physical addresses).</p>
 <h3 id="sec-thermometer-decoders">Thermometer Decoders and Age Masks</h3>
 <p>Every search on these pages compares all entries in parallel and then throws away the matches from entries of the wrong age. Each needs an <strong>age mask</strong>, one bit per entry, set for the entries in its age range, ANDed with the match lines before the pick:</p>
 <ul>
 <li><strong>SQ search.</strong> Stores from the SQ head up to the load's recorded mark (see <a href="#/lsq/stores">The Store Queue</a>).</li>
-<li><strong>Store probe of the LQ.</strong> Loads from the store's recorded LQ position up to the LQ tail (see <a href="#/lsq-lq/loads">The Load Queue and Ordering Violations</a>).</li>
+<li><strong>Store probe of the LQ.</strong> Loads from the store's recorded LQ position up to the LQ tail (see <a href="#/lsq-lq/catching-violations">The Load Queue and Ordering Violations</a>).</li>
 <li><strong>Snoop of the LQ.</strong> Loads younger than P, the oldest load still waiting for its value, up to the LQ tail (see <a href="#/lsq-lq/catching-violations">Catching Violations</a>).</li>
 </ul>
 <p>A <strong>thermometer decoder</strong> builds the mask. It turns an index x into a row of bits that is 1 at every position from x up, where an ordinary decoder sets only position x. The ones fill the row like mercury in a thermometer. Output i is 1 when i &ge; x. One way to build it is an ordinary one-hot decoder followed by a prefix OR, with output i the OR of one-hot bits 0 through i. That is the same prefix tree the priority encoder below uses, so its delay also grows with log N. Inverting the row gives the positions below x.</p>
@@ -1206,7 +1216,8 @@ section({
 <li>It produces only a flush signal and an LQ index, with no data to read out, shift, and merge.</li>
 <li>It runs once per store, and stores are the rarer operation, so fewer searches run per cycle.</li>
 </ul>
-<p><strong>Making big queues fast.</strong> Research and products attack the search from several sides:</p>
+<h3 id="sec-big-queues">Making Big Queues Fast</h3>
+<p>A bigger window needs bigger queues, and every cost above grows with N. Research and products attack the search from several sides:</p>
 <ul>
 <li><strong>Filter before searching.</strong> A small table of counters indexed by an address hash, a counting Bloom filter, says whether any in-flight store could touch this address, and most loads skip the full search. Sethumadhavan and colleagues showed such filters remove most LQ and SQ searches (MICRO 2003). See <a href="#/sq-filters">Store Queue Membership Filters</a>.</li>
 <li><strong>Two-level store queue.</strong> A small, fast first-level SQ holds the youngest stores, which are the ones loads usually forward from. Older stores move to a larger, slower second level behind a filter. Akkary, Rajwar, and Srinivasan proposed it for windows of thousands of instructions (MICRO 2003).</li>
