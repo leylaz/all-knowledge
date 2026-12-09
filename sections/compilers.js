@@ -75,7 +75,7 @@ int f(int x) {
 <tr><td>Middle end</td><td>Translates the AST into an <a href="#/comp-ir">intermediate representation</a> and <a href="#/comp-opt">optimizes</a> it, independent of the target ISA</td><td>Optimized IR</td></tr>
 <tr><td>Back end</td><td><a href="#/comp-ir/codegen">Instruction selection, register allocation, and instruction scheduling</a> for a specific ISA</td><td>Assembly (or object code directly)</td></tr>
 </table></div>
-<p>This split is why one compiler supports many languages and ISAs. In LLVM, for example, Clang (C and C++), Rust, and Swift front ends all produce the same IR, and separate back ends turn it into x86, Arm, or RISC-V code.</p>
+<p>This split is why one compiler supports many languages and ISAs. In LLVM, for example, Clang (C and C++), Rust, and Swift front ends all produce the same IR, and separate back ends turn it into x86, Arm, or RISC-V code. <a href="#/comp-impl">GCC, Clang, and LLVM</a> compares how the two main compiler families package these phases.</p>
 <h3 id="sec-why-perf">Why This Matters for Performance Work</h3>
 <ul>
 <li><strong>The compiler sets the instruction count</strong> in the iron law, and strongly affects CPI through instruction choice, scheduling, and code layout. The same source can run very differently at <code>-O0</code> and <code>-O2</code>.</li>
@@ -98,6 +98,88 @@ int f(int x) {
     ]
   }
 }, [
+{
+  id: "comp-impl",
+  region: "comp",
+  title: "GCC, Clang, and LLVM",
+  sections: [
+    { id: "gcc", label: "GCC: One Integrated Compiler" },
+    { id: "llvm", label: "LLVM: A Library of Compiler Parts" },
+    { id: "clang", label: "Clang and Other Front Ends" },
+    { id: "mix", label: "Same ISA, Same ABI, Mixable Output" },
+    { id: "tools", label: "Assemblers and Linkers" },
+    { id: "triples", label: "Target Triples and Cross-Compiling" }
+  ],
+  body: `
+<p>Two compiler families build nearly all C and C++ on Linux: <strong>GCC</strong> and <strong>LLVM</strong> with its <strong>Clang</strong> front end. Both follow the front end, middle end, and back end split described in <a href="#/r/comp/phases">Inside the Compiler</a>. They differ in how that split is packaged, and they agree, exactly, on the binary interface their output follows.</p>
+
+<h3 id="sec-gcc">GCC: One Integrated Compiler</h3>
+<p>GCC (the GNU Compiler Collection, first released in 1987) is a single program per language: <code>cc1</code> for C and <code>cc1plus</code> for C++, called by the <code>gcc</code> driver. Inside, it lowers code through two intermediate representations:</p>
+<ul>
+<li><strong>GIMPLE</strong>, a three-address, SSA-based form where the target-independent optimizations run (inlining, constant propagation, loop optimizations, vectorization).</li>
+<li><strong>RTL</strong> (register transfer language), a lower form close to machine instructions, where instruction selection, register allocation, and scheduling happen. Each target supplies a machine description that maps RTL patterns to its instructions.</li>
+</ul>
+<p>Front ends exist for C, C++, Fortran, Ada, Go, D, Modula-2, and Rust (the newer gccrs). GCC builds the Linux kernel, glibc, and the packages of most distributions, and one GCC build targets one ISA, so cross-compiling needs a separate build per target.</p>
+
+<h3 id="sec-llvm">LLVM: A Library of Compiler Parts</h3>
+<p>LLVM, started at the University of Illinois in 2000, is a set of libraries rather than one program: an optimizer, code generators for many ISAs, an assembler, a disassembler, and a JIT. The shared middle is <strong>LLVM IR</strong>, a typed SSA language with a textual form (<code>.ll</code>) and a binary form (<code>.bc</code>, bitcode), shown on <a href="#/comp-ir/ssa">IR and Code Generation</a>. A front end only has to produce LLVM IR, and it gets every optimization and every back end for free.</p>
+<p>Because the parts are libraries, other tools reuse them: <code>opt</code> runs optimization passes on IR, <code>llc</code> turns IR into assembly, <code>llvm-mca</code> models how a block of machine code flows through a CPU's pipeline, and GPU drivers, database query engines, and shader compilers embed LLVM's code generator. One Clang binary contains back ends for every ISA it was built with.</p>
+
+<h3 id="sec-clang">Clang and Other Front Ends</h3>
+<p><strong>Clang</strong> is LLVM's front end for C, C++, and Objective-C. It lexes, parses, and type-checks the source, then emits LLVM IR. Its driver accepts almost all of GCC's flags, so it can usually replace <code>gcc</code> in a build unchanged. Apple's Xcode, Android's NDK, and Chrome build with it, and FreeBSD uses it as the system compiler.</p>
+<p>Other front ends produce LLVM IR too: <strong>Rust</strong> (<code>rustc</code>), <strong>Swift</strong>, Julia, and Zig, among others. That's why Rust code can call C functions compiled by Clang, and why it reaches the same ISAs as Clang does.</p>
+
+<h3 id="sec-mix">Same ISA, Same ABI, Mixable Output</h3>
+<p>GCC and Clang choose different instructions for the same source, but on x86-64 Linux both follow the System V AMD64 psABI for calls, registers, and data layout, and the Itanium C++ ABI for C++ name mangling, vtables, and exceptions. As a result:</p>
+<ul>
+<li>A <code>.o</code> from one links with a <code>.o</code> from the other, and calls between them work.</li>
+<li>A distribution built with GCC can host programs built with Clang, which use the same glibc and, by default on Linux, the same libstdc++.</li>
+<li>The limits are the standard library (Clang with <code>-stdlib=libc++</code> can't exchange <code>std::string</code> with libstdc++ code) and link-time optimization, because GCC's LTO objects carry GIMPLE and Clang's carry LLVM bitcode, which neither can read from the other.</li>
+</ul>
+<p>The details, and a real ABI break, are on <a href="#/stk-abi">ABI Compatibility in Practice</a>.</p>
+
+<h3 id="sec-tools">Assemblers and Linkers</h3>
+<div class="tbl"><table>
+<tr><th>Job</th><th>GNU toolchain (binutils)</th><th>LLVM</th></tr>
+<tr><td>Assembler</td><td><code>as</code> (GAS), run as a separate program after <code>cc1</code></td><td>Built into Clang, which writes <code>.o</code> files directly</td></tr>
+<tr><td>Linker</td><td><code>ld</code> (BFD ld), and gold, an ELF-only linker now deprecated</td><td><code>lld</code>, a fast linker for ELF, Mach-O, COFF, and WebAssembly</td></tr>
+<tr><td>Object tools</td><td><code>objdump</code>, <code>nm</code>, <code>readelf</code>, <code>ar</code>, <code>strip</code></td><td><code>llvm-objdump</code>, <code>llvm-nm</code>, <code>llvm-readelf</code>, <code>llvm-ar</code>, <code>llvm-strip</code></td></tr>
+</table></div>
+<p>Any compiler driver can use any of these linkers: <code>-fuse-ld=lld</code> works with GCC too. <strong>mold</strong> is a newer, independent linker that links large C++ programs several times faster than <code>ld</code> by using many threads, which matters when a build spends most of its incremental time linking.</p>
+
+<h3 id="sec-triples">Target Triples and Cross-Compiling</h3>
+<p>A <strong>target triple</strong> names the platform the output is for, as <code>arch-vendor-os-environment</code>, with parts sometimes left out:</p>
+<div class="tbl"><table>
+<tr><th>Triple</th><th>ISA</th><th>OS and C library</th></tr>
+<tr><td><code>x86_64-linux-gnu</code> (or <code>x86_64-pc-linux-gnu</code>)</td><td>x86-64</td><td>Linux with glibc</td></tr>
+<tr><td><code>aarch64-linux-gnu</code></td><td>ARM64</td><td>Linux with glibc</td></tr>
+<tr><td><code>riscv64-linux-gnu</code></td><td>64-bit RISC-V</td><td>Linux with glibc</td></tr>
+<tr><td><code>x86_64-linux-musl</code></td><td>x86-64</td><td>Linux with musl</td></tr>
+<tr><td><code>aarch64-linux-android</code></td><td>ARM64</td><td>Android with Bionic</td></tr>
+</table></div>
+<p><strong>Cross-compiling</strong> means building on one platform (the host) for another (the target). It needs three things for the target: a compiler back end, an assembler and linker, and a <strong>sysroot</strong> holding the target's headers and libraries, glibc included, to compile and link against.</p>
+<ul>
+<li><strong>With GCC,</strong> each target is a separate build of the whole compiler, installed with the triple as a prefix: <code>aarch64-linux-gnu-gcc</code>, <code>aarch64-linux-gnu-ld</code>. Distributions package these together with the target's glibc.</li>
+<li><strong>With Clang,</strong> the same binary takes <code>--target=aarch64-linux-gnu</code> and a <code>--sysroot</code>. The sysroot and a linker for the target are still needed, since Clang doesn't ship a C library.</li>
+</ul>
+<p>The triple's last part is why a binary built for <code>x86_64-linux-gnu</code> doesn't run on Alpine, which is <code>x86_64-linux-musl</code>: same ISA, different C library (see <a href="#/stk-glibc/alternatives">musl and Bionic</a>).</p>
+`,
+  practice: {
+    guided: [
+      {
+        q: `<p>What does each part of these target triples tell the toolchain, and which of them can run the same binary?</p><p>Given:</p><ul><li><code>x86_64-pc-linux-gnu</code>, the triple GCC prints for <code>gcc -dumpmachine</code> on Fedora</li><li><code>x86_64-linux-gnu</code>, the triple Ubuntu's GCC prints</li><li><code>x86_64-unknown-linux-musl</code>, a Rust target</li><li><code>aarch64-linux-gnu</code>, a cross-compiler prefix on Ubuntu</li><li><code>aarch64-apple-darwin</code>, Clang's triple on an Apple M3 Mac</li></ul>`,
+        a: `<ol class="steps"><li><strong>Read the parts.</strong> The first field is the ISA, then an optional vendor (<code>pc</code>, <code>unknown</code>, <code>apple</code>, often omitted), then the OS, then the environment, which on Linux names the C library and its ABI.<ul><li><code>x86_64-pc-linux-gnu</code>: x86-64, Linux, glibc.</li><li><code>x86_64-linux-gnu</code>: the same platform with the vendor left out.</li><li><code>x86_64-unknown-linux-musl</code>: x86-64, Linux, musl.</li><li><code>aarch64-linux-gnu</code>: ARM64, Linux, glibc.</li><li><code>aarch64-apple-darwin</code>: ARM64, macOS (Darwin), with Apple's own C library and the Mach-O object format.</li></ul></li><li><strong>Group the compatible ones.</strong> The first two name the same platform. The vendor field doesn't affect code generation there, so a binary built for one runs on the other, subject to the glibc version floor.</li><li><strong>Separate the rest.</strong> The musl target shares the ISA and kernel but not the C library or its loader, so a dynamically linked binary doesn't move between it and the glibc targets. <code>aarch64-linux-gnu</code> is a different ISA from the x86-64 ones. <code>aarch64-apple-darwin</code> shares the ISA with <code>aarch64-linux-gnu</code>, but its OS, system call interface, object format, and calling details differ (Apple's ARM64 ABI departs from AAPCS64 in places, such as how variadic arguments are passed), so neither runs the other's binaries.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>A project's release build mixes compilers: the core library is built with GCC 15 and <code>-flto</code>, and a performance-critical module is built with Clang 21 and <code>-flto</code>. The final link uses GNU ld with the GCC LTO plugin. Will the link succeed, will the module be optimized across the boundary, and what would you change?</p><p>Given:</p><ul><li>Target: x86-64 Linux, all code in C</li><li>GCC's <code>-flto</code> objects contain GIMPLE bytecode (by default with no machine code alongside it)</li><li>Clang's <code>-flto</code> objects are LLVM bitcode files, not ELF objects</li><li>GNU ld loads one LTO plugin per link, here GCC's <code>liblto_plugin.so</code></li><li>The goal is inlining of small core library functions into the Clang module's hot loop</li></ul>`,
+        a: `<p><strong>The link fails as set up.</strong> GNU ld with GCC's plugin can handle the GCC objects, but the Clang objects are LLVM bitcode, which neither ld nor GCC's plugin can read, so ld reports them as files in an unrecognized format. Even if it accepted them, no cross-module inlining could happen: GCC's optimizer can't read LLVM IR, and LLVM can't read GIMPLE. LTO works only inside one compiler family.</p><p><strong>Ways to fix it, depending on the goal:</strong></p><ul><li><strong>Link only, no cross-family LTO:</strong> drop <code>-flto</code> from the Clang module. Plain ELF objects from both compilers link fine, because both follow the psABI. The GCC parts still get LTO among themselves.</li><li><strong>Inlining across the boundary:</strong> build everything with one compiler. Either all GCC with <code>-flto</code>, or all Clang with <code>-flto</code> (or <code>-flto=thin</code>) and link with <code>lld</code> or <code>-fuse-ld=lld</code>, whose LTO is LLVM's.</li><li><strong>Keep both compilers, get the inlining anyway:</strong> move the small hot functions into a header as <code>static inline</code>, so each compiler sees their bodies at compile time without LTO.</li></ul><p>Before choosing, measure: compare <code>perf</code> profiles or <code>-Rpass=inline</code> (Clang) and <code>-fopt-info-inline</code> (GCC) output to confirm the calls in the hot loop are the cost.</p>`
+      }
+    ]
+  }
+},
+
 {
   id: "comp-lex",
   region: "comp",

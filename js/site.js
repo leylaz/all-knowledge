@@ -20,7 +20,7 @@ const TABS = [
   { id: "c", name: "C and C++", regions: ["clang", "avx", "cpph", "stl", "conc"] },
   { id: "gpu", name: "GPUs", regions: ["gk", "gthr", "gvis", "gsm", "gwarp", "gmem", "gai", "gperf"] },
   { id: "os", name: "Operating System", regions: ["os", "task", "osmem", "io"] },
-  { id: "sw", name: "Systems Software", regions: ["comp"] },
+  { id: "sw", name: "Systems Software", regions: ["comp", "stack"] },
   { id: "chip", name: "Chip Design and Verification", regions: ["fab", "circ", "eda", "verif"] },
   { id: "ai", name: "AI", regions: ["gen", "llm", "aisys"] },
   { id: "intv", name: "Interview Prep", regions: ["todo", "cal", "cppd", "intv", "iqmem", "iqperf", "iqc", "iqos", "resume"] },
