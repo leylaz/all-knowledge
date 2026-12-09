@@ -318,7 +318,7 @@ section({
 <p><strong>Lanes.</strong> The 64-bit data field is 8 byte <strong>lanes</strong>. An entry keeps its data as it sat in the register, little-endian, with the register's byte 0 in lane 0, wherever the store lands in its chunk. So lane i holds chunk byte i + st_off, where st_off is the store's off[2:0], and equivalently chunk byte j sits in lane j − st_off.</p>
 <p><strong>Offsets.</strong> The load's first byte is chunk byte ld_off, its off[2:0], so within the store's data it sits in lane ld_off − st_off. A full hit always has ld_off ≥ st_off: the store writes the load's first byte, so it starts at or before it.</p>
 <p><strong>Shift.</strong> The load's bytes have to end up starting at lane 0, where the register's low bytes come from. So the data shifts right by the load's lane:</p>
-<div class="math chain"><span>\\(\\displaystyle \\text{shift} = 8\\ \\frac{\\text{bits}}{\\text{byte}} \\times (\\text{ld\\_off} - \\text{st\\_off}) \\)</span></div>
+<div class="math chain"><span>\\(\\displaystyle \\text{shift} = 8\\ \\frac{\\text{bits}}{\\text{byte}} \\times (\\text{ld_off} - \\text{st_off}) \\)</span></div>
 <p>The lanes below the load's first byte shift out the bottom, and zeros fill the top.</p>
 <p><strong>Select and extend.</strong> The load's size selects that many low lanes, and the load's opcode then decides how they fill the 64-bit register. Whatever sits above the selected lanes, such as the unused lanes of a store narrower than 8 bytes, is dropped here. A zero-extending load fills the upper bits with 0s, and a sign-extending load copies the selected value's top bit into them.</p>
 <p><strong>In the gate diagram.</strong> The shift is the "shift right 8 × (ld − st) off[2:0]" box in the gate diagram below, with ld = ld_off and st = st_off.</p>
@@ -499,6 +499,32 @@ section({
 <text x="20" y="684" style="fill:var(--muted);font-size:11px">that picks the winner’s data i picks its cover bit and data valid bit. The unknown i bits are ORed across</text>
 <text x="20" y="700" style="fill:var(--muted);font-size:11px">entries into one bit saying the load went past a store whose address isn’t known yet.</text>
 </svg></div>
+<p><strong>The per-entry logic as Boolean equations.</strong> These are the top half of the diagram, one copy per SQ entry i and per load port. A<sub>L</sub>[k] is bit k of the load's address and A<sub>i</sub>[k] is bit k of SQ entry i's address. M<sub>L</sub>[b] and M<sub>i</sub>[b] are bit b of their byte masks. The operators:</p>
+<ul>
+<li>\\(\\land\\) is AND, \\(\\lor\\) is OR, and \\(\\lnot\\) is NOT.</li>
+<li>\\(\\oplus\\) is XOR, so \\(\\lnot(x \\oplus y)\\) is the XNOR, 1 when the two bits are equal.</li>
+<li>\\(\\bigwedge\\) and \\(\\bigvee\\) are the AND-all and OR-all gates.</li>
+</ul>
+<ul>
+<li><strong>① Valid and older.</strong> The entry holds a store, and the age mask says it is older than the load.
+<div class="math">\\[ \\text{age}_i = \\text{valid}_i \\land \\text{older}_i \\]</div></li>
+<li><strong>② Offset match.</strong> A 9-bit equality compare on bits 11–3, one XNOR per bit and an AND over all of them.
+<div class="math">\\[ \\text{off}_i = \\bigwedge_{k=3}^{11} \\lnot\\left(A_L[k] \\oplus A_i[k]\\right) \\]</div></li>
+<li><strong>③ Page match.</strong> The same compare on the 34 physical page bits, 45–12.
+<div class="math">\\[ \\text{page}_i = \\bigwedge_{k=12}^{45} \\lnot\\left(A_L[k] \\oplus A_i[k]\\right) \\]</div></li>
+<li><strong>④ Any byte shared.</strong> The two masks are ANDed bit by bit, which gives the 8 shared bits, and an OR over them says whether any byte is shared.
+<div class="math">\\[ \\text{sh}_i[b] = M_L[b] \\land M_i[b] \\qquad b = 0, 1, \\dots, 7 \\]</div>
+<div class="math">\\[ \\text{any}_i = \\bigvee_{b=0}^{7} \\text{sh}_i[b] \\]</div></li>
+<li><strong>Match.</strong> The 5-input AND on the right of the diagram. The address must be valid for any of the compares to mean something.
+<div class="math">\\[ \\text{match}_i = \\text{addr_valid}_i \\land \\text{age}_i \\land \\text{off}_i \\land \\text{page}_i \\land \\text{any}_i \\]</div></li>
+<li><strong>Cover.</strong> The shared bits are XNORed with the load's mask, and an AND over the 8 results says they are equal.
+<div class="math">\\[ \\text{cover}_i = \\bigwedge_{b=0}^{7} \\lnot\\left(\\text{sh}_i[b] \\oplus M_L[b]\\right) \\]</div>
+When M<sub>L</sub>[b] = 0, sh<sub>i</sub>[b] is 0 too and the XNOR gives 1. When M<sub>L</sub>[b] = 1, sh<sub>i</sub>[b] equals M<sub>i</sub>[b], and the XNOR gives M<sub>i</sub>[b]. So each term is 0 only for a byte the load reads and the store doesn't write, and cover<sub>i</sub> says the load's mask is a subset of the store's:
+<div class="math">\\[ \\text{cover}_i = \\bigwedge_{b=0}^{7} \\left(\\lnot M_L[b] \\lor M_i[b]\\right) \\]</div>
+It isn't ANDed with match<sub>i</sub>. Only the winner's cover bit is used, and the winner already matched.</li>
+<li><strong>Unknown.</strong> The AND with a bubble on address valid: an older store whose address isn't known yet.
+<div class="math">\\[ \\text{unknown}_i = \\text{age}_i \\land \\lnot\\,\\text{addr_valid}_i \\]</div></li>
+</ul>
 <h3 id="sec-physical-addresses">Virtual and Physical Addresses</h3>
 <p>The early compare can use the virtual address's page-offset bits because they are the same in the physical address. The final check has to compare the physical page. Comparing virtual addresses alone goes wrong in two ways:</p>
 <ul>
