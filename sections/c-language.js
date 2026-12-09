@@ -734,13 +734,29 @@ printf("checkpoint: %lu MiB\\n", footprint &gt;&gt; 20);</code></pre></li><li>Re
 <p>Registers are wider than the narrow type. After arithmetic, the bits above the narrow width can hold a value that the narrow type isn't allowed to have. Before the value is used as a full-width number (compared, used as an index, divided), those upper bits must be made consistent:</p>
 <ul>
 <li><strong>Zero extension</strong> clears them, for unsigned types.</li>
-<li><strong>Sign extension</strong> fills them with copies of the narrow value's sign bit, for signed types, so that 0xFFFF as an <code>int16_t</code> stays −1 at 32 or 64 bits.</li>
+<li><strong>Sign extension</strong> fills them with copies of the narrow value's sign bit, for signed types, so a negative value stays negative at the wider width.</li>
 </ul>
-<p>C itself already works this way. For a <code>uint16_t i</code>, the expression <code>i + 1</code> is computed in <code>int</code>, because <a href="#/c-syntax/conv">integer promotion</a> widens <code>i</code> first. When <code>i</code> is 65,535, <code>i + 1</code> is 65,536, a perfectly good <code>int</code>. Only the assignment back into <code>i</code> converts it to 16 bits, and that store is where the wraparound to 0 happens. In machine terms, that conversion is the extension instruction.</p>
+<div class="example"><div class="ex-label">Example · Extending a 16-Bit −1</div>
+<p>The 16-bit pattern 0xFFFF read as an <code>int16_t</code> is −1, because its sign bit, bit 15, is 1.</p>
+<ul>
+<li><strong>Sign extension</strong> copies that 1 into every higher bit, giving 0xFFFFFFFF at 32 bits and 0xFFFFFFFFFFFFFFFF at 64 bits. Both are still −1.</li>
+<li><strong>Zero extension</strong> of the same pattern gives 0x0000FFFF, which is 65,535, the right answer only for a <code>uint16_t</code>.</li>
+</ul>
+</div>
+<p>C itself already works this way. <a href="#/c-syntax/conv">Integer promotion</a> widens a narrow operand to <code>int</code> before any arithmetic, so the arithmetic itself never wraps at 16 bits. Only converting the result back to the narrow type, on assignment, cuts it to the narrow width. In machine terms, that conversion is the extension instruction.</p>
+<div class="example"><div class="ex-label">Example · A uint16_t Counter at 65,535</div>
+<p>Take a <code>uint16_t i</code> holding 65,535, the largest value it can have.</p>
+<ul>
+<li><strong><code>i + 1</code></strong> is computed in <code>int</code>, because promotion widens <code>i</code> first. The result is 65,536, a perfectly good <code>int</code>.</li>
+<li><strong><code>i = i + 1</code></strong> converts 65,536 back to 16 bits, modulo 65,536, so <code>i</code> becomes 0. That store is where the wraparound happens.</li>
+</ul>
+</div>
 <p>Unsigned wraparound is defined, so the compiler has to produce it. Signed overflow is undefined, so for a signed narrow type it may skip the extension when it can assume overflow never happens.</p>
 
 <h3 id="sec-example">Worked Example: A uint16_t Loop on AArch64</h3>
-<p>Here is a loop with a 16-bit counter and a 16-bit bound:</p>
+<p>A loop counter is the most common place a narrow type meets a 64-bit register: it is incremented every iteration and used as an index, so any extension it needs runs every iteration too.</p>
+<div class="example"><div class="ex-label">Example · A uint16_t Sum Loop, Translated Directly</div>
+<p>Here is a loop with a 16-bit counter <code>i</code> and a 16-bit bound <code>n</code>, summing the <code>uint32_t</code> array <code>a</code> into <code>s</code>:</p>
 <pre><code>uint32_t sum(uint32_t *a, uint16_t n) {
     uint32_t s = 0;
     for (uint16_t i = 0; i != n; i++) s += a[i];
@@ -776,6 +792,9 @@ sum:
 </ul></li>
 <li><strong><code>uxth w9, w9</code></strong> is the wraparound. <code>i</code> is a local <code>uint16_t</code>, not an argument. When it is 0xFFFF, the 32-bit add gives 0x00010000. <code>uxth</code> keeps bits 0 to 15 (0x0000) and clears bit 16 and up, which gives 0, as C requires.</li>
 </ul>
+</div>
+<div class="example"><div class="ex-label">Example · Register x9 at the Wraparound</div>
+<p>The figure follows <code>x9</code>, which holds <code>i</code>, through the iteration where <code>i</code> is 0xFFFF. The top row is after <code>add w9, w9, #1</code>, and the bottom row is after <code>uxth w9, w9</code>. The highlighted field holds bit 16, the bit the extension has to clear.</p>
 <div class="tbl"><svg viewBox="0 0 700 210" role="img" aria-label="Register x9 before and after uxth. x9 is 64 bits wide, and w9 is its low 32 bits. After add w9, w9, #1 with i equal to 0xFFFF, bits 63 to 32 are 0, bits 31 to 16 hold 0x0001, so bit 16 is set, and bits 15 to 0 are 0x0000. After uxth w9, w9, bits 31 to 16 are cleared to 0x0000, so the register holds 0, the wrapped uint16_t value." style="max-width:700px">
 <g style="fill:none;stroke:var(--muted);stroke-width:1.2">
 <path d="M190,28 v-6 h500 v6"/><path d="M430,56 v-6 h260 v6"/>
@@ -798,7 +817,12 @@ sum:
 <text x="178" y="153" style="fill:var(--ink)">uxth w9, w9</text><text x="178" y="169" style="fill:var(--muted)">i wraps to 0</text>
 </g>
 </svg></div>
-<p><strong>What the optimizer does.</strong> In this exact loop, the compiler can prove that <code>i</code> never passes <code>n</code>, which is at most 0xFFFF, so <code>i</code> never wraps and the <code>uxth</code> inside the loop can go. GCC 15 at <code>-O2</code> zero-extends <code>n</code> once on entry (as <code>ands w1, w1, 65535</code>) and turns the loop into a pointer walk with no extension at all, and Clang 21 also vectorizes it. The compiler has to keep the extension when it can't prove the counter stays in range, for example a <code>uint16_t</code> counter that runs until some unrelated condition. GCC 15 at <code>-O2</code> for <code>for (uint16_t i = 0; a[i] != stop; i++) s += a[i];</code>:</p>
+</div>
+<p><strong>What the optimizer does.</strong> In this exact loop, the compiler can prove that <code>i</code> never passes <code>n</code>, which is at most 0xFFFF, so <code>i</code> never wraps and the <code>uxth</code> inside the loop can go. GCC 15 at <code>-O2</code> zero-extends <code>n</code> once on entry (as <code>ands w1, w1, 65535</code>) and turns the loop into a pointer walk with no extension at all, and Clang 21 also vectorizes it. The compiler has to keep the extension when it can't prove the counter stays in range, for example a <code>uint16_t</code> counter that runs until some unrelated condition.</p>
+<div class="example"><div class="ex-label">Example · GCC 15 Keeps the Wrap in a Sentinel Loop</div>
+<p>This loop stops when it finds the value <code>stop</code> in <code>a</code>, so nothing bounds <code>i</code> and the compiler can't rule out a wrap:</p>
+<pre><code>for (uint16_t i = 0; a[i] != stop; i++) s += a[i];</code></pre>
+<p>GCC 15 at <code>-O2</code> for AArch64, with <code>s</code> in <code>w0</code>, <code>stop</code> in <code>w1</code>, <code>i</code> in <code>w3</code>, and <code>a</code> in <code>x4</code>:</p>
 <pre><code>.L9:
     add   w0, w0, w2          <span class="cm">// s += a[i]</span>
     add   w2, w3, 1           <span class="cm">// i + 1</span>
@@ -807,6 +831,8 @@ sum:
     ldr   w2, [x4, x2]        <span class="cm">// a[i]</span>
     cmp   w2, w1
     bne   .L9</code></pre>
+<p>The <code>and</code> runs every iteration, because only it turns 0x10000 back into 0.</p>
+</div>
 <p>Compilers often print the extension as <code>and</code> with 0xFF or 0xFFFF instead of <code>uxtb</code> or <code>uxth</code>. The result is the same. With a counter as wide as the register, the extension isn't needed at all. That holds for <code>uint32_t</code>, and for <code>uint_fast16_t</code> on glibc (64 bits) and musl (32 bits). On Apple platforms, <code>uint_fast16_t</code> is 16 bits, so it doesn't help there.</p>
 <p>x86-64 differs in one way. It does have 16-bit and 8-bit registers (<code>ax</code>, <code>al</code>), but writing one leaves the rest of the 64-bit register unchanged, so the result depends on the old value. Compilers avoid that partial-register write and use <code>movzx</code> or <code>movsx</code>, x86's zero and sign extensions, in the same places AArch64 uses <code>uxth</code> and <code>sxth</code>.</p>
 
@@ -819,8 +845,15 @@ sum:
 </table></div>
 <ul>
 <li><strong>Match the extension to the width.</strong> For a 16-bit value, use <code>uxth</code>, not <code>uxtw</code>: <code>uxtw</code> starts from bit 31, so it would keep whatever sits in bits 16 to 31.</li>
-<li><strong>Plain <code>char</code> is implementation-defined.</strong> It is unsigned on AArch64 Linux, and signed on Apple platforms and on x86. So for <code>int f(char c) { return c; }</code>, a compiler for AArch64 Linux zero-extends with <code>uxtb</code> (printed as <code>and w0, w0, #0xff</code>), while on Apple platforms the value would need <code>sxtb</code>. Write <code>signed char</code>, <code>unsigned char</code>, <code>int8_t</code>, or <code>uint8_t</code> when the sign matters.</li>
+<li><strong>Plain <code>char</code> is implementation-defined.</strong> It is unsigned on AArch64 Linux, and signed on Apple platforms and on x86, so the same source can need a different extension on each. Write <code>signed char</code>, <code>unsigned char</code>, <code>int8_t</code>, or <code>uint8_t</code> when the sign matters.</li>
 </ul>
+<div class="example"><div class="ex-label">Example · int f(char c) on AArch64 Linux and Apple</div>
+<p>Take <code>int f(char c) { return c; }</code>, where <code>c</code> arrives in <code>w0</code> and the result goes back in <code>w0</code>.</p>
+<ul>
+<li><strong>AArch64 Linux:</strong> <code>char</code> is unsigned, so the compiler zero-extends with <code>uxtb</code>, printed as <code>and w0, w0, #0xff</code>.</li>
+<li><strong>Apple platforms:</strong> <code>char</code> is signed, so the value would need <code>sxtb</code> instead.</li>
+</ul>
+</div>
 
 <p class="refs">References: ISO/IEC 9899:2018 (C17), sections 6.3.1.1 (integer promotions) and 6.3.1.3 (signed and unsigned integers) · Arm, <em>Arm Architecture Reference Manual for A-profile Architecture</em>, the UBFM, SBFM, ADD (extended register), and LDR (register) instruction descriptions · Arm, <em>Procedure Call Standard for the Arm 64-bit Architecture (AAPCS64)</em>, parameter passing · Apple, "Writing ARM64 Code for Apple Platforms" · glibc, musl, and Apple <code>stdint.h</code> · GCC 15.2 and Clang 21.1 <code>-O2</code> output checked on Compiler Explorer · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., Appendix A (operand types and sizes)</p>
 `,
