@@ -13,7 +13,8 @@ section({
 <ul>
 <li><a href="#/c-hood">C Under the Hood</a>: where each variable lives, how types and structs are laid out in bytes, pointers as addresses, the x86-64 calling convention, what <code>malloc</code> does, and how the optimizer uses undefined behavior.</li>
 <li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, <code>typedef</code> versus <code>#define</code>, and what each standard from C89 to C23 added.</li>
-<li><a href="#/c-widths">C and C++ Integer Widths and Register Extension on AArch64</a>: why C and C++ set minimum sizes rather than exact ones, data models (ILP32, LP64, LLP64, ILP64) and why Windows chose LLP64, why <code>size_t</code> needn't be pointer-sized, the storage and range orderings and the padding bits that separate them, what <code>sizeof</code> counts and how to measure a width with <code>numeric_limits</code>, exact, least, and fast types, pointer tagging with <code>uintptr_t</code>, literal suffixes, <code>%zu</code>, and the zero and sign extensions a narrow type costs in a 64-bit register.</li>
+<li><a href="#/c-widths">C and C++ Integer Widths and Data Models</a>: why C and C++ set minimum sizes rather than exact ones, the storage and range orderings and the padding bits that separate them, data models (ILP32, LP64, LLP64, ILP64) and why Windows chose LLP64, measuring a width with <code>sizeof</code> and <code>numeric_limits</code>, exact, least, and fast types, what breaks between LP64 and LLP64, and pointer tagging with <code>uintptr_t</code>.</li>
+<li><a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>: why a narrow type needs zero or sign extension in a wider register, a <code>uint16_t</code> loop on AArch64 before and after the optimizer, and the AArch64 extension instructions.</li>
 <li><a href="#/c-index">size_t, Index Types, and Loop Codegen</a>: what <code>size_t</code> is and why it exists, signed versus unsigned overflow, and how <code>int</code>, <code>unsigned</code>, and <code>size_t</code> indices change the address arithmetic, strength reduction, and vectorization of a loop.</li>
 <li><a href="#/c-fast">Writing Fast C</a>: measuring, aliasing and <code>restrict</code>, data layout, branches, arithmetic that costs more than it looks, inlining and whole-program builds, and allocation in hot paths.</li>
 </ul>
@@ -445,34 +446,24 @@ int r = (*dispatch)[3](insn);      // dereference, index, call</code></pre>
 {
   id: "c-widths",
   region: "clang",
-  title: "C and C++ Integer Widths and Register Extension on AArch64",
+  title: "C and C++ Integer Widths and Data Models",
   sections: [
     { id: "min", label: "Minimum Sizes, Not Exact Sizes" },
-    { id: "models", label: "Data Models: Which Types Are 64 Bits" },
-    { id: "sizeptr", label: "size_t and Pointer Width Are Separate" },
     { id: "order", label: "The Ordering Guarantee: Storage and Range" },
-    { id: "padding", label: "Padding Bits: Why Storage Isn't Range" },
-    { id: "promote", label: "Promotion Depends on the Width of int" },
-    { id: "sizeof", label: "What sizeof Measures" },
-    { id: "measure", label: "Measuring a Type's Width in Bits" },
-    { id: "stdint", label: "Exact, Least, and Fast Types" },
-    { id: "tag", label: "Pointer Tagging and uintptr_t" },
-    { id: "literals", label: "Integer Literal Suffixes" },
-    { id: "printf", label: "Printing size_t with printf" },
-    { id: "extend", label: "Why Narrow Values Need Extension" },
-    { id: "example", label: "Worked Example: A uint16_t Loop on AArch64" },
-    { id: "ref", label: "Extension Instructions on AArch64" },
-    { id: "pitfalls", label: "Common Pitfalls" }
+    { id: "models", label: "Data Models: Which Types Are 64 Bits" },
+    { id: "measure", label: "Measuring and Naming Widths" },
+    { id: "portable", label: "What Breaks Between LP64 and LLP64" },
+    { id: "tag", label: "Pointer Tagging and uintptr_t" }
   ],
   body: `
-<p>C fixes how many values an integer type must hold, not how many bits it takes. On a 64-bit machine that gap shows up as extra instructions: a 16-bit variable lives in a wider register, and the compiler has to keep the bits above it clean. This page covers why the C and C++ standards are written that way, what they do and don't promise about the order of the types, how to measure a type's width, what <code>&lt;stdint.h&gt;</code> adds on top, how to store a pointer in an integer and write literals and <code>printf</code> formats that survive every data model, and what the extension instructions look like on AArch64. The x86-64 sizes and the promotion rules are on <a href="#/c-hood/types">Types as Bytes</a> and <a href="#/c-syntax/conv">Integer Promotions and Conversions</a>.</p>
+<p>C fixes how many values an integer type must hold, not how many bits it takes. This page covers why the C and C++ standards are written that way, what they do and don't promise about the order of the types, how platforms fill in the actual sizes, how to measure a type's width and name the one you need, and how to write code that survives every data model. What a narrow type costs once it sits in a 64-bit register is on <a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>. The x86-64 sizes and the promotion rules are on <a href="#/c-hood/types">Types as Bytes</a> and <a href="#/c-syntax/conv">Integer Promotions and Conversions</a>.</p>
 
 <h3 id="sec-min">Minimum Sizes, Not Exact Sizes</h3>
 <p>C was designed to compile for very different hardware, and an exact size would have fit only some of it:</p>
 <ul>
-<li><strong>8-bit microcontrollers:</strong> a single-chip computer whose CPU works on 8 bits at a time, such as the AVR in older Arduinos. With avr-gcc, <code>int</code> is 16 bits, so every <code>int</code> add is two 8-bit adds.</li>
-<li><strong>36-bit mainframes:</strong> the IBM 7090 and DEC PDP-10 had 36-bit words that held six 6-bit characters. C compilers for the PDP-10 used 9-bit <code>char</code>s, four to a word.</li>
-<li><strong>DSPs:</strong> processors built for fast multiply-accumulate on sample streams. Many can only address 16-bit or 32-bit words, so even <code>char</code> is that wide. On TI's C28x, <code>char</code>, <code>short</code>, and <code>int</code> are all 16 bits.</li>
+<li><strong>8-bit microcontrollers</strong> such as the AVR in older Arduinos work on 8 bits at a time. With avr-gcc, <code>int</code> is 16 bits, so every <code>int</code> add is two 8-bit adds.</li>
+<li><strong>36-bit mainframes</strong> such as the IBM 7090 and DEC PDP-10 had 36-bit words. C compilers for the PDP-10 used 9-bit <code>char</code>s, four to a word.</li>
+<li><strong>DSPs</strong> often address only 16-bit or 32-bit words, so even <code>char</code> is that wide. On TI's C28x, <code>char</code>, <code>short</code>, and <code>int</code> are all 16 bits.</li>
 </ul>
 <p>So the standard sets minimum ranges and an <a href="#/c-widths/order">ordering</a> instead. C states the minimums as ranges in <code>&lt;limits.h&gt;</code>, and C++ (since C++20) as widths in bits in [basic.fundamental]. Both come to the same numbers:</p>
 <div class="tbl"><table>
@@ -484,15 +475,40 @@ int r = (*dispatch)[3](insn);      // dereference, index, call</code></pre>
 </table></div>
 <p>Each compiler then picks widths that suit its target and records them in <code>&lt;limits.h&gt;</code>. Code that assumes <code>int</code> is 32 bits or <code>long</code> is 64 bits is relying on the platform, not on C.</p>
 
-<h3 id="sec-models">Data Models: Which Types Are 64 Bits</h3>
-<p>A platform's choice of widths is summed up by its <strong>data model</strong>. The name lists the types that have the width in the name, with I for <code>int</code>, L for <code>long</code>, LL for <code>long long</code>, and P for pointers:</p>
+<h3 id="sec-order">The Ordering Guarantee: Storage and Range</h3>
+<p>For the five standard signed types, in the order <code>signed char</code>, <code>short</code>, <code>int</code>, <code>long</code>, <code>long long</code>, the standard makes two separate promises:</p>
+<ol>
+<li><strong>Storage never decreases.</strong> Each type takes at least as much storage as the one before it, so <code>sizeof</code> is non-decreasing along the list ([basic.fundamental]).</li>
+<li><strong>Range never shrinks.</strong> Each type's range of values contains every value of the type before it.
 <ul>
-<li><strong>ILP32:</strong> <code>int</code>, <code>long</code>, and pointers are 32 bits.</li>
-<li><strong>LP64:</strong> <code>long</code> and pointers are 64 bits, and <code>int</code> stays 32.</li>
-<li><strong>LLP64:</strong> <code>long long</code> and pointers are 64 bits, and <code>long</code> stays 32.</li>
-<li><strong>ILP64:</strong> <code>int</code>, <code>long</code>, and pointers are 64 bits.</li>
+<li>C says it directly: a type of lower conversion rank has a range that is a subrange of the higher-ranked type's (C17 6.2.5, paragraph 8).</li>
+<li>C++20 and later get it from two rules. A signed type's range is set by its width N alone, −2<sup>N−1</sup> to 2<sup>N−1</sup> − 1 ([basic.fundamental]). A signed type with a smaller width must have a lower rank ([conv.rank]). The list is in rank order, so width, and with it range, can't shrink along it.</li>
+</ul></li>
+</ol>
+<p>The range rule is the one code relies on. It is what makes converting an <code>int</code> to <code>long</code>, or a <code>long</code> to <code>long long</code>, always keep the value.</p>
+<p><strong>Why storage alone isn't enough: padding bits.</strong> An integer's storage may include bits that take space but are not part of its value. The standard splits a type's bits in two:</p>
+<ul>
+<li>The <strong>object representation</strong> is all <code>sizeof(T) * CHAR_BIT</code> bits the object occupies.</li>
+<li>The <strong>value representation</strong> is the bits that carry the value, N of them for a type of width N. Any others are padding.</li>
 </ul>
-<p>A type the name leaves out keeps its usual size: <code>char</code> 8 bits, <code>short</code> 16, <code>int</code> 32, and <code>long long</code> 64.</p>
+<p>Conversion works on values, not bytes, so extra storage helps only if it holds value bits. Picture an implementation with a 4-byte <code>int</code> that has 32 value bits, and an 8-byte <code>long</code> that has only 24 value bits and 40 padding bits. <code>sizeof(int) &lt;= sizeof(long)</code> holds, but this <code>long</code> holds only −8,388,608 to 8,388,607, so an <code>int</code> holding 100,000,000 can't be converted to it without wrapping. The range rule forbids this <code>long</code>. The storage rule on its own would not. Real padding bits exist, though not in the integer types of x86-64 or AArch64:</p>
+<ul>
+<li><strong><code>bool</code></strong> has 1 value bit in an 8-bit byte. The x86-64 System V ABI requires a stored <code>bool</code> to be 0 or 1, and compilers rely on it, so a byte holding 2 read as a <code>bool</code> can behave as neither true nor false.</li>
+<li><strong><code>long double</code> on x86-64 Linux</strong> holds an 80-bit x87 extended-precision value in 16 bytes, so 48 of its 128 bits are padding.</li>
+</ul>
+<p><strong>What the ordering leaves open:</strong></p>
+<ul>
+<li><strong>Signed and unsigned are separate lists.</strong> The same two rules hold for <code>unsigned char</code> through <code>unsigned long long</code>, but nothing compares a signed type with an unsigned one. A 16-bit <code>unsigned short</code> next to a 16-bit <code>int</code> is allowed, and AVR and MSP430 compilers use it. That changes <a href="#/c-syntax/conv">integer promotion</a>, which turns <code>unsigned short</code> into <code>int</code> only if <code>int</code> can hold all of its values:
+<ul>
+<li>With a 32-bit <code>int</code> (x86-64, AArch64), it promotes to <code>int</code>. For two <code>unsigned short</code> values of 65,535, <code>a * b</code> is 4,294,836,225 computed in <code>int</code>, which overflows and is undefined behavior.</li>
+<li>With a 16-bit <code>int</code> (AVR, MSP430), it promotes to <code>unsigned int</code>, and the same <code>a * b</code> wraps, which is defined.</li>
+</ul></li>
+<li><strong>Equal sizes are allowed.</strong> No type has to be strictly larger than the one before it, so ILP64, with <code>int</code>, <code>long</code>, and <code>long long</code> all 64 bits, conforms.</li>
+<li><strong>Not guaranteed:</strong> that <code>int</code> is 32 bits, that <code>long</code> can hold a pointer (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>), or that exact-width types such as <code>int8_t</code> exist (see <a href="#/c-widths/measure">Measuring and Naming Widths</a>).</li>
+</ul>
+
+<h3 id="sec-models">Data Models: Which Types Are 64 Bits</h3>
+<p>A platform's choice of widths is summed up by its <strong>data model</strong>. The name lists the types that have the width in the name, with I for <code>int</code>, L for <code>long</code>, LL for <code>long long</code>, and P for pointers. All widths below are in bits, and <code>char</code> is 8 bits and <code>short</code> 16 bits in every row.</p>
 <div class="tbl"><table>
 <tr><th>Model</th><th><code>int</code></th><th><code>long</code></th><th><code>long long</code></th><th>Pointer</th><th><code>size_t</code></th><th>Used by</th></tr>
 <tr><td>ILP32</td><td>32</td><td>32</td><td>64</td><td>32</td><td>32</td><td>i386 Linux, 32-bit Windows, 32-bit Arm Linux</td></tr>
@@ -500,21 +516,15 @@ int r = (*dispatch)[3](insn);      // dereference, index, call</code></pre>
 <tr><td>LLP64</td><td>32</td><td>32</td><td>64</td><td>64</td><td>64</td><td>Windows x64 and Windows on Arm64</td></tr>
 <tr><td>ILP64</td><td>64</td><td>64</td><td>64</td><td>64</td><td>64</td><td>Cray supercomputers (UNICOS)</td></tr>
 </table></div>
-<p>All widths are in bits, and <code>char</code> is 8 bits and <code>short</code> 16 bits in every row. LP64 and LLP64 differ only in <code>long</code>, which is the whole reason a struct with a <code>long</code> field changes size between Linux and Windows (see the trace-record problem on the <a href="#/r/clang">C Language</a> overview). <code>size_t</code> matches the pointer width in every row, but that comes from these flat address spaces, not from a rule (see <a href="#/c-widths/sizeptr">size_t and Pointer Width Are Separate</a>). Who makes the choice, and why the ISA doesn't, is on <a href="#/isa-defines/abi">ISA vs. ABI</a>.</p>
+<p>LP64 and LLP64 differ only in <code>long</code>, which is the whole reason a struct with a <code>long</code> field changes size between Linux and Windows (see the trace-record problem on the <a href="#/r/clang">C Language</a> overview). Who makes the choice, and why the ISA doesn't, is on <a href="#/isa-defines/abi">ISA vs. ABI</a>.</p>
 <p><strong>Signedness doesn't change with the data model.</strong></p>
 <ul>
 <li><strong>Plain <code>short</code>, <code>int</code>, <code>long</code>, and <code>long long</code></strong> always mean the signed types, on every platform.</li>
-<li><strong>Only plain <code>char</code>'s signedness is implementation-defined.</strong> The ABI fixes it: signed on x86-64 Linux, Windows x64, and Apple arm64, and unsigned on AArch64 Linux. What that does to generated code is in <a href="#/c-widths/ref">Extension Instructions on AArch64</a>.</li>
+<li><strong>Only plain <code>char</code>'s signedness is implementation-defined.</strong> The ABI fixes it: signed on x86-64 Linux, Windows x64, and Apple arm64, and unsigned on AArch64 Linux. What that does to generated code is on <a href="#/c-extend/ref">Extension Instructions on AArch64</a>.</li>
 <li><strong>Plain <code>char</code> is a distinct type</strong> from both <code>signed char</code> and <code>unsigned char</code>, even though it has the range and representation of one of them. So <code>char *</code> doesn't convert implicitly to <code>signed char *</code>, and an overload for <code>char</code> isn't picked for a <code>signed char</code>.</li>
-<li><strong>A plain <code>int</code> bit-field</strong> such as <code>int b : 3;</code> is signed in C++ since C++14 ([class.bit]). In C it is still implementation-defined whether it is signed, so C code should write <code>signed int</code> or <code>unsigned int</code> for a bit-field.</li>
+<li><strong>A plain <code>int</code> bit-field</strong> such as <code>int b : 3;</code> is signed in C++ since C++14 ([class.bit]). In C it is still implementation-defined, so C code should write <code>signed int</code> or <code>unsigned int</code> for a bit-field.</li>
 </ul>
-<p><strong>Why Windows chose LLP64.</strong> Win32's own typedefs are built on <code>long</code>: <code>DWORD</code> is <code>unsigned long</code> and <code>LONG</code> is <code>long</code>. Those types sit in structs that are written to files, sent over networks, and shared between 32-bit and 64-bit processes (WOW64 runs 32-bit programs on 64-bit Windows). Keeping <code>long</code> at 32 bits kept all of those structs the same on both. <code>BITMAPINFOHEADER</code>, the fixed 40 B header inside a .bmp image file, shows what LP64 would have broken:</p>
-<ul>
-<li>It starts with <code>DWORD biSize</code> at offset 0, <code>LONG biWidth</code> at offset 4, and <code>LONG biHeight</code> at offset 8, followed by <code>WORD biPlanes</code> and <code>WORD biBitCount</code>.</li>
-<li>Under LP64, those first three fields would be 8 bytes each, so every field after <code>biSize</code> would move.</li>
-<li>Code that reads the header with <code>fread</code> copies bytes into the struct without converting any values, so the file's bytes would land in the wrong fields. This is a layout problem, not a sign-extension problem.</li>
-</ul>
-<p>For a 1920 × 1080 image at 24 bits per pixel, the first 16 bytes of the header are read two ways (all fields little-endian):</p>
+<p><strong>Why Windows chose LLP64.</strong> Win32's own typedefs are built on <code>long</code>: <code>DWORD</code> is <code>unsigned long</code> and <code>LONG</code> is <code>long</code>. Those types sit in structs that are written to files, sent over networks, and shared between 32-bit and 64-bit processes, and keeping <code>long</code> at 32 bits kept all of those structs the same on both. <code>BITMAPINFOHEADER</code>, the 40 B header inside a .bmp file, starts with <code>DWORD biSize</code>, <code>LONG biWidth</code>, <code>LONG biHeight</code>, then two 2 B <code>WORD</code>s. Read with <code>fread</code>, which copies bytes without converting them, a 1920 × 1080, 24-bit image's header lands like this:</p>
 <div class="tbl"><table>
 <tr><th>Header bytes</th><th>Bytes in the file</th><th>Field with 4 B <code>LONG</code> (Windows)</th><th>Field with 8 B <code>long</code> (LP64)</th></tr>
 <tr><td>0 to 3</td><td><code>28 00 00 00</code></td><td><code>biSize</code> = 40</td><td><code>biSize</code>, low half</td></tr>
@@ -523,91 +533,15 @@ int r = (*dispatch)[3](insn);      // dereference, index, call</code></pre>
 <tr><td>12 to 13</td><td><code>01 00</code></td><td><code>biPlanes</code> = 1</td><td rowspan="2"><code>biWidth</code>, high half</td></tr>
 <tr><td>14 to 15</td><td><code>18 00</code></td><td><code>biBitCount</code> = 24</td></tr>
 </table></div>
-<p>With 8-byte fields, <code>biSize</code> reads as 0x0000078000000028 and <code>biWidth</code> as 0x0018000100000438, both garbage.</p>
-<p>The cost landed on Unix code instead. ILP32 and LP64 both have <code>sizeof(long) == sizeof(void *)</code>, so a lot of Unix code stored pointers in <code>long</code>, and that code breaks on LLP64 (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>).</p>
+<p>With 8-byte fields, <code>biSize</code> reads as 0x0000078000000028 and <code>biWidth</code> as 0x0018000100000438, both garbage. The cost landed on Unix code instead: ILP32 and LP64 both have <code>sizeof(long) == sizeof(void *)</code>, so a lot of Unix code stored pointers in <code>long</code>, and that code breaks on LLP64.</p>
 
-<h3 id="sec-sizeptr">size_t and Pointer Width Are Separate</h3>
-<p><code>size_t</code> and <code>uintptr_t</code> answer different questions:</p>
-<ul>
-<li><strong><code>size_t</code></strong> only has to hold the size of the largest single object (more on <a href="#/c-index/sizet">What size_t Is</a>).</li>
-<li><strong><code>uintptr_t</code></strong> is the integer type tied to pointers: a <code>void *</code> converted to it and back compares equal to the original.</li>
-</ul>
-<p>On flat 32-bit and 64-bit targets the two have the same width, but nothing requires it. The classic counterexample is 16-bit x86 in real mode, compiled with the large memory model:</p>
-<ul>
-<li><strong>Addresses:</strong> physical address = segment × 16 + offset, from two 16-bit values. The 8086 has 20 address lines, so that reaches 1 MiB. A new segment starts every 16 bytes and segments overlap, so a segment is really a 64 KiB window that can be placed at any 16-byte boundary.</li>
-<li><strong>Near pointer:</strong> just the 16-bit offset, used with whatever the current segment register holds.</li>
-<li><strong>Far pointer:</strong> the segment and the offset stored together, 32 bits.</li>
-<li><strong>Objects:</strong> in the large model, data pointers are far, but no single object may cross out of its 64 KiB segment. So <code>size_t</code> and <code>ptrdiff_t</code> are 16 bits while pointers are 32.</li>
-</ul>
-<p>The split is back on CHERI targets such as Arm's Morello board, where a pointer is a 128-bit capability: <code>uintptr_t</code> is 128 bits there, and <code>size_t</code> stays 64.</p>
-
-<h3 id="sec-order">The Ordering Guarantee: Storage and Range</h3>
-<p>For the five standard signed types, in the order <code>signed char</code>, <code>short</code>, <code>int</code>, <code>long</code>, <code>long long</code>, the standard makes two separate promises:</p>
-<ol>
-<li><strong>Storage never decreases.</strong> Each type takes at least as much storage as the one before it, so <code>sizeof</code> is non-decreasing along the list. C++ says this in [basic.fundamental].</li>
-<li><strong>Range never shrinks.</strong> Each type's range of values contains every value of the type before it.
-<ul>
-<li>C says it directly: a type of lower conversion rank has a range that is a subrange of the higher-ranked type's (C17 6.2.5, paragraph 8).</li>
-<li>C++20 and later get it from two rules. A signed type's range is set by its width N alone, −2<sup>N−1</sup> to 2<sup>N−1</sup> − 1 ([basic.fundamental]). A signed type with a smaller width must have a lower rank ([conv.rank]). The list is in rank order, so width, and with it range, can't shrink along it.</li>
-</ul></li>
-</ol>
-<p>The range rule is the one code relies on. It is what makes converting an <code>int</code> to <code>long</code>, or a <code>long</code> to <code>long long</code>, always keep the value.</p>
-<ul>
-<li><strong>Signed and unsigned are separate lists.</strong> The same two rules hold for <code>unsigned char</code> through <code>unsigned long long</code>, but nothing compares a signed type with an unsigned one. A 16-bit <code>unsigned short</code> next to a 16-bit <code>int</code> is allowed, and that is what AVR and MSP430 compilers use, even though <code>int</code> can't hold 65,535 there.</li>
-<li><strong>Equal sizes are allowed.</strong> No type has to be strictly larger than the one before it, so ILP64, with <code>int</code>, <code>long</code>, and <code>long long</code> all 64 bits, conforms.</li>
-<li><strong>What is not guaranteed:</strong>
-<ul>
-<li>That <code>int</code> is 32 bits.</li>
-<li>That <code>long</code> can hold a pointer. It can't on Windows x64, where <code>long</code> is 32 bits and pointers 64. Use <code>uintptr_t</code> (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>).</li>
-<li>That exact-width types such as <code>int8_t</code> exist (see <a href="#/c-widths/stdint">Exact, Least, and Fast Types</a>).</li>
-</ul></li>
-</ul>
-
-<h3 id="sec-padding">Padding Bits: Why Storage Isn't Range</h3>
-<p>The storage rule alone can't promise that values fit, because an integer's storage may include <strong>padding bits</strong>: bits that take space in the object but are not part of its value. The standard splits a type's bits in two:</p>
-<ul>
-<li>The <strong>object representation</strong> is all <code>sizeof(T) * CHAR_BIT</code> bits the object occupies.</li>
-<li>The <strong>value representation</strong> is the bits that carry the value, N of them for a type of width N. Any others are padding.</li>
-</ul>
-<p>Two facts make padding matter. Which bits are padding is a property of the type, so every object of that type has the same layout. And conversion works on values, not bytes: converting an <code>int</code> to <code>long</code> produces the <code>long</code> with the same value, it doesn't copy the <code>int</code>'s bytes. So extra storage helps only if it holds value bits.</p>
-<p>A made-up example shows the gap. Picture an implementation with a 4-byte <code>int</code> that has 32 value bits, and an 8-byte <code>long</code> that has only 24 value bits and 40 padding bits:</p>
-<ul>
-<li><code>sizeof(int) &lt;= sizeof(long)</code> holds, 4 bytes against 8, so the storage rule is satisfied.</li>
-<li>This <code>long</code> holds only −8,388,608 to 8,388,607. An <code>int</code> holding 100,000,000 can't be converted to it without wrapping.</li>
-<li>The range rule forbids this <code>long</code> (and so does the 32-bit minimum for <code>long</code>). The storage rule on its own would not.</li>
-</ul>
-<p>Real padding bits exist, though not in the integer types of x86-64 or AArch64:</p>
-<ul>
-<li><strong><code>bool</code></strong> has 1 value bit in an 8-bit byte. The x86-64 System V ABI requires a stored <code>bool</code> to be 0 or 1, and compilers rely on it, so a byte holding 2 read as a <code>bool</code> can behave as neither true nor false.</li>
-<li><strong><code>long double</code> on x86-64 Linux</strong> holds an 80-bit x87 extended-precision value in 16 bytes, so 48 of its 128 bits are padding.</li>
-</ul>
-
-<h3 id="sec-promote">Promotion Depends on the Width of int</h3>
-<p><a href="#/c-syntax/conv">Integer promotion</a> turns a type of lower rank than <code>int</code> into <code>int</code> only if <code>int</code> can hold every value of it. Otherwise the type becomes <code>unsigned int</code>. So whether <code>unsigned short</code> arithmetic is signed or unsigned depends on the platform:</p>
-<ul>
-<li><strong>32-bit <code>int</code> (x86-64, AArch64):</strong> every <code>unsigned short</code> value fits, so it promotes to <code>int</code>. For two <code>unsigned short</code> values of 65,535, <code>a * b</code> is 4,294,836,225 computed in <code>int</code>, which overflows and is undefined behavior.</li>
-<li><strong>16-bit <code>int</code> (AVR, MSP430):</strong> <code>int</code> can't hold 65,535, so <code>unsigned short</code> promotes to <code>unsigned int</code>. The same <code>a * b</code> wraps, which is defined.</li>
-</ul>
-
-<h3 id="sec-sizeof">What sizeof Measures</h3>
-<ul>
-<li><strong>It is an operator, not a function.</strong> <code>sizeof x</code> needs no parentheses, and only a type name does: <code>sizeof(int)</code>. The compiler works it out at compile time (except for a variable-length array) and never evaluates the operand, so <code>sizeof f()</code> doesn't call <code>f</code>.</li>
-<li><strong>It counts <code>char</code>s, not 8-bit bytes.</strong> The result is a <code>size_t</code> in units of <code>char</code>, so <code>sizeof(char)</code> is 1 by definition, even where a <code>char</code> is 16 bits. On the C28x, <code>sizeof(int)</code> is also 1 and <code>sizeof(long)</code> is 2. The width in bits is <code>sizeof(T) * CHAR_BIT</code>.</li>
-<li><strong>An array gives the whole array, a pointer gives only the pointer.</strong> For <code>uint32_t a[64]</code>, <code>sizeof a</code> is 256 on a platform with 8-bit <code>char</code>s. Inside <code>void f(uint32_t a[64])</code>, the parameter is really a <code>uint32_t *</code>, so <code>sizeof a</code> is 8 on a 64-bit target. <code>sizeof a / sizeof a[0]</code> counts elements only where the array itself is in scope.</li>
-</ul>
-
-<h3 id="sec-measure">Measuring a Type's Width in Bits</h3>
-<p><code>sizeof(char) == 1</code> is a rule of the language (C17 6.5.3.4, C++ [expr.sizeof]), not a fact about the hardware. How many bits that one byte has is <code>CHAR_BIT</code>, at least 8, set by the implementation (the compiler together with the ABI) and normally equal to the machine's smallest addressable unit. From there, a type has two widths:</p>
+<h3 id="sec-measure">Measuring and Naming Widths</h3>
+<p><strong><code>sizeof</code> counts <code>char</code>s, not 8-bit bytes.</strong> It is an operator, worked out at compile time (except for a variable-length array) without evaluating its operand, and its result is a <code>size_t</code> in units of <code>char</code>. <code>sizeof(char) == 1</code> is a rule of the language (C17 6.5.3.4, C++ [expr.sizeof]). How many bits that one byte has is <code>CHAR_BIT</code>, at least 8, normally the machine's smallest addressable unit. From there, a type has two widths:</p>
 <ul>
 <li><strong>Storage width:</strong> <code>sizeof(T) * CHAR_BIT</code>, which counts padding bits too.</li>
 <li><strong>Value width:</strong> <code>std::numeric_limits&lt;T&gt;::digits + std::numeric_limits&lt;T&gt;::is_signed</code>. <code>digits</code> counts the value bits without the sign bit: 31 for a 32-bit <code>int</code> and 32 for <code>unsigned int</code>. Adding <code>is_signed</code> (1 or 0) puts the sign bit back.</li>
 </ul>
-<p>On x86-64 and AArch64 the two widths are equal for every integer type. <code>bool</code> is the exception: 8 bits of storage, and <code>digits == 1</code>.</p>
-<p><code>std::numeric_limits</code> (in <code>&lt;limits&gt;</code>, while <code>CHAR_BIT</code> is in <code>&lt;climits&gt;</code>) is a class template with a specialization for each arithmetic type. It is never a value itself: everything is read through its static members.</p>
-<ul>
-<li><strong><code>digits</code> and <code>is_signed</code></strong> are <code>static constexpr</code> data members, so they work in <code>static_assert</code> and as template arguments.</li>
-<li><strong><code>min()</code>, <code>max()</code>, and <code>lowest()</code></strong> are <code>static constexpr</code> functions and need the parentheses. For floating-point types <code>min()</code> is the smallest positive normal value, so <code>lowest()</code> is the most negative one.</li>
-</ul>
+<p>On x86-64 and AArch64 the two widths are equal for every integer type. <code>bool</code> is the exception: 8 bits of storage, and <code>digits == 1</code>. <code>std::numeric_limits</code> (in <code>&lt;limits&gt;</code>) is a class template, never a value itself. <code>digits</code> and <code>is_signed</code> are <code>static constexpr</code> data members, and <code>min()</code>, <code>max()</code>, and <code>lowest()</code> are <code>static constexpr</code> functions that need the parentheses. For floating-point types <code>min()</code> is the smallest positive normal value, so <code>lowest()</code> is the most negative one.</p>
 <pre><code>#include &lt;climits&gt;
 #include &lt;limits&gt;
 
@@ -622,19 +556,17 @@ static_assert(value_bits&lt;long&gt; &gt;= value_bits&lt;int&gt;);           <sp
 static_assert(storage_bits&lt;bool&gt; == 8 &amp;&amp; value_bits&lt;bool&gt; == 1); <span class="cm">// x86-64, AArch64</span>
 static_assert(std::numeric_limits&lt;int&gt;::max() == INT_MAX);    <span class="cm">// max() is a function</span></code></pre>
 <p>C has no <code>numeric_limits</code>. C23 adds width macros to <code>&lt;limits.h&gt;</code> and <code>&lt;stdint.h&gt;</code> instead, such as <code>INT_WIDTH</code> and <code>LONG_WIDTH</code>, which give the value width including the sign bit.</p>
-<p><strong>A machine with 16-bit bytes.</strong> TI's C2000 DSPs (the C28x core) address memory only in 16-bit words, so <code>CHAR_BIT == 16</code> and <code>sizeof(int) == 1</code>.</p>
+<p><strong>Naming the width you need.</strong> <code>&lt;stdint.h&gt;</code> (C99) adds three families on top of the basic types:</p>
 <ul>
-<li><strong>It conforms.</strong> A 16-bit <code>int</code> meets its minimum, and <code>short</code>, which sits between <code>char</code> and <code>int</code> and needs at least 16 bits, must be 16 bits too.</li>
-<li><strong><code>sizeof(std::uint16_t) == 1</code></strong>, one 16-bit byte.</li>
-<li><strong><code>std::uint8_t</code> doesn't exist,</strong> and <code>std::uint_least8_t</code> is the portable choice for "at least 8 bits" (16 bits wide there). Why is in the next section.</li>
+<li><strong><code>uintN_t</code>, exact width:</strong> exactly N bits with no padding bits. It is optional (C17 7.20.1.1, C++ [cstdint.syn]): it exists only if the implementation has a type of that exact width, so code using it fails to compile rather than silently getting more bits. Every mainstream ISA (x86, Arm, RISC-V) provides 8, 16, 32, and 64.</li>
+<li><strong><code>uint_leastN_t</code>, least width:</strong> the smallest type with at least N bits. It always exists for 8, 16, 32, and 64.</li>
+<li><strong><code>uint_fastN_t</code>, fastest:</strong> a type with at least N bits that the implementation considers quickest, usually the native register width, because a narrow type can cost extension instructions (see <a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>).</li>
 </ul>
-
-<h3 id="sec-stdint">Exact, Least, and Fast Types</h3>
-<p><code>&lt;stdint.h&gt;</code> (C99) adds three families of named widths on top of the basic types:</p>
+<p><strong>A machine with 16-bit bytes</strong> shows all of this at once. TI's C2000 DSPs (the C28x core) address memory only in 16-bit words, so <code>CHAR_BIT == 16</code>, and it conforms:</p>
 <ul>
-<li><strong><code>uintN_t</code>, exact width:</strong> exactly N bits with no padding bits. It is optional (C17 7.20.1.1, C++ [cstdint.syn]): it exists only if the implementation has a type of that exact width. A DSP whose smallest unit is 16 bits has no <code>uint8_t</code>, so code using it doesn't compile there, which is better than silently getting 16 bits. Every mainstream ISA (x86, Arm, RISC-V) provides 8, 16, 32, and 64.</li>
-<li><strong><code>uint_leastN_t</code>, least width:</strong> the smallest type with at least N bits. It always exists for 8, 16, 32, and 64. On the C28x, <code>uint_least8_t</code> is 16 bits.</li>
-<li><strong><code>uint_fastN_t</code>, fastest:</strong> a type with at least N bits that the implementation considers quickest, usually the native register width. A narrow type can cost extra instructions: masking or sign/zero extension after arithmetic, partial-register writes, or sub-word memory accesses.</li>
+<li><code>sizeof(int) == 1</code> and <code>sizeof(long) == 2</code>. A 16-bit <code>int</code> meets its minimum, and <code>short</code>, squeezed between <code>char</code> and <code>int</code>, must be 16 bits too.</li>
+<li><code>sizeof(std::uint16_t) == 1</code>, one 16-bit byte.</li>
+<li><code>std::uint8_t</code> doesn't exist, and <code>std::uint_least8_t</code>, 16 bits wide there, is the portable choice for "at least 8 bits".</li>
 </ul>
 <p>The ABI fixes the fast types, once, for every program on the platform, and they are not always the best choice:</p>
 <div class="tbl"><table>
@@ -645,24 +577,58 @@ static_assert(std::numeric_limits&lt;int&gt;::max() == INT_MAX);    <span class=
 <tr><td>Windows (MSVC)</td><td>8 bits</td><td>32 bits</td><td>32 bits</td></tr>
 </table></div>
 <ul>
-<li><strong>glibc's 64-bit choice can hurt.</strong> A 64-bit value is fine in a register, but an array of <code>int_fast16_t</code> takes 4 times the memory and cache of an array of <code>int16_t</code>. In a simulator's big tables, that costs far more than an occasional extension instruction saves.</li>
-<li><strong>The choice can't change later.</strong> The fast types appear in library interfaces, so changing their width would break the ABI. glibc's answer dates from early 64-bit hardware and stays.</li>
+<li><strong>glibc's 64-bit choice can hurt.</strong> An array of <code>int_fast16_t</code> takes 4 times the memory and cache of an array of <code>int16_t</code>. In a simulator's big tables, that costs far more than an occasional extension instruction saves.</li>
+<li><strong>The choice can't change later.</strong> The fast types appear in library interfaces, so changing their width would break the ABI.</li>
 <li><strong>Rule of thumb:</strong> fast types for locals and loop counters, exact types for anything stored in bulk (arrays, structs, trace records, file formats).</li>
 </ul>
 
-<h3 id="sec-tag">Pointer Tagging and uintptr_t</h3>
-<p>Heap allocations are aligned. glibc's <code>malloc</code> returns 16-byte-aligned blocks on x86-64, so the low 4 bits of every heap address are 0, and code can borrow them for flags as long as it clears them before using the pointer. Real uses:</p>
+<h3 id="sec-portable">What Breaks Between LP64 and LLP64</h3>
+<p>Code written on Linux or macOS usually assumes, without saying so, that <code>long</code> is 64 bits and as wide as a pointer. Each of these compiles cleanly on LP64 and fails on Windows x64:</p>
+<div class="tbl"><table>
+<tr><th>Pattern</th><th>What goes wrong on LLP64</th><th>Write instead</th></tr>
+<tr><td>A pointer stored in <code>long</code></td><td>Truncated to 32 bits</td><td><code>uintptr_t</code> (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>)</td></tr>
+<tr><td>A byte count summed in <code>long</code> or <code>unsigned long</code></td><td>Wraps past 4 GiB</td><td><code>size_t</code> or <code>uint64_t</code></td></tr>
+<tr><td><code>1ul &lt;&lt; 40</code></td><td><code>1ul</code> is 32 bits, so the shift is undefined</td><td><code>1ull &lt;&lt; 40</code>, or <code>UINT64_C(1) &lt;&lt; 40</code></td></tr>
+<tr><td><code>printf("%ld", n)</code> for a <code>size_t</code></td><td>Reads 32 of the 64 bits passed</td><td><code>%zu</code></td></tr>
+<tr><td>A struct with a <code>long</code> field written to a file</td><td>Different size and offsets</td><td>Exact-width fields</td></tr>
+</table></div>
+<p><strong>Literal suffixes set a minimum type, not a pointer-sized one.</strong> An integer literal's type is the first type in a list that can hold its value. The suffix picks the list, and so does the base: a hex, octal, or binary literal may also take the unsigned types.</p>
+<div class="tbl"><table>
+<tr><th>Suffix</th><th>Decimal literal</th><th>Hex, octal, or binary literal</th></tr>
+<tr><td>none (<code>1</code>)</td><td><code>int</code> → <code>long</code> → <code>long long</code></td><td><code>int</code> → <code>unsigned int</code> → <code>long</code> → <code>unsigned long</code> → <code>long long</code> → <code>unsigned long long</code></td></tr>
+<tr><td><code>u</code> (<code>1u</code>)</td><td colspan="2"><code>unsigned int</code> → <code>unsigned long</code> → <code>unsigned long long</code></td></tr>
+<tr><td><code>l</code> (<code>1l</code>)</td><td><code>long</code> → <code>long long</code></td><td><code>long</code> → <code>unsigned long</code> → <code>long long</code> → <code>unsigned long long</code></td></tr>
+<tr><td><code>ul</code> (<code>1ul</code>)</td><td colspan="2"><code>unsigned long</code> → <code>unsigned long long</code></td></tr>
+<tr><td><code>ll</code> (<code>1ll</code>)</td><td><code>long long</code></td><td><code>long long</code> → <code>unsigned long long</code></td></tr>
+<tr><td><code>ull</code> (<code>1ull</code>)</td><td colspan="2"><code>unsigned long long</code></td></tr>
+<tr><td><code>z</code> (<code>1z</code>, C++23)</td><td>the signed type that matches <code>size_t</code></td><td>that signed type → <code>size_t</code></td></tr>
+<tr><td><code>uz</code> (<code>1uz</code>, C++23)</td><td colspan="2"><code>size_t</code></td></tr>
+</table></div>
+<p>So the same value can get different types: 4294967295 in decimal doesn't fit a 32-bit <code>int</code>, so it is a <code>long</code> on LP64 and a <code>long long</code> on LLP64 and ILP32, while 0xFFFFFFFF is an <code>unsigned int</code> on all three.</p>
+<p><strong><code>printf</code> learns its arguments' types only from the format string.</strong> For <code>size_t</code> the format is <code>%zu</code> (<code>%zd</code> for the signed counterpart), which names the type rather than a width, the same idea as <code>PRIu64</code> for <code>uint64_t</code>. MSVC has supported it since Visual Studio 2015, and <code>std::format</code> and <code>std::print</code> take the type from the argument, so the problem doesn't arise there. <code>%ld</code> goes wrong differently on each data model:</p>
 <ul>
-<li><strong>LLVM's <code>PointerIntPair</code></strong> packs a small integer into a pointer's low bits.</li>
-<li><strong>V8</strong> tags every value: the low bit says whether a word is a small integer or a pointer to a heap object.</li>
-<li><strong>Garbage collectors</strong> keep mark bits there.</li>
-<li><strong>Lock-free structures</strong> swap a pointer and a flag together as one word with a single atomic compare-and-swap.</li>
+<li><strong>ILP32:</strong> <code>size_t</code> is <code>unsigned int</code>, the same width as <code>long</code>, but the types still don't match.</li>
+<li><strong>LP64:</strong> <code>size_t</code> is <code>unsigned long</code>, so the digits come out right unless bit 63 is set, which prints a negative number.</li>
+<li><strong>LLP64:</strong> the full 64-bit value is passed in an 8-byte slot, and <code>%ld</code> reads only its low 32 bits as a signed <code>long</code>. A size of 6 GiB is 0x180000000, its low half is 0x80000000, and it prints as −2147483648.</li>
 </ul>
+<p>Any mismatch between a format and its argument's type is undefined behavior, even when the widths agree, and <code>-Wformat</code> (part of <code>-Wall</code>) warns about it.</p>
+
+<h3 id="sec-tag">Pointer Tagging and uintptr_t</h3>
+<p><code>size_t</code> and <code>uintptr_t</code> answer different questions:</p>
+<ul>
+<li><strong><code>size_t</code></strong> only has to hold the size of the largest single object (more on <a href="#/c-index/sizet">What size_t Is</a>).</li>
+<li><strong><code>uintptr_t</code></strong> is the integer type tied to pointers: a <code>void *</code> converted to it and back compares equal to the original.</li>
+</ul>
+<p>On flat 32-bit and 64-bit targets the two have the same width, but nothing requires it:</p>
+<ul>
+<li><strong>16-bit x86, large memory model:</strong> a far pointer holds a 16-bit segment and a 16-bit offset, 32 bits, reaching 1 MiB as segment × 16 + offset. No single object may cross out of its 64 KiB segment, so <code>size_t</code> and <code>ptrdiff_t</code> are 16 bits while pointers are 32.</li>
+<li><strong>CHERI targets</strong> such as Arm's Morello board make a pointer a 128-bit capability: <code>uintptr_t</code> is 128 bits there, and <code>size_t</code> stays 64.</li>
+</ul>
+<p><strong>Why code puts pointers in integers.</strong> glibc's <code>malloc</code> returns 16-byte-aligned blocks on x86-64, so the low 4 bits of every heap address are 0, and code can borrow them for flags as long as it clears them before using the pointer. LLVM's <code>PointerIntPair</code> packs a small integer there, V8 marks small integers versus heap pointers with the low bit, garbage collectors keep mark bits there, and lock-free structures swap a pointer and a flag together with one compare-and-swap.</p>
 <p><strong>The bug.</strong> Storing the tagged pointer in a <code>long</code>:</p>
 <pre><code>long tag_ptr(void* p) { return reinterpret_cast&lt;long&gt;(p) | 1; }</code></pre>
 <ul>
-<li><strong>What the cast does.</strong> <code>reinterpret_cast</code> from a pointer to an integer produces a new integer that holds the address. It doesn't modify the pointer or rearrange its bits. The mapping is implementation-defined, and on flat-address targets it is the address itself.</li>
-<li><strong>The rule.</strong> A pointer converts only to an integer type large enough to hold it ([expr.reinterpret.cast]/4), so on LLP64 this line is ill-formed.</li>
+<li><strong>The rule.</strong> <code>reinterpret_cast</code> from a pointer produces an integer that holds the address (on flat-address targets, the address itself). A pointer converts only to an integer type large enough to hold it ([expr.reinterpret.cast]/4), so on LLP64 this line is ill-formed.</li>
 <li><strong>What compilers do with it on Windows x64:</strong>
 <ul>
 <li>MSVC accepts it with level-1 warning C4311 ("pointer truncation") and keeps the low 32 bits. With <code>p</code> = 0x000001A34F200040, it returns 0x4F200041, and the 0x1A3 above bit 31 is gone. The build succeeds unless warnings are errors (<code>/WX</code>).</li>
@@ -680,57 +646,47 @@ void* untag(std::uintptr_t t) { return reinterpret_cast&lt;void*&gt;(t &amp; ~st
 <ul>
 <li><strong>What it guarantees</strong> is the round trip: <code>void *</code> to <code>uintptr_t</code> and back gives the original pointer. It doesn't promise an exact size.</li>
 <li><strong>It is optional,</strong> like the exact-width types. On a platform with no suitable integer type it doesn't exist, which is a compile error, better than silent truncation.</li>
-<li><strong><code>long long</code> isn't a fix.</strong> It holds a pointer on ILP32, LP64, and LLP64 only by coincidence: it is at least 64 bits, with no tie to pointer size. It breaks on CHERI and Morello, where pointers are 128-bit capabilities, and it is signed.</li>
+<li><strong><code>long long</code> isn't a fix.</strong> It holds a pointer on ILP32, LP64, and LLP64 only by coincidence: it is at least 64 bits, with no tie to pointer size. It breaks on CHERI, and it is signed.</li>
 </ul>
-<p><strong>Untagging, step by step,</strong> on LP64 with <code>t</code> = 0x00007F3A1C200041:</p>
-<ol>
-<li><code>std::uintptr_t{1}</code> is an <code>unsigned long</code> holding 1.</li>
-<li><code>~</code> flips every bit, giving 0xFFFFFFFFFFFFFFFE.</li>
-<li><code>t &amp;</code> that mask gives 0x00007F3A1C200040.</li>
-<li><code>reinterpret_cast&lt;void*&gt;</code> turns it back into the original pointer.</li>
-</ol>
-<p>Every value is an <code>unsigned long</code>, so no conversion happens anywhere. The braces also catch a mistake: <code>std::uintptr_t{-1}</code> doesn't compile, because braced initialization rejects a narrowing conversion.</p>
-<p><strong>The mask pitfall.</strong> Shorter ways to write the mask depend on conversion rules:</p>
+<p><strong>The mask.</strong> On LP64 with <code>t</code> = 0x00007F3A1C200041, <code>~std::uintptr_t{1}</code> is 0xFFFFFFFFFFFFFFFE, and <code>t &amp;</code> it gives 0x00007F3A1C200040, the original pointer. Every value is an <code>unsigned long</code>, so no conversion happens anywhere, and the braces reject a narrowing mistake such as <code>std::uintptr_t{-1}</code>. Shorter masks depend on conversion rules:</p>
 <ul>
-<li><strong><code>t &amp; ~1u</code> is wrong.</strong> <code>1u</code> is a 32-bit <code>unsigned int</code>, so <code>~1u</code> is 0xFFFFFFFE. The usual arithmetic conversions turn it into <code>unsigned long</code> by value, which zero-extends it to 0x00000000FFFFFFFE. The result is 0x1C200040, with bits 32 to 47 wiped, and the program crashes when it uses the pointer. GCC 15 compiles it to a 32-bit <code>and eax, 4294967294</code>.</li>
+<li><strong><code>t &amp; ~1u</code> is wrong.</strong> <code>1u</code> is a 32-bit <code>unsigned int</code>, so <code>~1u</code> is 0xFFFFFFFE. The usual arithmetic conversions turn it into <code>unsigned long</code> by value, which zero-extends it to 0x00000000FFFFFFFE. The result is 0x1C200040, with bits 32 to 47 wiped, and the program crashes when it uses the pointer. GCC 15 compiles it to a single 32-bit <code>and eax, 4294967294</code>, since writing <code>eax</code> clears the upper half of <code>rax</code>.</li>
 <li><strong><code>t &amp; ~1</code> works, but only by luck.</strong> <code>~1</code> is the <code>int</code> −2. Converting it to <code>unsigned long</code> (modulo 2<sup>64</sup>) gives 0xFFFFFFFFFFFFFFFE, the same bits a sign extension would give.</li>
 <li><strong><code>~std::uintptr_t{1}</code></strong> builds the mask at the right width from the start and depends on neither rule. GCC compiles it, and <code>~1</code>, to <code>and rax, -2</code>.</li>
 </ul>
-<p>On x86-64 hardware, writing a 32-bit register such as <code>eax</code> clears the upper half of <code>rax</code>, the same rule as AArch64's <code>w</code> registers, so a zero extension from 32 bits costs nothing. That is why the <code>~1u</code> version is a single 32-bit <code>and</code>.</p>
 
-<h3 id="sec-literals">Integer Literal Suffixes</h3>
-<p>An integer literal's type is the first type in a list that can hold its value. The suffix picks the list, and so does the base: a hex, octal, or binary literal may also take the unsigned types.</p>
-<div class="tbl"><table>
-<tr><th>Suffix</th><th>Decimal literal</th><th>Hex, octal, or binary literal</th></tr>
-<tr><td>none (<code>1</code>)</td><td><code>int</code> → <code>long</code> → <code>long long</code></td><td><code>int</code> → <code>unsigned int</code> → <code>long</code> → <code>unsigned long</code> → <code>long long</code> → <code>unsigned long long</code></td></tr>
-<tr><td><code>u</code> (<code>1u</code>)</td><td colspan="2"><code>unsigned int</code> → <code>unsigned long</code> → <code>unsigned long long</code></td></tr>
-<tr><td><code>l</code> (<code>1l</code>)</td><td><code>long</code> → <code>long long</code></td><td><code>long</code> → <code>unsigned long</code> → <code>long long</code> → <code>unsigned long long</code></td></tr>
-<tr><td><code>ul</code> (<code>1ul</code>)</td><td colspan="2"><code>unsigned long</code> → <code>unsigned long long</code></td></tr>
-<tr><td><code>ll</code> (<code>1ll</code>)</td><td><code>long long</code></td><td><code>long long</code> → <code>unsigned long long</code></td></tr>
-<tr><td><code>ull</code> (<code>1ull</code>)</td><td colspan="2"><code>unsigned long long</code></td></tr>
-<tr><td><code>z</code> (<code>1z</code>, C++23)</td><td>the signed type that matches <code>size_t</code></td><td>that signed type → <code>size_t</code></td></tr>
-<tr><td><code>uz</code> (<code>1uz</code>, C++23)</td><td colspan="2"><code>size_t</code></td></tr>
-</table></div>
-<ul>
-<li><strong>A suffix sets a minimum type, not a pointer-sized one.</strong> <code>1ul</code> is 64 bits on LP64 and 32 bits on LLP64.</li>
-<li><strong>The same value can get different types.</strong> 4294967295 written in decimal doesn't fit a 32-bit <code>int</code>, so it is a <code>long</code> on LP64 and a <code>long long</code> on LLP64 and ILP32. Written as 0xFFFFFFFF, it is an <code>unsigned int</code> on all three.</li>
-<li><strong>Shifts need the wide type up front.</strong> <code>1 &lt;&lt; 40</code> is undefined, because <code>1</code> is a 32-bit <code>int</code>. <code>1ull &lt;&lt; 40</code> is defined everywhere. For a mask that has to match pointer width, build it from the type, as in <code>~std::uintptr_t{1}</code> above, rather than from a suffix.</li>
-</ul>
+<p class="refs">References: ISO/IEC 9899:2018 (C17), sections 5.2.4.2.1 (sizes of integer types), 6.2.5 (types), 6.3.1.1 (integer promotions), 6.5.3.4 (<code>sizeof</code>), 6.7.2.1 (bit-fields), 7.19 (<code>&lt;stddef.h&gt;</code>), 7.20 (<code>&lt;stdint.h&gt;</code>), and 7.21.6.1 (<code>fprintf</code>) · ISO/IEC 14882:2020 (C++20), [basic.fundamental], [conv.rank], [conv.prom], [expr.sizeof], [expr.reinterpret.cast], [class.bit], [numeric.limits], and [cstdint.syn] · ISO/IEC 14882:2024 (C++23), [lex.icon] (integer literal types) · ISO/IEC 9899:2024 (C23), the <code>&lt;limits.h&gt;</code> width macros · Microsoft Learn, <code>BITMAPINFOHEADER</code> structure, compiler warning C4311, "Abstract Data Models" (64-bit Windows), and "Integer conversions" and "Bitwise shift operators" (Microsoft-specific behavior) · R. Watson et al., <em>CHERI C/C++ Programming Guide</em> (UCAM-CL-TR-947) · H. J. Lu et al., <em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em>, fundamental types · Texas Instruments, <em>TMS320C28x Optimizing C/C++ Compiler User's Guide</em> (SPRU514), data types · glibc and musl <code>stdint.h</code> · MSVC 19 latest, Clang 21.1, and GCC 15.2 behavior on the <code>tag_ptr</code> and mask examples checked on Compiler Explorer · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., Appendix A (operand types and sizes)</p>
+`,
+  practice: {
+    guided: [
+      {
+        q: `<p>A cache model declares its partial-tag array with the wrong type. How much memory does the array take, and how many host cache lines does one set lookup touch, before and after the fix?</p><p>Given:</p><ul><li>Modeled cache: the L3 of one AMD Zen 4 CCD, 32 MiB, 16-way set-associative, 64 B lines</li><li>One partial tag stored per modeled line, in an array ordered by set, with a set's 16 tags next to each other</li><li>The tags fit in 16 bits</li><li>Before the fix, each tag is an <code>int_fast16_t</code>. After the fix, each is a <code>uint16_t</code>.</li><li>Host: Linux on x86-64 with glibc, 64 B cache lines, 1 MiB L2 per core</li><li>The tag array starts on a 64 B boundary</li><li>A lookup reads all 16 tags of one set</li></ul>`,
+        a: `<ol class="steps"><li><strong>Number of tags.</strong> There is one tag per modeled line, so count the lines in 32 MiB.<div class="math chain"><span>\\(\\displaystyle L = 32\\ \\text{MiB} \\times \\frac{1{,}048{,}576\\ \\text{B}}{1\\ \\text{MiB}} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = 524{,}288\\ \\text{lines} \\)</span></div></li><li><strong>Width of each type.</strong> <code>int_fast16_t</code> is <code>long</code> on any 64-bit glibc target, 8 B. <code>uint16_t</code> is exactly 2 B.</li><li><strong>Footprint before.</strong> Multiply the tag count by 8 B per tag.<div class="math chain"><span>\\(\\displaystyle F_{\\text{fast}} = 524{,}288\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 4{,}194{,}304\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{4}\\ \\textbf{MiB} \\)</span></div></li><li><strong>Footprint after.</strong> The same count at 2 B per tag.<div class="math chain"><span>\\(\\displaystyle F_{16} = 524{,}288\\ \\text{tags} \\times \\frac{2\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 1{,}048{,}576\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{1}\\ \\textbf{MiB} \\)</span></div></li><li><strong>Bytes per lookup.</strong> A lookup reads one set's 16 tags, which sit next to each other.<div class="math chain"><span>\\(\\displaystyle B_{\\text{fast}} = 16\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 128\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle B_{16} = 16\\ \\text{tags} \\times \\frac{2\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 32\\ \\text{B} \\)</span></div></li><li><strong>Host lines per lookup.</strong> Before the fix, each set starts at a multiple of 128 B, so it covers exactly two aligned 64 B lines.<div class="math chain"><span>\\(\\displaystyle N_{\\text{fast}} = 128\\ \\text{B} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{2}\\ \\textbf{lines} \\)</span></div>After the fix, each set starts at a multiple of 32 B, and 32 B divides 64 B, so a set never straddles a line boundary: <strong>1 line</strong>, half of it used.</li><li><strong>What it shows.</strong> The fix cuts the array from 4 times the host's 1 MiB L2 to the size of that L2, and halves the lines each lookup touches. The 8 B type made no single operation faster, because the tag compare is one instruction either way, but it multiplied the data the model drags through the host's caches by 4.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>A checkpointing tool for a full-system simulator reports a different checkpoint size on Windows than on Linux. What does the Windows build print, why, and what would it print if the accumulator were a signed <code>long</code>? Give the fix.</p><p>Given:</p><ul><li>Code:<pre><code>unsigned long footprint = 0;
+for (size_t r = 0; r &lt; nregions; r++)
+    footprint += regions[r].size;          <span class="cm">// size is a size_t</span>
+printf("checkpoint: %lu MiB\\n", footprint &gt;&gt; 20);</code></pre></li><li>Regions, summed in this order:<ul><li>Simulated DRAM, bank 0: 4 GiB</li><li>Simulated DRAM, bank 1: 2 GiB</li><li>Device and microarchitectural state: 512 MiB</li></ul></li><li>Linux build: GCC on x86-64 (LP64), prints <code>checkpoint: 6656 MiB</code></li><li>Windows build: MSVC for x64 (LLP64)</li><li>MSVC documents that converting an out-of-range value to a signed integer type keeps the low bits (wraps modulo 2<sup>N</sup>), and that <code>&gt;&gt;</code> on a negative signed value shifts in copies of the sign bit</li></ul>`,
+        a: `<ol class="steps"><li><strong>Where the types differ.</strong> On LLP64, <code>unsigned long</code> is 32 bits while <code>size_t</code> is 64. Each <code>footprint += size</code> converts <code>footprint</code> to <code>size_t</code>, adds in 64 bits, then converts the sum back to a 32-bit <code>unsigned long</code>, which keeps it modulo 2<sup>32</sup>. The format <code>%lu</code> matches <code>unsigned long</code> on both platforms, so <code>printf</code> is not the bug.</li><li><strong>Total footprint.</strong> The true sum, as Linux computes it in a 64-bit <code>unsigned long</code>:<div class="math chain"><span>\\(\\displaystyle S = 4\\ \\text{GiB} + 2\\ \\text{GiB} + 512\\ \\text{MiB} \\times \\frac{1\\ \\text{GiB}}{1024\\ \\text{MiB}} \\)</span><span>\\(\\displaystyle = 6.5\\ \\text{GiB} \\times \\frac{1{,}073{,}741{,}824\\ \\text{B}}{1\\ \\text{GiB}} \\)</span><span>\\(\\displaystyle = 6{,}979{,}321{,}856\\ \\text{B} \\)</span></div></li><li><strong>What survives on Windows.</strong> Reducing modulo 2<sup>32</sup> after every add gives the same result as reducing the total once, so the first region (exactly 2<sup>32</sup> B) disappears entirely.<div class="math chain"><span>\\(\\displaystyle S_{32} = 6{,}979{,}321{,}856\\ \\text{B} \\bmod 4{,}294{,}967{,}296\\ \\text{B} \\)</span><span>\\(\\displaystyle = 2{,}684{,}354{,}560\\ \\text{B} \\)</span></div></li><li><strong>Printed value.</strong> Shifting right by 20 divides by 1,048,576 B/MiB.<div class="math chain"><span>\\(\\displaystyle P = 2{,}684{,}354{,}560\\ \\text{B} \\times \\frac{1\\ \\text{MiB}}{1{,}048{,}576\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{2560}\\ \\textbf{MiB} \\)</span></div>The Windows build prints <code>checkpoint: 2560 MiB</code>, the bank 1 and state regions only.</li><li><strong>With a signed <code>long</code>.</strong> The 64-bit sums are the same, but each is converted to a 32-bit signed type, which MSVC wraps. The low 32 bits end as 2,684,354,560, above 2<sup>31</sup> − 1, so they read as a negative number.<div class="math chain"><span>\\(\\displaystyle S_{\\text{signed}} = 2{,}684{,}354{,}560\\ \\text{B} - 4{,}294{,}967{,}296\\ \\text{B} \\)</span><span>\\(\\displaystyle = -1{,}610{,}612{,}736\\ \\text{B} \\)</span></div>MSVC's arithmetic shift keeps the sign, and the value is a whole number of MiB, so the shift divides exactly.<div class="math chain"><span>\\(\\displaystyle P_{\\text{signed}} = -1{,}610{,}612{,}736\\ \\text{B} \\times \\frac{1\\ \\text{MiB}}{1{,}048{,}576\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{-1536}\\ \\textbf{MiB} \\)</span></div>With <code>%ld</code> it prints <code>checkpoint: -1536 MiB</code>. On Linux the signed version still prints 6656 MiB, because a 64-bit <code>long</code> holds the sum.</li><li><strong>The fix.</strong> Accumulate in the type of what is being summed, <code>size_t footprint</code>, and print with <code>%zu</code>. Use <code>uint64_t</code> with <code>PRIu64</code> instead if the total must hold even on a 32-bit build, where <code>size_t</code> is 32 bits but a checkpoint file can still pass 4 GiB.</li></ol>`
+      }
+    ]
+  }
+},
 
-<h3 id="sec-printf">Printing size_t with printf</h3>
-<p><code>printf</code> learns its arguments' types only from the format string, so the format has to name each type exactly. For <code>size_t</code> that is <code>%zu</code>: <code>z</code> for <code>size_t</code>, <code>u</code> for unsigned. <code>%zd</code> is for the signed counterpart.</p>
-<ul>
-<li><strong>It is right on every data model,</strong> because <code>z</code> names the type rather than a width, the same idea as <code>PRIu64</code> from <code>&lt;cinttypes&gt;</code> for <code>uint64_t</code>.</li>
-<li><strong>MSVC has supported it since Visual Studio 2015.</strong></li>
-<li><strong><code>std::format</code> and <code>std::print</code></strong> (C++20 and C++23) take the type from the argument itself, so the problem doesn't arise there.</li>
-</ul>
-<p>Printing a <code>size_t</code> with <code>%ld</code> instead goes wrong differently on each data model:</p>
-<ul>
-<li><strong>ILP32:</strong> <code>size_t</code> is <code>unsigned int</code>, the same width as <code>long</code>, but the types still don't match.</li>
-<li><strong>LP64:</strong> <code>size_t</code> is <code>unsigned long</code>, so the digits come out right unless bit 63 is set, which prints a negative number.</li>
-<li><strong>LLP64:</strong> <code>size_t</code> is 64 bits and <code>long</code> 32. <code>printf</code> is variadic, so the full 64-bit value is passed, in an 8-byte slot, and <code>%ld</code> reads only its low 32 bits as a signed <code>long</code>. A size of 6 GiB is 0x180000000, its low half is 0x80000000, and it prints as −2147483648.</li>
-</ul>
-<p>Any mismatch between a format and its argument's type is undefined behavior, even when the widths agree, and <code>-Wformat</code> (part of <code>-Wall</code>) warns about it. The other wrong choices fail too: <code>%lu</code> truncates the same way on LLP64, and <code>%llu</code> on ILP32 reads 64 bits where only 32 were passed.</p>
+{
+  id: "c-extend",
+  region: "clang",
+  title: "Narrow Integer Types in 64-Bit Registers",
+  sections: [
+    { id: "extend", label: "Why Narrow Values Need Extension" },
+    { id: "example", label: "Worked Example: A uint16_t Loop on AArch64" },
+    { id: "ref", label: "Extension Instructions on AArch64" }
+  ],
+  body: `
+<p>A <code>uint16_t</code> keeps its exact size and range in memory, but a 64-bit core has no 16-bit arithmetic to run it on. In a register it lives in the low bits of a wider one, and the compiler has to keep the bits above it clean. This page covers why that takes extension instructions, walks through a 16-bit loop on AArch64, and lists the extension instructions and where they appear. Why C has narrow types at all, and which widths each platform picks, is on <a href="#/c-widths">C and C++ Integer Widths and Data Models</a>. The same story for array indices on x86-64 is on <a href="#/c-index">size_t, Index Types, and Loop Codegen</a>.</p>
 
 <h3 id="sec-extend">Why Narrow Values Need Extension</h3>
 <p>Registers are wider than the narrow type. After arithmetic, the bits above the narrow width can hold a value that the narrow type isn't allowed to have. Before the value is used as a full-width number (compared, used as an index, divided), those upper bits must be made consistent:</p>
@@ -823,25 +779,14 @@ sum:
 <li><strong>Match the extension to the width.</strong> For a 16-bit value, use <code>uxth</code>, not <code>uxtw</code>: <code>uxtw</code> starts from bit 31, so it would keep whatever sits in bits 16 to 31.</li>
 <li><strong>Plain <code>char</code> is implementation-defined.</strong> It is unsigned on AArch64 Linux, and signed on Apple platforms and on x86. So for <code>int f(char c) { return c; }</code>, a compiler for AArch64 Linux zero-extends with <code>uxtb</code> (printed as <code>and w0, w0, #0xff</code>), while on Apple platforms the value would need <code>sxtb</code>. Write <code>signed char</code>, <code>unsigned char</code>, <code>int8_t</code>, or <code>uint8_t</code> when the sign matters.</li>
 </ul>
-<h3 id="sec-pitfalls">Common Pitfalls</h3>
-<ul>
-<li><strong>The size and range orderings are different guarantees.</strong> Only the range rule promises that every <code>int</code> value fits in a <code>long</code>, and it compares value bits with the sign bit included (<code>digits + is_signed</code>), not <code>sizeof</code>.</li>
-<li><strong>Padding bits can't hold part of a value,</strong> so a larger <code>sizeof</code> doesn't mean a wider range.</li>
-<li><strong><code>std::numeric_limits&lt;T&gt;</code> isn't a value.</strong> Read <code>::digits</code> from it, and add 1 for the sign bit of a signed type.</li>
-<li><strong>The ISA doesn't define C or C++ type sizes. The ABI does</strong> (see <a href="#/isa-defines/abi">ISA vs. ABI</a>).</li>
-<li><strong>A 16-bit <code>unsigned short</code> may promote to <code>int</code> or to <code>unsigned int</code>,</strong> depending on the width of <code>int</code>.</li>
-<li><strong><code>long</code> can't hold a pointer on LLP64, and <code>long long</code> holds one only by coincidence.</strong> Use <code>uintptr_t</code>, and build masks for it as <code>~std::uintptr_t{1}</code>, not <code>~1u</code>.</li>
-<li><strong><code>size_t</code> isn't defined as pointer-sized.</strong> It only has to cover the largest object.</li>
-<li><strong>Print <code>size_t</code> with <code>%zu</code>,</strong> not <code>%ld</code> or <code>%lu</code>, which break on LLP64.</li>
-</ul>
 
-<p class="refs">References: ISO/IEC 9899:2018 (C17), sections 5.2.4.2.1 (sizes of integer types), 6.2.5 (types), 6.3.1.1 (integer promotions), 6.5.3.4 (<code>sizeof</code>), 6.7.2.1 (bit-fields), 7.19 (<code>&lt;stddef.h&gt;</code>), 7.20 (<code>&lt;stdint.h&gt;</code>), and 7.21.6.1 (<code>fprintf</code>) · ISO/IEC 14882:2020 (C++20), [basic.fundamental], [conv.rank], [conv.prom], [expr.sizeof], [expr.reinterpret.cast], [class.bit], [numeric.limits], and [cstdint.syn] · ISO/IEC 14882:2024 (C++23), [lex.icon] (integer literal types) · Microsoft Learn, <code>BITMAPINFOHEADER</code> structure, compiler warning C4311, and "Abstract Data Models" (64-bit Windows) · R. Watson et al., <em>CHERI C/C++ Programming Guide</em> (UCAM-CL-TR-947) · MSVC 19 latest, Clang 21.1, and GCC 15.2 behavior on the <code>tag_ptr</code> and mask examples checked on Compiler Explorer · ISO/IEC 9899:2024 (C23), the <code>&lt;limits.h&gt;</code> width macros · H. J. Lu et al., <em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em>, fundamental types · Texas Instruments, <em>TMS320C28x Optimizing C/C++ Compiler User's Guide</em> (SPRU514), data types ·Arm, <em>Arm Architecture Reference Manual for A-profile Architecture</em>, the UBFM, SBFM, and LDR (register) instruction descriptions · Arm, <em>Procedure Call Standard for the Arm 64-bit Architecture (AAPCS64)</em>, parameter passing · Apple, "Writing ARM64 Code for Apple Platforms" · glibc and musl <code>stdint.h</code> · GCC 15.2 and Clang 21.1 <code>-O2</code> output checked on Compiler Explorer · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., Appendix A (operand types and sizes)</p>
+<p class="refs">References: ISO/IEC 9899:2018 (C17), sections 6.3.1.1 (integer promotions) and 6.3.1.3 (signed and unsigned integers) · Arm, <em>Arm Architecture Reference Manual for A-profile Architecture</em>, the UBFM, SBFM, ADD (extended register), and LDR (register) instruction descriptions · Arm, <em>Procedure Call Standard for the Arm 64-bit Architecture (AAPCS64)</em>, parameter passing · Apple, "Writing ARM64 Code for Apple Platforms" · glibc, musl, and Apple <code>stdint.h</code> · GCC 15.2 and Clang 21.1 <code>-O2</code> output checked on Compiler Explorer · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., Appendix A (operand types and sizes)</p>
 `,
   practice: {
     guided: [
       {
-        q: `<p>A cache model declares its partial-tag array with the wrong type. How much memory does the array take, and how many host cache lines does one set lookup touch, before and after the fix?</p><p>Given:</p><ul><li>Modeled cache: the L3 of one AMD Zen 4 CCD, 32 MiB, 16-way set-associative, 64 B lines</li><li>One partial tag stored per modeled line, in an array ordered by set, with a set's 16 tags next to each other</li><li>The tags fit in 16 bits</li><li>Before the fix, each tag is an <code>int_fast16_t</code>. After the fix, each is a <code>uint16_t</code>.</li><li>Host: Linux on x86-64 with glibc, 64 B cache lines, 1 MiB L2 per core</li><li>The tag array starts on a 64 B boundary</li><li>A lookup reads all 16 tags of one set</li></ul>`,
-        a: `<ol class="steps"><li><strong>Number of tags.</strong> There is one tag per modeled line, so count the lines in 32 MiB.<div class="math chain"><span>\\(\\displaystyle L = 32\\ \\text{MiB} \\times \\frac{1{,}048{,}576\\ \\text{B}}{1\\ \\text{MiB}} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = 524{,}288\\ \\text{lines} \\)</span></div></li><li><strong>Width of each type.</strong> <code>int_fast16_t</code> is <code>long</code> on any 64-bit glibc target, 8 B. <code>uint16_t</code> is exactly 2 B.</li><li><strong>Footprint before.</strong> Multiply the tag count by 8 B per tag.<div class="math chain"><span>\\(\\displaystyle F_{\\text{fast}} = 524{,}288\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 4{,}194{,}304\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{4}\\ \\textbf{MiB} \\)</span></div></li><li><strong>Footprint after.</strong> The same count at 2 B per tag.<div class="math chain"><span>\\(\\displaystyle F_{16} = 524{,}288\\ \\text{tags} \\times \\frac{2\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 1{,}048{,}576\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{1}\\ \\textbf{MiB} \\)</span></div></li><li><strong>Bytes per lookup.</strong> A lookup reads one set's 16 tags, which sit next to each other.<div class="math chain"><span>\\(\\displaystyle B_{\\text{fast}} = 16\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 128\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle B_{16} = 16\\ \\text{tags} \\times \\frac{2\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 32\\ \\text{B} \\)</span></div></li><li><strong>Host lines per lookup.</strong> Before the fix, each set starts at a multiple of 128 B, so it covers exactly two aligned 64 B lines.<div class="math chain"><span>\\(\\displaystyle N_{\\text{fast}} = 128\\ \\text{B} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{2}\\ \\textbf{lines} \\)</span></div>After the fix, each set starts at a multiple of 32 B, and 32 B divides 64 B, so a set never straddles a line boundary: <strong>1 line</strong>, half of it used.</li><li><strong>What it shows.</strong> The fix cuts the array from 4 times the host's 1 MiB L2 to the size of that L2, and halves the lines each lookup touches. The 8 B type made no single operation faster, because the tag compare is one instruction either way, but it multiplied the data the model drags through the host's caches by 4.</li></ol>`
+        q: `<p>A trace replayer adds a 16-bit displacement to a base address. Which address does the compiled code produce, and which addresses would the wrong extension give?</p><p>Given:</p><ul><li>Source: <code>uint64_t ea(uint64_t base, int16_t disp) { return base + disp; }</code></li><li>Clang 21 at <code>-O2</code> for <code>aarch64-linux-gnu</code>: <code>add x0, x0, w1, sxth</code> then <code>ret</code></li><li>On entry, <code>x0</code> = 0x0000AAAAE3C41F40 (a heap address)</li><li>On entry, <code>w1</code> = 0x1234FF80. AAPCS64 leaves bits 16 to 31 of a 16-bit argument unspecified, and the caller, a hand-written assembly routine, left 0x1234 there.</li><li>Compare two variants: the same source with <code>uint16_t disp</code> (compiled as <code>add x0, x0, w1, uxth</code>), and a hand-written version that uses <code>add x0, x0, w1, sxtw</code></li></ul>`,
+        a: `<ol class="steps"><li><strong>What the operand modifier reads.</strong> <code>sxth</code> takes only bits 0 to 15 of <code>w1</code> and ignores the rest, which is why the callee can tolerate whatever the caller left in bits 16 to 31.<div class="math chain"><span>\\(\\displaystyle h = \\texttt{0x1234FF80} \\mathbin{\\&amp;} \\texttt{0xFFFF} \\)</span><span>\\(\\displaystyle = \\texttt{0xFF80} \\)</span></div></li><li><strong>Sign-extend the halfword.</strong> Bit 15 of 0xFF80 is 1, so the value is negative: subtract 2<sup>16</sup> from its unsigned reading.<div class="math chain"><span>\\(\\displaystyle d_{\\text{s}} = 65{,}408\\ \\text{B} - 65{,}536\\ \\text{B} \\)</span><span>\\(\\displaystyle = -128\\ \\text{B} \\)</span></div></li><li><strong>The address.</strong> Add the extended displacement to the 64-bit base.<div class="math chain"><span>\\(\\displaystyle A_{\\text{sxth}} = \\texttt{0x0000AAAAE3C41F40} - 128\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{\\texttt{0x0000AAAAE3C41EC0}} \\)</span></div>This is what C asks for: an <code>int16_t</code> of −128 added to the base.</li><li><strong>Variant with <code>uint16_t</code>.</strong> <code>uxth</code> reads the same 16 bits but fills the upper bits with zeros, so 0xFF80 means +65,408 B.<div class="math chain"><span>\\(\\displaystyle A_{\\text{uxth}} = \\texttt{0x0000AAAAE3C41F40} + 65{,}408\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{\\texttt{0x0000AAAAE3C51EC0}} \\)</span></div>That is correct for a <code>uint16_t</code> source, but replaying a trace that stored −128 B as a <code>uint16_t</code> lands 64 KiB too high.</li><li><strong>Variant with <code>sxtw</code>.</strong> <code>sxtw</code> reads all 32 bits of <code>w1</code>, including the caller's leftover 0x1234. Bit 31 is 0, so the word is positive.<div class="math chain"><span>\\(\\displaystyle d_{\\text{w}} = \\texttt{0x1234FF80} \\)</span><span>\\(\\displaystyle = 305{,}463{,}168\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle A_{\\text{sxtw}} = \\texttt{0x0000AAAAE3C41F40} + 305{,}463{,}168\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{\\texttt{0x0000AAAAF5F91EC0}} \\)</span></div>About 291 MiB past the base, in whatever happens to be mapped there.</li><li><strong>What it shows.</strong> The extension has to match both the width and the signedness of the C type. A wider extension than the type picks up bits the ABI never promised, and the wrong signedness turns a small backward step into a jump of nearly 64 KiB forward.</li></ol>`
       }
     ],
     interview: [
@@ -893,7 +838,7 @@ b.ne  .LBB1_3</code></pre></li><li>Host: AWS Graviton4 (Arm Neoverse V2) at 2.8 
     { id: "check", label: "Checking What the Compiler Did" }
   ],
   body: `
-<p>An array index looks like a plain integer, but on a 64-bit machine it ends up inside 64-bit address arithmetic, and the index's type decides how much work the compiler must do to get it there. This page covers <code>size_t</code>, the overflow rules that drive the difference, and what <code>int</code>, <code>unsigned</code>, and <code>size_t</code> indices compile to on x86-64. The same story for narrow types on AArch64 is on <a href="#/c-widths">C and C++ Integer Widths and Register Extension on AArch64</a>.</p>
+<p>An array index looks like a plain integer, but on a 64-bit machine it ends up inside 64-bit address arithmetic, and the index's type decides how much work the compiler must do to get it there. This page covers <code>size_t</code>, the overflow rules that drive the difference, and what <code>int</code>, <code>unsigned</code>, and <code>size_t</code> indices compile to on x86-64. The same story for narrow types on AArch64 is on <a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>.</p>
 
 <h3 id="sec-sizet">What size_t Is</h3>
 <p><code>size_t</code> is a <code>typedef</code>, not a new type: a name for whichever unsigned integer type can hold the size of any object. It is the result type of <code>sizeof</code>, and it is what <code>malloc</code>, <code>strlen</code>, <code>memcpy</code>, and <code>std::vector::size()</code> take or return.</p>
