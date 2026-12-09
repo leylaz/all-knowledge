@@ -499,7 +499,8 @@ section({
 <text x="20" y="684" style="fill:var(--muted);font-size:11px">that picks the winner’s data i picks its cover bit and data valid bit. The unknown i bits are ORed across</text>
 <text x="20" y="700" style="fill:var(--muted);font-size:11px">entries into one bit saying the load went past a store whose address isn’t known yet.</text>
 </svg></div>
-<p><strong>The per-entry logic as Boolean equations.</strong> These are the top half of the diagram, one copy per SQ entry i and per load port. A<sub>L</sub>[k] is bit k of the load's address and A<sub>i</sub>[k] is bit k of SQ entry i's address. M<sub>L</sub>[b] and M<sub>i</sub>[b] are bit b of their byte masks. The operators:</p>
+<details class="ex"><summary>The per-entry logic as Boolean equations</summary>
+<p>These are the top half of the diagram, one copy per SQ entry i and per load port. A<sub>L</sub>[k] is bit k of the load's address and A<sub>i</sub>[k] is bit k of SQ entry i's address. M<sub>L</sub>[b] and M<sub>i</sub>[b] are bit b of their byte masks. The operators:</p>
 <ul>
 <li>\\(\\land\\) is AND, \\(\\lor\\) is OR, and \\(\\lnot\\) is NOT.</li>
 <li>\\(\\oplus\\) is XOR, so \\(\\lnot(x \\oplus y)\\) is the XNOR, 1 when the two bits are equal.</li>
@@ -525,6 +526,7 @@ It isn't ANDed with match<sub>i</sub>. Only the winner's cover bit is used, and 
 <li><strong>Unknown.</strong> The AND with a bubble on address valid: an older store whose address isn't known yet.
 <div class="math">\\[ \\text{unknown}_i = \\text{age}_i \\land \\lnot\\,\\text{addr_valid}_i \\]</div></li>
 </ul>
+</details>
 <h3 id="sec-physical-addresses">Virtual and Physical Addresses</h3>
 <p>The early compare can use the virtual address's page-offset bits because they are the same in the physical address. The final check has to compare the physical page. Comparing virtual addresses alone goes wrong in two ways:</p>
 <ul>
