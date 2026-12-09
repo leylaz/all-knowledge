@@ -206,7 +206,8 @@ section({
 <li><strong>Full hit.</strong> The youngest matching store writes every byte the load reads. The SQ forwards them: it shifts the store's data into place and hands the load its bytes at about L1-hit latency, without touching the cache. The next part walks through how.</li>
 </ul>
 <h4>Forwarding a Full Hit</h4>
-<p>In the search figure, SQ 4 is a full hit for the load <code>mov ecx, [rsi]</code> at 0x2B4C151C. Forwarding turns SQ 4's 8 data bytes into the load's 4 in three moves: shift, select, and extend.</p>
+<p>Forwarding turns a store's 8 data bytes into the load's bytes in three moves: shift, select, and extend.</p>
+<p>In the search figure, SQ 4 is a full hit for the load <code>mov ecx, [rsi]</code> at 0x2B4C151C, and it starts at byte 0 of its chunk.</p>
 <div class="tbl"><svg viewBox="0 0 680 330" role="img" aria-label="SQ 4 forwarding to the load mov ecx, [rsi] at 0x2B4C151C. Lanes are drawn with lane 7 on the left, as the value is written. SQ 4's data, 0x00000007_0000002A, holds 0x2A in lane 0, 0x07 in lane 4, and 0x00 in the other lanes. The load reads chunk bytes 4 to 7, which sit in lanes 4 to 7. The data shifts right by 8 bits per byte times (4 minus 0) bytes, 32 bits, so lanes 4 to 7 move to lanes 0 to 3, lanes 0 to 3 shift out, and zeros fill lanes 4 to 7, giving 0x00000000_00000007. The load size, 4 bytes, selects the low 4 lanes, 0x00000007. mov ecx, [rsi] zero-extends it into rcx and movsxd rcx, dword [rsi] would sign-extend it. Bit 31 is 0, so both give 0x00000000_00000007." style="width:100%;min-width:600px;max-width:680px;display:block;font-family:var(--sans)">
 <defs><marker id="arrFH" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker></defs>
 <text x="20" y="20" style="fill:var(--muted);font-size:12px;font-weight:600">Full hit: SQ 4 forwards to mov ecx, [rsi] (load off[2:0] = 4, store off[2:0] = 0)</text>
@@ -260,14 +261,84 @@ section({
 <g style="font-size:11px"><text x="200" y="250" style="fill:var(--ink);font-family:var(--mono)">mov ecx, [rsi]</text><text x="368" y="250" style="fill:var(--ink)">zero-extend → rcx = <tspan style="font-family:var(--mono)">0x00000000_00000007</tspan></text><text x="200" y="268" style="fill:var(--ink);font-family:var(--mono)">movsxd rcx, dword [rsi]</text><text x="368" y="268" style="fill:var(--ink)">sign-extend → rcx = <tspan style="font-family:var(--mono)">0x00000000_00000007</tspan></text></g>
 <g style="fill:var(--muted);font-size:11px"><text x="20" y="298">Lane i holds byte i of the data. Highlighted lanes hold the load's bytes. Lanes 3–0 (0x2A and three 0x00)</text><text x="20" y="314">shift out the bottom. Bit 31 of the selected value is 0, so both extensions give the same rcx.</text></g>
 </svg></div>
-<p><strong>Lanes.</strong> The 64-bit data field is 8 byte <strong>lanes</strong>, and lane i holds byte i of the data. SQ 4 keeps its data as it sat in rax, little-endian, with its first byte in lane 0: lane 0 holds 0x2A, lane 4 holds 0x07, and the rest hold 0x00. SQ 4 starts at byte 0 of its chunk (store off[2:0] = 0), so here lane i also holds chunk byte i.</p>
-<p><strong>Offsets.</strong> The load at offset 0x51C sits at byte 4 of the chunk (load off[2:0] = 4) and reads 4 bytes, chunk bytes 4–7. Within the store's data, the load's first byte is in lane ld_off − st_off = 4 − 0 = 4, so the load wants lanes 4–7.</p>
-<p><strong>Shift.</strong> The load's bytes have to end up in lanes 0–3, where the register's low bytes come from. So the data shifts right by the offset difference, 8 bits per lane:</p>
+<p>A store that starts mid-chunk: <code>mov [rbx], eax</code> writes 0xBEEF1234 to 0x2B4C151C, and a 2-byte load reads 0x2B4C151E.</p>
+<div class="tbl"><svg viewBox="0 0 680 346" role="img" aria-label="A 4-byte store, mov [rbx], eax with eax = 0xBEEF1234 at 0x2B4C151C (store off[2:0] = 4), forwarding to a 2-byte load from 0x2B4C151E (load off[2:0] = 6). Lanes are drawn with lane 7 on the left, as the value is written. The store's data holds 0x34 in lane 0, 0x12 in lane 1, 0xEF in lane 2, and 0xBE in lane 3, and lanes 4 to 7 are unused. Lane i holds chunk byte i plus 4. The load reads chunk bytes 6 and 7, which sit in lanes 2 and 3. The data shifts right by 8 bits per byte times (6 minus 4) bytes, 16 bits, so lanes 2 and 3 move to lanes 0 and 1, lanes 0 and 1 shift out, the unused lanes land in lanes 2 to 5, and zeros fill lanes 6 and 7. The load size, 2 bytes, selects the low 2 lanes, 0xBEEF. movzx ecx, word [rsi] zero-extends it, giving rcx = 0x00000000_0000BEEF, and movsx rcx, word [rsi] sign-extends it, giving 0xFFFFFFFF_FFFFBEEF. Bit 15 is 1, so the two differ." style="width:100%;min-width:600px;max-width:680px;display:block;font-family:var(--sans)">
+<defs><marker id="arrFH2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker></defs>
+<text x="20" y="20" style="fill:var(--muted);font-size:12px;font-weight:600">Full hit: a 4-byte store forwards to a 2-byte load (load off[2:0] = 6, store off[2:0] = 4)</text>
+<text x="20" y="50" style="fill:var(--muted);font-size:10px">lane</text>
+<g style="fill:var(--muted);font-size:10px" text-anchor="middle"><text x="226" y="50">7</text><text x="282" y="50">6</text><text x="338" y="50">5</text><text x="394" y="50">4</text><text x="450" y="50">3</text><text x="506" y="50">2</text><text x="562" y="50">1</text><text x="618" y="50">0</text></g>
+<text x="20" y="70" style="fill:var(--ink);font-size:11px;font-weight:600">store data</text><text x="20" y="84" style="fill:var(--muted);font-size:10px;font-family:var(--mono)">eax = 0xBEEF1234</text>
+<rect x="200" y="58" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="256" y="58" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="312" y="58" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="368" y="58" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="424" y="58" width="52" height="30" rx="2" style="fill:var(--trace);stroke:var(--trace);stroke-width:1"/>
+<rect x="480" y="58" width="52" height="30" rx="2" style="fill:var(--trace);stroke:var(--trace);stroke-width:1"/>
+<rect x="536" y="58" width="52" height="30" rx="2" style="fill:var(--surface);stroke:var(--muted);stroke-width:1"/>
+<rect x="592" y="58" width="52" height="30" rx="2" style="fill:var(--surface);stroke:var(--muted);stroke-width:1"/>
+<g style="font-size:12px;font-family:var(--mono)" text-anchor="middle">
+<text x="226" y="77" style="fill:var(--muted)">–</text>
+<text x="282" y="77" style="fill:var(--muted)">–</text>
+<text x="338" y="77" style="fill:var(--muted)">–</text>
+<text x="394" y="77" style="fill:var(--muted)">–</text>
+<text x="450" y="77" style="fill:var(--surface)">BE</text>
+<text x="506" y="77" style="fill:var(--surface)">EF</text>
+<text x="562" y="77" style="fill:var(--ink)">12</text>
+<text x="618" y="77" style="fill:var(--ink)">34</text>
+</g>
+<g style="stroke:var(--muted);stroke-width:1.2;fill:none"><path d="M450,92 L562,144" marker-end="url(#arrFH2)"/><path d="M506,92 L618,144" marker-end="url(#arrFH2)"/></g>
+<text x="20" y="108" style="fill:var(--ink);font-size:11px;font-weight:600">shift right</text><text x="20" y="122" style="fill:var(--muted);font-size:10px">8 bits/byte × (6 − 4) bytes</text><text x="20" y="136" style="fill:var(--muted);font-size:10px">= 16 bits</text>
+<text x="20" y="160" style="fill:var(--ink);font-size:11px;font-weight:600">after the shift</text><text x="20" y="174" style="fill:var(--muted);font-size:10px;font-family:var(--mono)">lanes 1–0 = 0xBEEF</text>
+<rect x="200" y="148" width="52" height="30" rx="2" style="fill:var(--surface);stroke:var(--muted);stroke-width:1"/>
+<rect x="256" y="148" width="52" height="30" rx="2" style="fill:var(--surface);stroke:var(--muted);stroke-width:1"/>
+<rect x="312" y="148" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="368" y="148" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="424" y="148" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="480" y="148" width="52" height="30" rx="2" style="fill:var(--rule);stroke:var(--rule);stroke-width:1"/>
+<rect x="536" y="148" width="52" height="30" rx="2" style="fill:var(--trace);stroke:var(--trace);stroke-width:1"/>
+<rect x="592" y="148" width="52" height="30" rx="2" style="fill:var(--trace);stroke:var(--trace);stroke-width:1"/>
+<g style="font-size:12px;font-family:var(--mono)" text-anchor="middle">
+<text x="226" y="167" style="fill:var(--muted)">00</text>
+<text x="282" y="167" style="fill:var(--muted)">00</text>
+<text x="338" y="167" style="fill:var(--muted)">–</text>
+<text x="394" y="167" style="fill:var(--muted)">–</text>
+<text x="450" y="167" style="fill:var(--muted)">–</text>
+<text x="506" y="167" style="fill:var(--muted)">–</text>
+<text x="562" y="167" style="fill:var(--surface)">BE</text>
+<text x="618" y="167" style="fill:var(--surface)">EF</text>
+</g>
+<text x="200" y="196" style="fill:var(--muted);font-size:10px">zeros fill lanes 7–6, the unused lanes land in 5–2</text>
+<path d="M536,184 V190 H644 V184 M590,190 V196" style="stroke:var(--muted);stroke-width:1.2;fill:none"/>
+<text x="590" y="210" text-anchor="middle" style="fill:var(--ink);font-size:11px">low 2 lanes = <tspan style="font-family:var(--mono)">0xBEEF</tspan></text>
+<text x="20" y="206" style="fill:var(--ink);font-size:11px;font-weight:600">select</text><text x="20" y="220" style="fill:var(--muted);font-size:10px">load size: 2 bytes</text>
+<text x="20" y="250" style="fill:var(--ink);font-size:11px;font-weight:600">extend to 64 bits</text><text x="20" y="264" style="fill:var(--muted);font-size:10px">chosen by the opcode</text>
+<g style="font-size:11px"><text x="200" y="250" style="fill:var(--ink);font-family:var(--mono)">movzx ecx, word [rsi]</text><text x="368" y="250" style="fill:var(--ink)">zero-extend → rcx = <tspan style="font-family:var(--mono)">0x00000000_0000BEEF</tspan></text><text x="200" y="268" style="fill:var(--ink);font-family:var(--mono)">movsx rcx, word [rsi]</text><text x="368" y="268" style="fill:var(--ink)">sign-extend → rcx = <tspan style="font-family:var(--mono)">0xFFFFFFFF_FFFFBEEF</tspan></text></g>
+<g style="fill:var(--muted);font-size:11px"><text x="20" y="298">Lane i holds byte i of eax, which is chunk byte i + 4. Highlighted lanes hold the load's bytes.</text><text x="20" y="314">Greyed lanes are unused, since the store writes only 4 bytes. Lanes 1–0 (0x34 and 0x12) shift out.</text><text x="20" y="330">Bit 15 of the selected value is 1, so movsx fills bits 63–16 with 1s and the two extensions differ.</text></g>
+</svg></div>
+<details class="ex"><summary>How the shift, select, and extend work in both examples</summary>
+<p><strong>Lanes.</strong> The 64-bit data field is 8 byte <strong>lanes</strong>. An entry keeps its data as it sat in the register, little-endian, with the register's byte 0 in lane 0, wherever the store lands in its chunk. So lane i holds chunk byte i + st_off, where st_off is the store's off[2:0], and equivalently chunk byte j sits in lane j − st_off.</p>
+<ul>
+<li><strong>SQ 4</strong> is the case st_off = 0. It starts at byte 0 of its chunk, so lane i holds chunk byte i. Its data, from rax, holds 0x2A in lane 0, 0x07 in lane 4, and 0x00 in the rest.</li>
+<li><strong>The second example</strong> has st_off = 4. Lanes 0–3 hold eax's bytes 0x34, 0x12, 0xEF, and 0xBE, which are chunk bytes 4–7. Lanes 4–7 are unused, since the store writes only 4 bytes.</li>
+</ul>
+<p><strong>Offsets.</strong> The load's first byte is chunk byte ld_off, its off[2:0], so within the store's data it sits in lane ld_off − st_off. A full hit always has ld_off ≥ st_off: the store writes the load's first byte, so it starts at or before it.</p>
+<ul>
+<li><strong>SQ 4.</strong> The load at 0x2B4C151C sits at byte 4 of the chunk (load off[2:0] = 4) and reads 4 bytes, chunk bytes 4–7. Its first byte is in lane 4 − 0 = 4, so it wants lanes 4–7.</li>
+<li><strong>Second example.</strong> The load at 0x2B4C151E sits at byte 6 of the chunk (load off[2:0] = 6) and reads 2 bytes, chunk bytes 6–7. Its first byte is in lane 6 − 4 = 2, so it wants lanes 2–3, 0xEF and 0xBE.</li>
+</ul>
+<p><strong>Shift.</strong> The load's bytes have to end up starting at lane 0, where the register's low bytes come from. So the data shifts right by the load's lane, 8 bits/byte × (ld_off − st_off). For SQ 4:</p>
 <div class="math chain"><span>\\(\\displaystyle \\text{shift} = 8\\ \\frac{\\text{bits}}{\\text{byte}} \\times (4\\ \\text{bytes} - 0\\ \\text{bytes}) \\)</span><span>\\(\\displaystyle = 32\\ \\text{bits} \\)</span></div>
-<p>0x00000007_0000002A becomes 0x00000000_00000007. Lanes 0–3 (0x2A and three 0x00) shift out the bottom, zeros fill lanes 4–7, and the load's bytes now sit in lanes 0–3.</p>
-<p><strong>Select and extend.</strong> The load's size, 4 bytes, selects the low 4 lanes: 0x00000007. The load's opcode then decides how they fill the 64-bit register. <code>mov ecx, [rsi]</code> zero-extends 0x00000007 into rcx, and <code>movsxd rcx, dword [rsi]</code> would sign-extend it. Bit 31 is 0 here, so both give 0x00000000_00000007.</p>
-<p><strong>In the gate diagram.</strong> The shift is the "shift right 8 × (ld − st) off[2:0]" box in the gate diagram below, with the load's off[2:0] = 4 and the store's off[2:0] = 0.</p>
+<p>0x00000007_0000002A becomes 0x00000000_00000007. Lanes 0–3 (0x2A and three 0x00) shift out the bottom, zeros fill lanes 4–7, and the load's bytes now sit in lanes 0–3. For the second example:</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{shift} = 8\\ \\frac{\\text{bits}}{\\text{byte}} \\times (6\\ \\text{bytes} - 4\\ \\text{bytes}) \\)</span><span>\\(\\displaystyle = 8\\ \\frac{\\text{bits}}{\\text{byte}} \\times 2\\ \\text{bytes} \\)</span><span>\\(\\displaystyle = 16\\ \\text{bits} \\)</span></div>
+<p>Lanes 2–3 move to lanes 0–1, lanes 0–1 (0x34 and 0x12) shift out the bottom, the unused lanes 4–7 land in lanes 2–5, and zeros fill lanes 6–7.</p>
+<p><strong>Select and extend.</strong> The load's size selects that many low lanes, and the load's opcode then decides how they fill the 64-bit register. Whatever sits above the selected lanes, such as the second example's unused lanes, is dropped here.</p>
+<ul>
+<li><strong>SQ 4.</strong> 4 bytes select the low 4 lanes: 0x00000007. <code>mov ecx, [rsi]</code> zero-extends it into rcx, and <code>movsxd rcx, dword [rsi]</code> would sign-extend it. Bit 31 is 0 here, so both give 0x00000000_00000007.</li>
+<li><strong>Second example.</strong> 2 bytes select the low 2 lanes: 0xBEEF. <code>movzx ecx, word [rsi]</code> zero-extends it, and writing ecx clears rcx's upper 32 bits, so rcx = 0x00000000_0000BEEF. <code>movsx rcx, word [rsi]</code> sign-extends it. Bit 15 is 1, so it copies 1s into bits 16–63 and rcx = 0xFFFFFFFF_FFFFBEEF. Unlike SQ 4, the two differ.</li>
+</ul>
+<p><strong>In the gate diagram.</strong> The shift is the "shift right 8 × (ld − st) off[2:0]" box in the gate diagram below, with ld = 4 and st = 0 for SQ 4, and ld = 6 and st = 4 for the second example.</p>
 <p><strong>Data not ready yet.</strong> If the store-data µop hasn't executed yet (data valid is 0), the load waits for the data and then forwards, rather than read a stale value from L1 (see <a href="#/lsq/missing-fields">Missing Address or Data</a>).</p>
+</details>
 <p>The same search as gates. The top half is the logic every SQ entry carries, and the bottom half runs once per load port across all entries. The four checks keep their numbers from the list above:</p>
 <div class="tbl"><svg viewBox="0 0 680 712" role="img" aria-label="Gate-level logic of the SQ search. Per SQ entry i, one copy for every entry and every load port: valid i AND older i, from the age mask, gives check 1. Load offset bits 11 to 3 and the entry offset go through a 9-bit XNOR and an AND of all bits, the offset match, check 2. The page bits 45 to 12 go through a 34-bit XNOR and an AND of all bits, the page match, check 3. The load and store byte masks are ANDed bit by bit, check 4. An OR of the 8 result bits says any byte is shared. The 8 result bits are also XNORed with the load mask and ANDed together, giving cover i, set when the store writes every byte the load reads. Match i is the AND of address valid, valid and older, offset match, page match, and any byte shared. Unknown i is valid and older AND NOT address valid. Across all N entries, 114 on Golden Cove, once per load port: the match vector goes into a priority encoder where the youngest older store wins. Its one-hot grant is ANDed with each entry data and ORed over all entries to select 64 bits of store data, which are shifted right by 8 times the difference in byte offsets. A 2 to 1 mux picks the shifted store data or the L1 data. The encoder valid output is the hit signal. Hit AND winner cover AND winner data valid is a full hit and drives the mux select to forward. Hit AND cover AND NOT data valid waits for the store data. Hit AND NOT cover is a partial hit, a store-forwarding stall. In a real CAM the XNOR and AND are one precharged match line per entry." style="width:100%;min-width:600px;max-width:680px;display:block;font-family:var(--sans)">
 <text x="20" y="20" style="fill:var(--muted);font-size:12px;font-weight:600">The SQ search as gates: each entry’s match logic, then the pick across entries</text>
