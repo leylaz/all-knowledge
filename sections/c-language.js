@@ -819,6 +819,83 @@ sum:
 </svg></div>
 </div>
 <p><strong>What the optimizer does.</strong> In <code>sum()</code>, the compiler can prove that <code>i</code> never passes <code>n</code>, which is at most 0xFFFF, so <code>i</code> never wraps and the <code>uxth</code> inside the loop can go. GCC 15 at <code>-O2</code> zero-extends <code>n</code> once on entry (as <code>ands w1, w1, 65535</code>) and turns the loop into a pointer walk with no extension at all, and Clang 21 also vectorizes it. The compiler has to keep the extension when it can't prove the counter stays in range, for example a <code>uint16_t</code> counter that runs until some unrelated condition, like the sentinel loop below.</p>
+<div class="example"><div class="ex-label">Example · sum() After the Optimizer</div>
+<p>GCC 15 at <code>-O2</code> for AArch64 keeps the loop scalar but takes the extension out of it:</p>
+<pre><code><span class="cm">// AArch64: x0 = a, w1 = n</span>
+sum:
+    ands  w1, w1, 65535       <span class="cm">// zero-extend n once, and set Z if n is 0</span>
+    beq   .L4                 <span class="cm">// n == 0: return 0</span>
+    mov   x2, x0              <span class="cm">// p = a</span>
+    add   x1, x0, w1, uxtw 2  <span class="cm">// end = a + n * 4 bytes</span>
+    mov   w0, 0               <span class="cm">// s = 0</span>
+.L3:
+    ldr   w3, [x2], 4         <span class="cm">// load *p, then p += 4</span>
+    add   w0, w0, w3          <span class="cm">// s += *p</span>
+    cmp   x2, x1
+    bne   .L3                 <span class="cm">// until p == end</span>
+    ret
+.L4:
+    mov   w0, 0
+    ret</code></pre>
+<ul>
+<li><strong>There is no <code>i</code> anymore.</strong> Since <code>i</code> never wraps, <code>a[i]</code> is always <code>a + 4*i</code>, so the compiler replaces the 16-bit counter with a 64-bit pointer <code>p</code> and compares it with an end pointer computed once. Nothing in the loop is 16 bits wide, so nothing needs extending.</li>
+<li><strong><code>[x2], 4</code></strong> is post-index addressing. The load reads from <code>x2</code> and then adds 4 to <code>x2</code>, so one instruction does both the load and the pointer step.</li>
+<li>The loop body drops from 6 instructions in the direct translation to 4.</li>
+</ul>
+<p>Clang 21 at <code>-O2</code> also vectorizes the loop. GCC 15 does the same only at <code>-O3</code>.</p>
+<pre><code><span class="cm">// AArch64: x0 = a, w1 = n</span>
+sum:
+    tst   w1, #0xffff         <span class="cm">// n == 0?</span>
+    b.eq  .LBB0_3
+    and   w8, w1, #0xffff     <span class="cm">// n, zero-extended once</span>
+    and   x9, x1, #0xffff     <span class="cm">// n as a 64-bit count</span>
+    cmp   w8, #8
+    b.hs  .LBB0_4             <span class="cm">// n &gt;= 8: vector loop</span>
+    mov   x10, xzr            <span class="cm">// n &lt; 8: scalar loop from element 0</span>
+    mov   w8, wzr             <span class="cm">// s = 0</span>
+    b     .LBB0_7
+.LBB0_3:
+    mov   w8, wzr
+    mov   w0, w8
+    ret
+.LBB0_4:
+    movi  v0.2d, #0000000000000000  <span class="cm">// two accumulators, 4 lanes each</span>
+    movi  v1.2d, #0000000000000000
+    and   x10, x9, #0xfff8    <span class="cm">// n rounded down to a multiple of 8</span>
+    add   x8, x0, #16         <span class="cm">// x8 = a + 16 bytes</span>
+    mov   x11, x10            <span class="cm">// elements left for the vector loop</span>
+.LBB0_5:
+    ldp   q2, q3, [x8, #-16]  <span class="cm">// load 8 elements into two 128-bit registers</span>
+    subs  x11, x11, #8
+    add   x8, x8, #32         <span class="cm">// advance 8 elements</span>
+    add   v0.4s, v2.4s, v0.4s <span class="cm">// 4 lane-wise adds</span>
+    add   v1.4s, v3.4s, v1.4s <span class="cm">// 4 more, independent of the line above</span>
+    b.ne  .LBB0_5
+    add   v0.4s, v1.4s, v0.4s <span class="cm">// combine the two accumulators</span>
+    cmp   x10, x9
+    addv  s0, v0.4s           <span class="cm">// add the 4 lanes into one sum</span>
+    fmov  w8, s0              <span class="cm">// copy it to a general register</span>
+    b.eq  .LBB0_9             <span class="cm">// n was a multiple of 8: done</span>
+.LBB0_7:                      <span class="cm">// scalar loop for the last n % 8 elements</span>
+    add   x11, x0, x10, lsl #2  <span class="cm">// p = &amp;a[first leftover]</span>
+    sub   x9, x9, x10         <span class="cm">// leftover count</span>
+.LBB0_8:
+    ldr   w10, [x11], #4
+    subs  x9, x9, #1
+    add   w8, w10, w8
+    b.ne  .LBB0_8
+.LBB0_9:
+    mov   w0, w8
+    ret</code></pre>
+<ul>
+<li><strong>8 elements per iteration.</strong> <code>ldp</code> loads two 128-bit <code>q</code> registers, each holding 4 <code>uint32_t</code> lanes. The <code>.4s</code> suffix means 4 lanes of 32 bits.</li>
+<li><strong>Two accumulators.</strong> <code>v0</code> and <code>v1</code> collect alternate groups of 4, so the two vector adds don't depend on each other and can issue in the same cycle. With one accumulator, every add would wait for the one before it.</li>
+<li><strong>Reordering the sum is exact.</strong> 32-bit unsigned addition wraps mod 2<sup>32</sup> and is associative, so adding in lanes and combining at the end gives the same result as the source order. A <code>float</code> sum would need <code>-ffast-math</code> to allow this.</li>
+<li><strong>The no-wrap proof is what allows it.</strong> The compiler knows before the loop starts that it runs exactly <code>n</code> times over consecutive elements, so it can split the work into groups of 8 plus a remainder. The sentinel loop below has no known trip count, so neither compiler can do this.</li>
+<li><strong><code>fmov w8, s0</code></strong> copies the 32 bits as they are from the SIMD register file to a general register. It doesn't convert anything to floating point.</li>
+<li>The remainder loop for the last <code>n % 8</code> elements is the same pointer walk as GCC's, again with no extension.</li>
+</ul>
+</div>
 <div class="example"><div class="ex-label">Example · GCC 15 Keeps the Wrap in a Sentinel Loop</div>
 <p>This loop stops when it finds the value <code>stop</code> in <code>a</code>, so nothing bounds <code>i</code> and the compiler can't rule out a wrap:</p>
 <pre><code>for (uint16_t i = 0; a[i] != stop; i++) s += a[i];</code></pre>
