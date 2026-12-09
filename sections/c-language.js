@@ -842,7 +842,7 @@ sum:
 <li><strong><code>[x2], 4</code></strong> is post-index addressing. The load reads from <code>x2</code> and then adds 4 to <code>x2</code>, so one instruction does both the load and the pointer step.</li>
 <li>The loop body drops from 6 instructions in the direct translation to 4.</li>
 </ul>
-<p>Clang 21 at <code>-O2</code> also vectorizes the loop. GCC 15 vectorizes it only at <code>-O3</code>, shown after Clang's.</p>
+<p>Clang 21 at <code>-O2</code> also vectorizes the loop. GCC 15 does the same only at <code>-O3</code>.</p>
 <pre><code><span class="cm">// AArch64: x0 = a, w1 = n</span>
 sum:
     tst   w1, #0xffff         <span class="cm">// n == 0?</span>
@@ -893,63 +893,7 @@ sum:
 <li><strong>Reordering the sum is exact.</strong> 32-bit unsigned addition wraps mod 2<sup>32</sup> and is associative, so adding in lanes and combining at the end gives the same result as the source order. A <code>float</code> sum would need <code>-ffast-math</code> to allow this.</li>
 <li><strong>The no-wrap proof is what allows it.</strong> The compiler knows before the loop starts that it runs exactly <code>n</code> times over consecutive elements, so it can split the work into groups of 8 plus a remainder. The sentinel loop below has no known trip count, so neither compiler can do this.</li>
 <li><strong><code>fmov w8, s0</code></strong> copies the 32 bits as they are from the SIMD register file to a general register. It doesn't convert anything to floating point.</li>
-<li>The remainder loop for the last <code>n % 8</code> elements is the same pointer walk as GCC's <code>-O2</code> loop, again with no extension.</li>
-</ul>
-<p>GCC 15 at <code>-O3</code> vectorizes with a different shape, and its handling of the leftover elements brings the 16-bit wrap back:</p>
-<pre><code><span class="cm">// AArch64: x0 = a, w1 = n</span>
-sum:
-    mov   x4, x0              <span class="cm">// x4 = a</span>
-    ands  w1, w1, 65535       <span class="cm">// zero-extend n once, and set Z if n is 0</span>
-    beq   .L7                 <span class="cm">// n == 0: return 0</span>
-    sub   w0, w1, #1
-    and   w0, w0, 65535       <span class="cm">// n - 1, as a uint16_t</span>
-    cmp   w0, 2
-    bls   .L8                 <span class="cm">// n &lt;= 3: leftover code only</span>
-    ubfx  x3, x1, 2, 14       <span class="cm">// n / 4 (bits 2 to 15 of n)</span>
-    mov   x2, x4              <span class="cm">// p = a</span>
-    movi  v31.4s, 0           <span class="cm">// one accumulator, 4 lanes</span>
-    add   x3, x4, w3, uxtw 4  <span class="cm">// end = a + (n / 4) * 16 bytes</span>
-.L4:
-    ldr   q30, [x2], 16       <span class="cm">// load 4 elements, then p += 16</span>
-    add   v31.4s, v31.4s, v30.4s
-    cmp   x3, x2
-    bne   .L4
-    addv  s31, v31.4s         <span class="cm">// add the 4 lanes into one sum</span>
-    and   w2, w1, 65532       <span class="cm">// i = n rounded down to a multiple of 4</span>
-    fmov  w0, s31
-    tst   x1, 3
-    beq   .L1                 <span class="cm">// n % 4 == 0: done</span>
-.L3:                          <span class="cm">// up to 3 leftover elements, unrolled</span>
-    ldr   w6, [x4, w2, uxtw 2]  <span class="cm">// a[i]</span>
-    add   w5, w2, 1
-    and   w3, w5, 65535       <span class="cm">// wrap i + 1 to 16 bits</span>
-    add   w0, w0, w6
-    cmp   w1, w5, uxth        <span class="cm">// compare n with i + 1, zero-extended from 16 bits</span>
-    beq   .L1
-    ubfiz x3, x3, 2, 16       <span class="cm">// byte offset = low 16 bits of i + 1, times 4</span>
-    add   w2, w2, 2
-    and   w2, w2, 65535       <span class="cm">// wrap i + 2 to 16 bits</span>
-    ldr   w3, [x4, x3]        <span class="cm">// a[i + 1]</span>
-    add   w0, w0, w3
-    cmp   w1, w2
-    beq   .L1
-    ldr   w1, [x4, w2, uxtw 2]  <span class="cm">// a[i + 2]</span>
-    add   w0, w0, w1
-.L1:
-    ret
-.L7:
-    mov   w0, 0
-    ret
-.L8:
-    mov   w2, 0               <span class="cm">// i = 0</span>
-    mov   w0, 0               <span class="cm">// s = 0</span>
-    b     .L3</code></pre>
-<ul>
-<li><strong>The vector loop has no extension.</strong> Like Clang's, it walks a pointer to an end address computed once.</li>
-<li><strong>4 elements per iteration and one accumulator.</strong> Clang does 8 with two accumulators. Here every vector add needs the result of the one before it, so the loop runs at one vector add per add latency at best. Clang's two independent chains can overlap.</li>
-<li><strong>The leftover code keeps the wrap.</strong> GCC handles the last <code>n % 4</code> elements as straight-line code built from the original 16-bit counter. It still wraps <code>i + 1</code> and <code>i + 2</code> with <code>and ..., 65535</code>, compares with a <code>uxth</code> extend, and builds an offset from the low 16 bits with <code>ubfiz</code>.</li>
-<li><strong>Those wraps can never trigger.</strong> Every index in the leftover code is below <code>n</code>, which is at most 0xFFFF, the same fact that removed the extension from the main loop. GCC doesn't reuse that proof for the leftover code. Clang's leftover loop is a pointer walk with no extension.</li>
-<li><strong>The cost is small.</strong> The leftover code runs once per call, for at most 3 elements, so the extra instructions are a few per call, not per element. The extension only matters for performance when it sits in a loop that runs many times, as in the sentinel loop below.</li>
+<li>The remainder loop for the last <code>n % 8</code> elements is the same pointer walk as GCC's, again with no extension.</li>
 </ul>
 </div>
 <div class="example"><div class="ex-label">Example · GCC 15 Keeps the Wrap in a Sentinel Loop</div>
