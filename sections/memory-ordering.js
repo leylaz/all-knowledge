@@ -459,6 +459,7 @@ section({
 <li><strong>SQ position at allocation.</strong> The age mark: SQ entries before it are older than the load.</li>
 <li><strong>Snooped.</strong> Another core invalidated the line after the load read it (see <a href="#/lsq-lq/catching-violations">Catching Violations</a>).</li>
 </ul>
+<p>Why an SQ position and not the ROB id? A senior store can sit in the SQ long after it retires. By then its ROB id may have been reused by a younger instruction, possibly more than once, and a single wrap bit can't tell those cases apart. Comparing ROB ids would then call an older store "younger" and skip it. The SQ position doesn't have this problem, because the SQ is allocated and freed in program order.</p>
 
 <h4>A Store Probes the Load Queue</h4>
 <p>A load can execute before an older store whose address is still unknown, either because the memory dependence predictor let it go or because the core always speculates. When that store's address resolves, it probes the LQ for younger loads that already read bytes it writes. Those loads got a stale value, from L1 or from a store older than this one, and must be squashed. The probe is a CAM search like the SQ search, run in the other direction, and each entry runs six checks:</p>
@@ -718,6 +719,228 @@ section({
 <li><strong>An AND per entry.</strong> M AND the age mask gives the loads that read the line and have an older load still waiting. Those are the violations.</li>
 <li><strong>A priority encoder</strong> from P toward the tail, to pick the oldest violation. The core flushes from it, and every younger load goes with it.</li>
 </ul>
+<p>A thermometer decoder turns an index x into a row of bits that is 1 at every position from x up, where an ordinary decoder sets only position x. The ones fill the row like mercury in a thermometer. Two of them build the age mask. One gives the entries above P, the other the entries below the tail, and the wrap bits pick how to combine them, the same rule as the comparison: equal wraps mean the younger loads sit between P and the tail, so the rows are ANDed, and different wraps mean they run past the end of the queue and on from entry 0, so the rows are ORed. Drawn on a 16-entry LQ so every bit fits:</p>
+<div class="tbl"><svg viewBox="0 0 680 406" role="img" aria-label="Thermometer decode of the snoop age mask, drawn on a 16-entry load queue. Case 1, no wrap: P is entry 4 and the tail is entry 11, with equal wrap bits. Row 1, i greater than P, is 1 for entries 5 to 15. Row 2, i less than tail, is 1 for entries 0 to 10. Their AND, the age mask, is 1 for entries 5 to 10. Case 2, wrapped: P is entry 11 and the tail is entry 4, with different wrap bits. Row 1 is 1 for entries 12 to 15, row 2 is 1 for entries 0 to 3, and their OR, the age mask, is 1 for entries 12 to 15 and 0 to 3." style="width:100%;min-width:560px;max-width:680px;display:block;font-family:var(--sans)">
+<text x="20" y="20" style="fill:var(--ink);font-size:12px;font-weight:600">Case 1: no wrap. P = 4 and tail = 11 have the same wrap bit, so AND the two rows.</text>
+<text x="285" y="38" text-anchor="middle" style="fill:var(--pad);font-size:10.5px;font-weight:600">P</text>
+<path d="M285,41 V47" style="stroke:var(--pad);stroke-width:1.2"/>
+<text x="495" y="38" text-anchor="middle" style="fill:var(--accent-red);font-size:10.5px;font-weight:600">tail</text>
+<path d="M495,41 V47" style="stroke:var(--accent-red);stroke-width:1.2"/>
+<text x="20" y="60" style="fill:var(--muted);font-size:10.5px">LQ entry i</text>
+<g style="fill:var(--muted);font-size:10.5px" text-anchor="middle"><text x="165" y="60">0</text><text x="195" y="60">1</text><text x="225" y="60">2</text><text x="255" y="60">3</text><text x="285" y="60">4</text><text x="315" y="60">5</text><text x="345" y="60">6</text><text x="375" y="60">7</text><text x="405" y="60">8</text><text x="435" y="60">9</text><text x="465" y="60">10</text><text x="495" y="60">11</text><text x="525" y="60">12</text><text x="555" y="60">13</text><text x="585" y="60">14</text><text x="615" y="60">15</text></g>
+<text x="20" y="79" style="fill:var(--ink);font-size:11px;font-weight:600">i &gt; P</text>
+<text x="20" y="91" style="fill:var(--muted);font-size:9.5px">thermometer of P</text>
+<rect x="151" y="68" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="165" y="84" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="181" y="68" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="195" y="84" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="211" y="68" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="225" y="84" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="241" y="68" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="255" y="84" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="271" y="68" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="285" y="84" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="301" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="315" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="331" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="345" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="361" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="375" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="391" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="405" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="421" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="435" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="451" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="465" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="481" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="495" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="511" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="525" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="541" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="555" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="571" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="585" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="601" y="68" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="615" y="84" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<text x="20" y="109" style="fill:var(--ink);font-size:11px;font-weight:600">i &lt; tail</text>
+<text x="20" y="121" style="fill:var(--muted);font-size:9.5px">inverted thermometer of tail</text>
+<rect x="151" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="165" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="181" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="195" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="211" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="225" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="241" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="255" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="271" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="285" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="301" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="315" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="331" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="345" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="361" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="375" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="391" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="405" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="421" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="435" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="451" y="98" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="465" y="114" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="481" y="98" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="495" y="114" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="511" y="98" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="525" y="114" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="541" y="98" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="555" y="114" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="571" y="98" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="585" y="114" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="601" y="98" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="615" y="114" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<text x="20" y="139" style="fill:var(--ink);font-size:11px;font-weight:600">age mask</text>
+<text x="20" y="151" style="fill:var(--muted);font-size:9.5px">row 1 AND row 2</text>
+<rect x="151" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="165" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="181" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="195" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="211" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="225" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="241" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="255" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="271" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="285" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="301" y="128" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="315" y="144" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="331" y="128" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="345" y="144" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="361" y="128" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="375" y="144" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="391" y="128" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="405" y="144" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="421" y="128" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="435" y="144" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="451" y="128" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="465" y="144" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="481" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="495" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="511" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="525" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="541" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="555" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="571" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="585" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="601" y="128" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="615" y="144" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<text x="20" y="184" style="fill:var(--ink);font-size:12px;font-weight:600">Case 2: wrapped. P = 11 and tail = 4 have different wrap bits, so OR the two rows.</text>
+<text x="495" y="202" text-anchor="middle" style="fill:var(--pad);font-size:10.5px;font-weight:600">P</text>
+<path d="M495,205 V211" style="stroke:var(--pad);stroke-width:1.2"/>
+<text x="285" y="202" text-anchor="middle" style="fill:var(--accent-red);font-size:10.5px;font-weight:600">tail</text>
+<path d="M285,205 V211" style="stroke:var(--accent-red);stroke-width:1.2"/>
+<text x="20" y="224" style="fill:var(--muted);font-size:10.5px">LQ entry i</text>
+<g style="fill:var(--muted);font-size:10.5px" text-anchor="middle"><text x="165" y="224">0</text><text x="195" y="224">1</text><text x="225" y="224">2</text><text x="255" y="224">3</text><text x="285" y="224">4</text><text x="315" y="224">5</text><text x="345" y="224">6</text><text x="375" y="224">7</text><text x="405" y="224">8</text><text x="435" y="224">9</text><text x="465" y="224">10</text><text x="495" y="224">11</text><text x="525" y="224">12</text><text x="555" y="224">13</text><text x="585" y="224">14</text><text x="615" y="224">15</text></g>
+<text x="20" y="243" style="fill:var(--ink);font-size:11px;font-weight:600">i &gt; P</text>
+<text x="20" y="255" style="fill:var(--muted);font-size:9.5px">thermometer of P</text>
+<rect x="151" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="165" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="181" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="195" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="211" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="225" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="241" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="255" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="271" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="285" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="301" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="315" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="331" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="345" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="361" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="375" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="391" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="405" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="421" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="435" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="451" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="465" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="481" y="232" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="495" y="248" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="511" y="232" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="525" y="248" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="541" y="232" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="555" y="248" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="571" y="232" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="585" y="248" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="601" y="232" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="615" y="248" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<text x="20" y="273" style="fill:var(--ink);font-size:11px;font-weight:600">i &lt; tail</text>
+<text x="20" y="285" style="fill:var(--muted);font-size:9.5px">inverted thermometer of tail</text>
+<rect x="151" y="262" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="165" y="278" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="181" y="262" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="195" y="278" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="211" y="262" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="225" y="278" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="241" y="262" width="28" height="24" rx="2" style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1"/>
+<text x="255" y="278" text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600;font-family:var(--mono)">1</text>
+<rect x="271" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="285" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="301" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="315" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="331" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="345" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="361" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="375" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="391" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="405" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="421" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="435" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="451" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="465" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="481" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="495" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="511" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="525" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="541" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="555" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="571" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="585" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="601" y="262" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="615" y="278" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<text x="20" y="303" style="fill:var(--ink);font-size:11px;font-weight:600">age mask</text>
+<text x="20" y="315" style="fill:var(--muted);font-size:9.5px">row 1 OR row 2</text>
+<rect x="151" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="165" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="181" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="195" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="211" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="225" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="241" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="255" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="271" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="285" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="301" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="315" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="331" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="345" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="361" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="375" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="391" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="405" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="421" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="435" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="451" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="465" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="481" y="292" width="28" height="24" rx="2" style="fill:var(--surface);stroke:var(--rule);stroke-width:1"/>
+<text x="495" y="308" text-anchor="middle" style="fill:var(--muted);font-size:11px;font-weight:400;font-family:var(--mono)">0</text>
+<rect x="511" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="525" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="541" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="555" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="571" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="585" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<rect x="601" y="292" width="28" height="24" rx="2" style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"/>
+<text x="615" y="308" text-anchor="middle" style="fill:var(--pad);font-size:11px;font-weight:700;font-family:var(--mono)">1</text>
+<g style="fill:var(--muted);font-size:11px"><text x="20" y="344">Row 1 is 1 above P, row 2 is 1 below the tail (the next free entry). Neither includes P itself.</text><text x="20" y="360">No wrap: the younger loads lie between the two, so both conditions must hold.</text><text x="20" y="376">Wrapped: the younger loads run from P to the end of the queue and on from entry 0, so either one is enough.</text><text x="20" y="392">On the 192-entry LQ the rows are 192 bits wide, and the decode runs every cycle off the snoop's path.</text></g>
+</svg></div>
 <p>If the encoder for P finds no load without a value, every older load has its value and nothing is squashed. A matching load older than P is also safe, for the same reason. For example, with the LQ head at entry 40, entries 40 to 51 executed, and A at entry 52 still waiting on a miss, P = 52. A snoop that matches entries 45 and 57 squashes from entry 57 and leaves entry 45 alone.</p>
 <p>A simpler design skips the age search: it only sets snooped bits, and any snooped load that reaches retirement is treated as a violation. That needs only the address CAM, but it flushes loads whose older loads had all finished, so it flushes more often than it has to.</p>
 <h3 id="sec-physical-addresses">Virtual and Physical Addresses</h3>
