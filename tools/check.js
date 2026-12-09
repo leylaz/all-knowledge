@@ -90,6 +90,7 @@ const ROUTES = new Set(["", "flagged", "drill", "review"]);
 function checkHref(where, href) {
   const parts = href.replace(/^#\/?/, "").split("/");
   if (parts.length === 1 && ROUTES.has(parts[0])) return;
+  if (parts[0] === "t") { if (parts.length !== 2 || !(ctx.TABS || []).some(t => t.id === parts[1])) err(where, `link ${href} points to no tab`); return; }
   let page = null;
   if (parts[0] === "r") { page = regionById.get(parts[1]); parts.shift(); }
   else page = byId.get(parts[0]);
@@ -100,7 +101,7 @@ const hrefsIn = s => [...String(s).matchAll(/href="(#[^"]*)"/g)].map(m => m[1]);
 const practiceText = p => JSON.stringify(p || "");
 for (const r of REGIONS) hrefsIn(r.body + practiceText(r.practice)).forEach(h => checkHref("r/" + r.id, h));
 for (const n of NOTES) hrefsIn(n.body + practiceText(n.practice) + (n.book || "")).forEach(h => checkHref(n.id, h));
-for (const fn of ["pipelineSVG", "floorplanSVG", "stackHTML"]) {
+for (const fn of ["pipelineSVG", "floorplanSVG", "stackHTML", "swStackSVG"]) {
   if (typeof ctx[fn] !== "function") continue;
   try { hrefsIn(ctx[fn]()).forEach(h => checkHref(`js/diagrams.js ${fn}()`, h)); }
   catch (e) { err("js/diagrams.js", `${fn}() threw: ${e.message}`); }

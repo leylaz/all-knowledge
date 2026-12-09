@@ -100,6 +100,7 @@ function renderHome(tab = TABS[0]) {
     <section class="results" id="results" aria-live="polite" hidden></section>
     ${tab.id === "cpu" && typeof floorplanSVG === "function" ? floorplanSVG() : ""}
     ${tab.id === "chip" && typeof stackHTML === "function" ? stackHTML() : ""}
+    ${tab.id === "sw" && typeof swStackSVG === "function" ? swStackSVG() : ""}
     <div class="die"><div class="floor" data-tab="${tab.id}">
       ${REGIONS.filter(r => tab.regions.includes(r.id)).map(r => `
         <section class="block${r.mini ? " mini" : ""}" style="grid-area:${r.id}" data-region="${r.id}">

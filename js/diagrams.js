@@ -326,3 +326,88 @@ function stackHTML() {
     <p class="stack-src">Layers, companies, and 2024 market sizes from <a href="${STACK_SRC}" target="_blank" rel="noopener">8 Layers of the Semiconductor Industry (TestFlow)</a>. The article bills the industry as a $1 trillion ecosystem; the System Companies figure counts finished products, so the layers don't sum to that.</p>
   </section>`;
 }
+
+/* ---------- The Linux software stack (top of the Systems Software tab) ----------
+   A distribution box holding the program, libraries, glibc, and the kernel,
+   a compilers column that builds it, and the ABI and ISA bands underneath.
+   Two layouts: a wide one, and a tall one for phones (CSS shows one).
+   Links whose target doesn't exist are drawn without a link. */
+function swTargetExists(href) {
+  const [a, b] = href.split("/");
+  if (a === "t") return TABS.some(t => t.id === b);
+  return stackTargetExists(href);
+}
+
+/* A box that links to its notes if the target exists. kind: core | mem | io | band */
+function swBox(x, y, w, h, href, lines, kind, tip) {
+  if (swTargetExists(href)) return fpBlock(x, y, w, h, href, lines, kind, tip);
+  const cx = x + w / 2, ty = y + h / 2 + (lines.length > 1 ? -2 : 5);
+  return `<g class="fpb nolink ${kind}"><rect class="b" x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/>
+    <text class="l" x="${cx}" y="${ty}">${svgEsc(lines[0])}</text>${lines[1] ? `<text class="s" x="${cx}" y="${ty + 15}">${svgEsc(lines[1])}</text>` : ""}</g>`;
+}
+
+function swDistroLabel(x, y, anchor) {
+  const t = `<text x="${x}" y="${y}"${anchor ? ` text-anchor="${anchor}"` : ""}>Linux distribution</text>`;
+  return swTargetExists("stk-distro")
+    ? `<a href="#/stk-distro" class="fp-title sw-dist" aria-label="Linux distribution"><title>Linux distribution: what it picks and ships</title>${t}</a>`
+    : `<g class="fp-title sw-dist">${t}</g>`;
+}
+
+function swLayout(wide) {
+  const id = wide ? "w" : "t";
+  const B = swBox;
+  const prog = ["comp-load", ["Your program"], "core", "Your program: loading and running"];
+  const libs = ["stk-libs", ["Libraries", ".a and .so"], "core", "Libraries: static, shared, and versioned"];
+  const glibc = ["stk-glibc", ["glibc", "C library + loader"], "core", "glibc and the C runtime"];
+  const kern = ["t/os", ["Linux kernel"], "io", "Linux kernel: the Operating System tab"];
+  const gcc = ["r/comp", ["gcc"], "mem", "GCC: Compilers and the Toolchain"];
+  const clang = ["r/comp", ["clang"], "mem", "Clang: Compilers and the Toolchain"];
+  const llvm = ["r/comp", ["LLVM"], "mem", "LLVM: Compilers and the Toolchain"];
+  const abi = ["stk-abi", ["ABI", "calling convention, data layout, system calls"], "band", "ABI compatibility in practice"];
+  const isa = ["r/isa", ["ISA", "x86-64, ARM64, RISC-V"], "band", "Instruction set architecture"];
+  const box = (x, y, w, h, [href, lines, kind, tip]) => B(x, y, w, h, href, lines, kind, tip);
+  const defs = `<defs><marker id="ah-sw-${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah aux" d="M0,0 L10,5 L0,10 z"/></marker></defs>`;
+  const arrow = d => `<path class="aux-ln" d="${d}" marker-end="url(#ah-sw-${id})"/>`;
+  if (wide) return `<svg class="fp sw-stack sw-wide" viewBox="0 0 760 374" role="group" aria-label="The Linux software stack. A Linux distribution holds your program, libraries, glibc, and the Linux kernel. gcc and clang with LLVM build it. Everything rests on the ABI and the ISA. Each layer links to its notes.">${defs}
+    <rect class="sw-box" x="20" y="14" width="548" height="242" rx="6"/>
+    ${swDistroLabel(36, 38)}
+    ${box(40, 52, 508, 52, prog)}
+    ${box(40, 116, 248, 64, libs)}
+    ${box(300, 116, 248, 64, glibc)}
+    ${box(40, 192, 508, 52, kern)}
+    <text class="sw-note" x="680" y="40">Compilers</text>
+    ${box(620, 52, 120, 44, gcc)}
+    ${box(620, 124, 120, 44, clang)}
+    ${box(620, 196, 120, 44, llvm)}
+    ${arrow("M680,168 L680,192")}
+    ${arrow("M620,74 L572,74")}
+    ${arrow("M620,218 L572,218")}
+    <text class="sw-note" x="595" y="66">build</text><text class="sw-note" x="595" y="210">build</text>
+    ${box(20, 270, 720, 40, abi)}
+    ${box(20, 318, 720, 46, isa)}
+  </svg>`;
+  return `<svg class="fp sw-stack sw-tall" viewBox="0 0 400 498" role="group" aria-label="The Linux software stack. gcc and clang with LLVM build a Linux distribution, which holds your program, libraries, glibc, and the Linux kernel. Everything rests on the ABI and the ISA. Each layer links to its notes.">${defs}
+    <text class="sw-note" x="200" y="18">Compilers</text>
+    ${box(14, 28, 104, 42, gcc)}
+    ${box(148, 28, 104, 42, clang)}
+    ${box(282, 28, 104, 42, llvm)}
+    ${arrow("M252,49 L278,49")}
+    ${arrow("M66,70 L66,104")}
+    ${arrow("M334,70 L334,104")}
+    <text class="sw-note" x="200" y="96">build</text>
+    <rect class="sw-box" x="6" y="108" width="388" height="246" rx="6"/>
+    ${swDistroLabel(20, 130)}
+    ${box(20, 142, 360, 50, prog)}
+    ${box(20, 204, 174, 72, libs)}
+    ${box(206, 204, 174, 72, glibc)}
+    ${box(20, 288, 360, 50, kern)}
+    ${box(6, 368, 388, 56, abi)}
+    ${box(6, 434, 388, 56, isa)}
+  </svg>`;
+}
+
+function swStackSVG() {
+  return `<figure class="fp-fig sw-fig">
+  ${swLayout(true)}${swLayout(false)}
+  <figcaption class="sw-cap">Click a layer to open its notes.</figcaption></figure>`;
+}
