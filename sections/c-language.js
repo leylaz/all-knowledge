@@ -818,7 +818,7 @@ sum:
 </g>
 </svg></div>
 </div>
-<p><strong>What the optimizer does.</strong> In this exact loop, the compiler can prove that <code>i</code> never passes <code>n</code>, which is at most 0xFFFF, so <code>i</code> never wraps and the <code>uxth</code> inside the loop can go. GCC 15 at <code>-O2</code> zero-extends <code>n</code> once on entry (as <code>ands w1, w1, 65535</code>) and turns the loop into a pointer walk with no extension at all, and Clang 21 also vectorizes it. The compiler has to keep the extension when it can't prove the counter stays in range, for example a <code>uint16_t</code> counter that runs until some unrelated condition.</p>
+<p><strong>What the optimizer does.</strong> In <code>sum()</code>, the compiler can prove that <code>i</code> never passes <code>n</code>, which is at most 0xFFFF, so <code>i</code> never wraps and the <code>uxth</code> inside the loop can go. GCC 15 at <code>-O2</code> zero-extends <code>n</code> once on entry (as <code>ands w1, w1, 65535</code>) and turns the loop into a pointer walk with no extension at all, and Clang 21 also vectorizes it. The compiler has to keep the extension when it can't prove the counter stays in range, for example a <code>uint16_t</code> counter that runs until some unrelated condition, like the sentinel loop below.</p>
 <div class="example"><div class="ex-label">Example · GCC 15 Keeps the Wrap in a Sentinel Loop</div>
 <p>This loop stops when it finds the value <code>stop</code> in <code>a</code>, so nothing bounds <code>i</code> and the compiler can't rule out a wrap:</p>
 <pre><code>for (uint16_t i = 0; a[i] != stop; i++) s += a[i];</code></pre>
