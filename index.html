@@ -443,6 +443,12 @@ textarea.todo-text { display: block; resize: none; overflow: hidden; line-height
 .ex[open] > summary { margin-bottom: 10px; }
 .ex > :last-child { margin-bottom: 4px; }
 .ex .tbl { margin: 6px 0 10px; }
+/* Deep dives: mechanism-level detail, collapsed. Same shape as .ex, cooler accent, no card fill. */
+.deep { --deep-accent: var(--redirect); background: var(--paper); border: 1px dashed var(--rule); border-left: 3px solid var(--deep-accent); border-radius: 4px; padding: 10px 14px; margin: 4px 0 20px; }
+.deep > summary { cursor: pointer; color: var(--deep-accent); font-family: var(--sans); font-weight: 600; font-size: .95rem; }
+.deep[open] > summary { margin-bottom: 10px; }
+.deep > :last-child { margin-bottom: 4px; }
+.deep .tbl { margin: 6px 0 10px; }
 
 /* Tabs (Conceptual and Math on the interview pages) */
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--rule); margin: 8px 0 6px; font-family: var(--sans); }
@@ -596,7 +602,8 @@ svg.chip { touch-action: pan-x pan-y; }
 [data-theme="pink"] .block li a:hover { background: var(--trace); color: #FFFFFF; }
 [data-theme="pink"] .block .cap { color: #5F5D58; }
 [data-theme="pink"] .practice { border: 0; background: var(--pad-soft); border-radius: 10px; }
-[data-theme="pink"] .prob, [data-theme="pink"] .layer, [data-theme="pink"] .ex { border-radius: 8px; }
+[data-theme="pink"] .prob, [data-theme="pink"] .layer, [data-theme="pink"] .ex, [data-theme="pink"] .deep { border-radius: 8px; }
+[data-theme="pink"] .deep { --deep-accent: var(--pad); background: var(--pad-soft); }
 [data-theme="pink"] .layer { --edge: var(--p-mint); }
 [data-theme="pink"] .layer.sys { --edge: var(--p-heart); }
 [data-theme="pink"] .layer.design { --edge: #A99BE0; }
@@ -776,7 +783,7 @@ window.MathJax = {
 <script src="sections/interconnects.js?v=96cd8af8"></script>
 <script src="sections/performance-analysis.js?v=16943fd5"></script>
 <script src="sections/stalls-bottlenecks.js?v=d818ad9e"></script>
-<script src="sections/profiling-with-perf.js?v=53729f13"></script>
+<script src="sections/profiling-with-perf.js?v=4e31c018"></script>
 <script src="sections/real-processors.js?v=bdcf0376"></script>
 <script src="sections/c-language.js?v=e713a423"></script>
 <script src="sections/avx-simd.js?v=7513aa38"></script>
