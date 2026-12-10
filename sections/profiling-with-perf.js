@@ -1,0 +1,499 @@
+/* Section: Profiling with perf
+   One region of the die plus its pages, in display order.
+   To add a page, append an object to the list below (region: "prof").
+   Bodies and practice use String.raw, so TeX takes single backslashes. */
+
+section({
+  id: "prof",
+  name: "Profiling with Perf",
+  cap: "Linux perf from first run to precise sampling: counting, sampling, call graphs, memory profiling",
+  sections: [
+    { id: "what", label: "What Perf Is For" },
+    { id: "pages-fit-together", label: "How the Pages Fit Together" },
+    { id: "cheat", label: "Command Cheat Sheet" }
+  ],
+  body: String.raw`
+<p>This region is a hands-on tutorial for Linux <code>perf</code>, the profiler that ships with the kernel. It reads the same hardware counters that <a href="#/r/stall">Stalls and Bottlenecks</a> reasons about, so it is how a performance model gets checked against silicon, and how a slow simulator gets fast.</p>
+<h3 id="sec-what">What Perf Is For</h3>
+<p>Perf answers three questions, and each has its own subcommand:</p>
+<ul>
+<li><strong>How much?</strong> <code>perf stat</code> counts events (cycles, instructions, cache misses, branch mispredicts) over a whole run. Cheap, exact up to multiplexing, and the first thing to run.</li>
+<li><strong>Where?</strong> <code>perf record</code> samples the program counter (and optionally the call stack) every N events, and <code>perf report</code> and <code>perf annotate</code> show which functions and instructions the samples landed on.</li>
+<li><strong>Why?</strong> Precise sampling (<code>:pp</code>, <code>perf mem</code>, <code>perf c2c</code>) tags each sample with the exact instruction, its load latency, and where its data came from.</li>
+</ul>
+<p>The order matters. Counting first tells you which kind of problem you have (top-down level 1), and only then is it worth asking where in the code it lives.</p>
+<h3 id="sec-pages-fit-together">How the Pages Fit Together</h3>
+<ul>
+<li><a href="#/prof-how">How perf works</a>: the kernel interface, kinds of events, counting vs. sampling, and why counters are scarce and get multiplexed.</li>
+<li><a href="#/prof-stat">Counting with perf stat</a>: reading the output, choosing and grouping events, scope, repeats, and top-down level 1.</li>
+<li><a href="#/prof-record">Sampling with perf record</a>: sampling periods, <code>perf report</code> and <code>perf annotate</code>, call graphs, symbols, flame graphs, and how many samples are enough.</li>
+<li><a href="#/prof-precise">Precise sampling and memory profiling</a>: skid, PEBS, IBS, and SPE, load latency with <code>perf mem</code>, and false sharing with <code>perf c2c</code>.</li>
+<li><a href="#/prof-workflow">Profiling workflow and pitfalls</a>: setting up a quiet machine, comparing two builds, and the traps that make profiles lie.</li>
+</ul>
+<h3 id="sec-cheat">Command Cheat Sheet</h3>
+<table>
+<tr><th>Goal</th><th>Command</th></tr>
+<tr><td>Basic counts for one run</td><td><code>perf stat ./sim trace.gz</code></td></tr>
+<tr><td>Chosen events, five repeats</td><td><code>perf stat -r 5 -e cycles,instructions,branch-misses ./sim</code></td></tr>
+<tr><td>Top-down level 1</td><td><code>perf stat -M TopdownL1 ./sim</code></td></tr>
+<tr><td>Hot functions with call stacks</td><td><code>perf record -g ./sim</code>, then <code>perf report</code></td></tr>
+<tr><td>Hot instructions in one function</td><td><code>perf annotate tick</code></td></tr>
+<tr><td>Attach to a running process for 10 s</td><td><code>perf record -g -p &lt;pid&gt; -- sleep 10</code></td></tr>
+<tr><td>Load latency and data source</td><td><code>perf mem record ./sim</code>, then <code>perf mem report</code></td></tr>
+<tr><td>False sharing</td><td><code>perf c2c record ./sim</code>, then <code>perf c2c report</code></td></tr>
+<tr><td>List the events this CPU has</td><td><code>perf list</code></td></tr>
+</table>`,
+  practice: {
+    guided: [
+      {
+        q: String.raw`<p>For each question about a cycle-level simulator, which perf subcommand do you reach for first, and why?</p><p>Given:</p><ul><li>Question 1: is the new build faster, and is its IPC higher or lower?</li><li>Question 2: which function takes the most time?</li><li>Question 3: which load instruction in that function misses the last-level cache most often?</li><li>Question 4: two worker threads each update their own counter, and scaling from 1 to 2 threads gives almost no speedup</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Question 1.</strong> This is a "how much" question over the whole run, so count: <code>perf stat -r 5 -e cycles,instructions</code> on each build. Comparing cycles (not only time) removes frequency changes, and IPC is instructions over cycles.</li><li><strong>Question 2.</strong> A "where" question: sample with <code>perf record -g</code> and read the Self column of <code>perf report</code>. Counting can't attribute anything to a function.</li><li><strong>Question 3.</strong> Ordinary sampling skids past the load, so use a precise event such as <code>perf record -e mem_load_retired.l3_miss:pp</code> on Intel, or <code>perf mem record</code>, which also reports the data source.</li><li><strong>Question 4.</strong> Poor scaling with per-thread counters that share a cache line is the classic false-sharing signature, and <code>perf c2c</code> finds cache lines bounced between cores by writes, with the offsets each thread touches.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: String.raw`<p>After a merge, your simulator runs 15% slower on the regression trace. Walk through how you'd use perf to find out why.</p><p>Given:</p><ul><li>Both builds (before and after the merge) are available and built with the same compiler flags</li><li>The machine is a quiet x86 server you can pin threads on</li><li>The simulator is single-threaded</li></ul>`,
+        a: String.raw`<ol><li><strong>Confirm and size it.</strong> Pin to one core and run <code>perf stat -r 5 -e cycles,instructions</code> on both builds. If cycles rose 15%, it's real work, not frequency. Then split it: did instructions rise (more work) or IPC fall (same work, executed worse)?</li><li><strong>If instructions rose,</strong> <code>perf record</code> both builds and run <code>perf diff</code>. The functions whose share grew, or that are new, are where the extra work lives. Read the merge's changes to those functions.</li><li><strong>If IPC fell,</strong> run top-down level 1 on both. A jump in back-end bound points at memory, so compare cache and TLB miss counts per kilo-instruction. A jump in front-end bound points at code layout or size (instruction cache, iTLB). A jump in bad speculation points at a new hard-to-predict branch.</li><li><strong>Find the instruction.</strong> Use a precise event for the category that grew (for example L3 misses with <code>:pp</code>), then <code>perf annotate</code> the hot function in both builds.</li><li><strong>Prove it</strong> by reverting just that piece, or by writing a microbenchmark of it, and checking that the counters and time move back.</li></ol>`
+      }
+    ]
+  }
+}, [
+{
+  id: "prof-how",
+  region: "prof",
+  title: "How Perf Works",
+  sections: [
+    { id: "interface", label: "The Kernel Interface" },
+    { id: "events", label: "Kinds of Events" },
+    { id: "count-sample", label: "Counting and Sampling" },
+    { id: "counters", label: "Hardware Counters Are Scarce" },
+    { id: "multiplex", label: "Multiplexing and Scaling" },
+    { id: "access", label: "Permissions and Where It Works" }
+  ],
+  body: String.raw`
+<p>Before running perf it helps to know what it is: a thin user-space tool over a kernel subsystem that programs the CPU's performance monitoring unit (PMU). Most surprises in perf output, such as numbers in parentheses, <code>&lt;not counted&gt;</code>, or nothing at all inside a VM, come from the layer underneath.</p>
+
+<h3 id="sec-interface">The Kernel Interface</h3>
+<p>The <code>perf</code> tool lives in the kernel source tree (<code>tools/perf</code>), and everything it does goes through one system call, <code>perf_event_open(2)</code>. The call takes a description of an event (type, config, whether to count or sample, which process and which CPU) and returns a file descriptor:</p>
+<ul>
+<li><strong>Counting:</strong> <code>read()</code> on the descriptor returns the count, plus how long the event was enabled and how long it actually ran on a counter.</li>
+<li><strong>Sampling:</strong> the kernel writes a record into a ring buffer that the tool maps with <code>mmap()</code>, each time the counter overflows.</li>
+</ul>
+<p>The kernel saves and restores counters on every context switch, so a per-process event counts only that process, wherever it runs. A per-CPU event (<code>-a</code> or <code>-C</code>) counts everything on that CPU instead.</p>
+
+<h3 id="sec-events">Kinds of Events</h3>
+<ul>
+<li><strong>Hardware events,</strong> counted by the PMU: generic names (<code>cycles</code>, <code>instructions</code>, <code>branch-misses</code>, <code>cache-misses</code>) that the kernel maps to each CPU's own event, plus every model-specific event in the vendor's list (Intel <code>mem_load_retired.l3_miss</code>, AMD <code>ls_dmnd_fills_from_sys.dram_io_far</code>, Arm <code>l2d_cache_refill</code>). <code>perf list</code> prints what this CPU supports.</li>
+<li><strong>Raw events,</strong> for anything not in the list: <code>-e r01c4</code> (on Intel, umask 0x01 and event 0xc4), or the explicit form <code>-e cpu/event=0xc4,umask=0x01/</code>.</li>
+<li><strong>Software events,</strong> counted by the kernel, so they work everywhere, VMs included: <code>task-clock</code>, <code>context-switches</code>, <code>cpu-migrations</code>, <code>page-faults</code>.</li>
+<li><strong>Tracepoints and probes:</strong> fixed kernel trace points (<code>sched:sched_switch</code>, <code>syscalls:sys_enter_read</code>) and dynamic probes on any kernel or user function (<code>perf probe</code>).</li>
+<li><strong>Uncore events:</strong> counters outside the core, such as memory-controller reads (Intel <code>uncore_imc</code>), which count for the whole socket and need <code>-a</code>.</li>
+</ul>
+<p>Generic names are a convenience, not a definition. On one CPU <code>cache-misses</code> means last-level cache misses, and on another it may mean something else, so for anything you'll put in a report, name the model-specific event.</p>
+
+<h3 id="sec-count-sample">Counting and Sampling</h3>
+<p>The same counter is used in two ways:</p>
+<ul>
+<li><strong>Counting</strong> (<code>perf stat</code>): start at 0, read at the end. Overhead is close to zero, since the hardware does the counting and the kernel only saves the counter on context switches.</li>
+<li><strong>Sampling</strong> (<code>perf record</code>): preload the counter so it overflows after N events (the <em>sample period</em>). The overflow raises an interrupt (an NMI on x86), and the handler records the PC, the thread, and optionally the call stack, then reloads the counter. Overhead grows with the sample rate.</li>
+</ul>
+<p>With <code>-F</code> (frequency mode, the default at 4000 samples per second), the kernel keeps adjusting the period to hit that rate. With <code>-c</code> it uses a fixed period. A fixed period on an event like L3 misses makes each sample stand for the same number of misses, so sample counts compare directly across functions.</p>
+
+<h3 id="sec-counters">Hardware Counters Are Scarce</h3>
+<p>A core has only a handful of programmable counters, and each one counts one event at a time:</p>
+<table>
+<tr><th>Core</th><th>General-purpose counters per thread</th><th>Fixed counters</th></tr>
+<tr><td>Intel Skylake</td><td>4 with Hyper-Threading on, 8 with it off</td><td>Instructions, core cycles, reference cycles</td></tr>
+<tr><td>Intel Ice Lake and later (Golden Cove, Redwood Cove)</td><td>8</td><td>The same three, plus top-down slots</td></tr>
+<tr><td>AMD Zen 2 through Zen 5</td><td>6</td><td>None</td></tr>
+<tr><td>Arm Neoverse N1, V1, V2</td><td>6</td><td>Cycles</td></tr>
+</table>
+<p>Some events can only use certain counters (several Intel memory events are restricted to counters 0 to 3), and the Linux NMI watchdog holds a cycles counter of its own while it's enabled. The practical limit is often lower than the table.</p>
+
+<h3 id="sec-multiplex">Multiplexing and Scaling</h3>
+<p>Ask for more events than there are counters and the kernel <em>multiplexes</em>: it rotates the events onto the counters, by default every timer tick (tunable in <code>/sys/bus/event_source/devices/cpu/perf_event_mux_interval_ms</code>). Each event then counts only part of the run, and perf scales it up:</p>
+<div class="math chain"><span>\(\displaystyle \hat{N} = N_{\text{raw}} \times \frac{t_{\text{enabled}}}{t_{\text{running}}} \)</span></div>
+<p>perf stat prints \(t_{\text{running}} / t_{\text{enabled}}\) in parentheses after a scaled count, for example <code>(62.50%)</code>. No percentage means the event ran the whole time. The scaled count is an estimate, and it's only unbiased if the event's rate during its slices matches the run as a whole. Two consequences:</p>
+<ul>
+<li><strong>Ratios between multiplexed events can be wrong</strong> even if each estimate is good, because the numerator and denominator were counted at different times. Put events whose ratio you want in a <em>group</em> (<code>-e '{cycles,instructions}'</code>), which the kernel schedules all at once or not at all.</li>
+<li><strong>A group bigger than the counters never runs.</strong> perf stat prints <code>&lt;not counted&gt;</code> for it, and <code>&lt;not supported&gt;</code> for an event the PMU doesn't have.</li>
+</ul>
+
+<h3 id="sec-access">Permissions and Where It Works</h3>
+<ul>
+<li><strong><code>/proc/sys/kernel/perf_event_paranoid</code></strong> controls unprivileged use. Upstream's default, 2, lets a user profile their own processes in user space only (no kernel samples, no system-wide counting). 1 adds kernel profiling, 0 adds CPU-wide events, and −1 removes the limits. Debian and Ubuntu kernels add stricter levels above 2 that block unprivileged use entirely. The <code>CAP_PERFMON</code> capability (Linux 5.8 and later) grants access without full root.</li>
+<li><strong><code>/proc/sys/kernel/kptr_restrict</code></strong> hides kernel symbol addresses, so kernel samples show as raw addresses until it's 0 or you're root.</li>
+<li><strong>Virtual machines</strong> may expose no PMU at all, or a subset. Software events still work, and <code>perf record</code> falls back to timer-based <code>cpu-clock</code> sampling. A one-line check is <code>perf stat -e cycles true</code>: <code>&lt;not supported&gt;</code> means there are no hardware counters here.</li>
+</ul>`,
+  practice: {
+    guided: [
+      {
+        q: String.raw`<p>You ask perf stat for 9 events on an AMD Zen 4 core, without groups, so the kernel multiplexes them. What do the two events below really count, and what is the L2 miss rate per kilo-instruction?</p><p>Given:</p><ul><li>Counters: 6 general-purpose per thread, no fixed counters</li><li>Run length (time enabled for every event): 12.0 s</li><li>L2 demand misses: raw count 1.8 × 10<sup>8</sup> misses, time running 4.5 s</li><li>Instructions: raw count 2.6 × 10<sup>10</sup> instructions, time running 8.0 s</li><li>Assume each event's rate in its running slices matches the run as a whole</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>What perf prints.</strong> The percentage after each count is the share of the run that event was on a counter.<div class="math chain"><span>\(\displaystyle s_{\text{miss}} = \frac{4.5\ \text{s}}{12.0\ \text{s}} \)</span><span>\(\displaystyle = 37.5\% \)</span></div><div class="math chain"><span>\(\displaystyle s_{\text{ins}} = \frac{8.0\ \text{s}}{12.0\ \text{s}} \)</span><span>\(\displaystyle \approx 66.67\% \)</span></div></li><li><strong>Scaled misses.</strong> The event counted only during its slices, so scale the raw count up by enabled time over running time.<div class="math chain"><span>\(\displaystyle \hat{N}_{\text{miss}} = 1.8 \times 10^{8}\ \text{misses} \times \frac{12.0\ \text{s}}{4.5\ \text{s}} \)</span><span>\(\displaystyle = 4.8 \times 10^{8}\ \text{misses} \)</span></div></li><li><strong>Scaled instructions.</strong> Zen 4 has no fixed instruction counter, so instructions were multiplexed too.<div class="math chain"><span>\(\displaystyle \hat{N}_{\text{ins}} = 2.6 \times 10^{10}\ \text{instructions} \times \frac{12.0\ \text{s}}{8.0\ \text{s}} \)</span><span>\(\displaystyle = 3.9 \times 10^{10}\ \text{instructions} \)</span></div></li><li><strong>Misses per kilo-instruction.</strong> Divide the two estimates and scale to 1000 instructions.<div class="math chain"><span>\(\displaystyle \text{MPKI} = \frac{4.8 \times 10^{8}\ \text{misses}}{3.9 \times 10^{10}\ \text{instructions}} \times 1000 \)</span><span>\(\displaystyle \approx \frac{\mathbf{12.3}\ \textbf{misses}}{\mathbf{1000}\ \textbf{instructions}} \)</span></div>The two counts came from different slices of the run, so this ratio is only as good as the assumption that both rates were steady. Counting <code>{instructions,l2_misses}</code> as a group would make it exact.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: String.raw`<p>A colleague multiplexes many events over a simulator run and reports an L3 miss count you don't believe. Work out what perf reported, how far off it is, and why. When does this happen on real runs, and how do you avoid it?</p><p>Given:</p><ul><li>Time enabled: 12 s</li><li>Phase A lasts 4 s, with 2.0 × 10<sup>8</sup> L3 misses/s</li><li>Phase B lasts 8 s, with 0.25 × 10<sup>8</sup> L3 misses/s</li><li>The rotation happened to line up with the phases, so the miss event was on a counter for 3 s of phase A and 1 s of phase B</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>True count.</strong> Add the misses of the two phases.<div class="math chain"><span>\(\displaystyle N = 4\ \text{s} \times \frac{2.0 \times 10^{8}\ \text{misses}}{1\ \text{s}} + 8\ \text{s} \times \frac{0.25 \times 10^{8}\ \text{misses}}{1\ \text{s}} \)</span><span>\(\displaystyle = 1.0 \times 10^{9}\ \text{misses} \)</span></div></li><li><strong>Raw count.</strong> The counter saw only its slices.<div class="math chain"><span>\(\displaystyle N_{\text{raw}} = 3\ \text{s} \times \frac{2.0 \times 10^{8}\ \text{misses}}{1\ \text{s}} + 1\ \text{s} \times \frac{0.25 \times 10^{8}\ \text{misses}}{1\ \text{s}} \)</span><span>\(\displaystyle = 6.25 \times 10^{8}\ \text{misses} \)</span></div></li><li><strong>What perf reports.</strong> It ran for 3 s + 1 s = 4 s of the 12 s, so perf scales by 12 s / 4 s and prints <code>(33.33%)</code>.<div class="math chain"><span>\(\displaystyle \hat{N} = 6.25 \times 10^{8}\ \text{misses} \times \frac{12\ \text{s}}{3\ \text{s} + 1\ \text{s}} \)</span><span>\(\displaystyle = 1.875 \times 10^{9}\ \text{misses} \)</span></div><div class="math chain"><span>\(\displaystyle \text{error} = \frac{1.875 \times 10^{9}\ \text{misses}}{1.0 \times 10^{9}\ \text{misses}} - 1 \)</span><span>\(\displaystyle = \mathbf{+87.5\%} \)</span></div></li><li><strong>Why.</strong> Scaling assumes the event's slices are a fair sample of the run. Here it spent 75% of its time in the miss-heavy phase, which is only a third of the run.</li><li><strong>When it happens.</strong> Rotation is every few milliseconds, so seconds-long phases normally average out. It bites on short runs (a few rotations in total), on work that is periodic near the rotation interval, and on per-interval output (<code>-I 100</code>), where each interval holds only a few slices.</li><li><strong>How to avoid it.</strong> Ask for no more events than counters, split the list across repeated runs, and group events whose ratio matters. If you must multiplex, check that the percentages are high and that <code>-r</code> repeats agree.</li></ol>`
+      },
+      {
+        q: String.raw`<p>On a Sapphire Rapids server (Golden Cove cores, Hyper-Threading on), <code>perf stat -e '{e1,...,e10}'</code> with 10 general-purpose memory events in one group prints <code>&lt;not counted&gt;</code> for all of them. Splitting them into two groups of 5 works, but some show percentages below 100%. Explain both results.</p><p>Given:</p><ul><li>Golden Cove: 8 general-purpose counters per logical thread, plus fixed counters for instructions, cycles, reference cycles, and top-down slots</li><li>None of the 10 events can use a fixed counter</li><li>The NMI watchdog is enabled</li></ul>`,
+        a: String.raw`<p>The kernel schedules a group all at once or not at all. Ten events that each need a general-purpose counter can never fit on 8 counters, so the group never runs and every member reads <code>&lt;not counted&gt;</code>. Two groups of 5 each fit, but not at the same time (10 events, 8 counters), so the kernel rotates the groups and each one runs for only part of the run. Counts are scaled up, and the printed percentage is that group's share of the time. Inside a group the ratios are still exact, because all members ran together. The NMI watchdog makes things tighter, not looser, because it keeps a cycles event of its own permanently scheduled, so perf prints a hint to disable it (<code>sysctl kernel.nmi_watchdog=0</code>) when counters run short. Some Intel memory events are also restricted to a subset of the counters, which can force rotation even when the total count fits. The fix is two runs with one group each, or groups small enough that both fit at once (4 each, or fewer if the watchdog's cycles event sits on a general-purpose counter).</p>`
+      }
+    ]
+  }
+},
+
+{
+  id: "prof-stat",
+  region: "prof",
+  title: "Counting with Perf Stat",
+  sections: [
+    { id: "first-run", label: "A First Run" },
+    { id: "reading", label: "Reading the Output" },
+    { id: "choosing", label: "Choosing Events" },
+    { id: "scope", label: "What and Where to Count" },
+    { id: "repeats", label: "Repeats and Noise" },
+    { id: "topdown", label: "Top-Down Level 1" }
+  ],
+  body: String.raw`
+<p><code>perf stat</code> runs a command and prints event counts when it exits. It's the cheapest measurement perf makes and the right first step: it tells you how much work was done, how fast, and roughly what kind of bottleneck you have, before you look at any code.</p>
+
+<h3 id="sec-first-run">A First Run</h3>
+<p>A run of a cycle-level simulator on one trace, with five events chosen by hand:</p>
+<pre><code>$ perf stat -e task-clock,cycles,instructions,branches,branch-misses ./sim trace.gz
+
+ Performance counter stats for './sim trace.gz':
+
+          8,412.53 msec task-clock                #    0.999 CPUs utilized
+    41,221,397,812      cycles                    #    4.900 GHz
+    92,318,205,664      instructions              #    2.24  insn per cycle
+    17,804,662,019      branches                  #    2.116 G/sec
+       356,093,240      branch-misses             #    2.00% of all branches
+
+       8.420817431 seconds time elapsed
+
+       8.301264000 seconds user
+       0.111083000 seconds sys</code></pre>
+<p>Without <code>-e</code>, perf stat picks a default set (task-clock, context switches, migrations, page faults, cycles, instructions, branches, branch misses, and on newer Intel cores top-down level 1).</p>
+
+<h3 id="sec-reading">Reading the Output</h3>
+<p>The left column is the count, and everything after <code>#</code> is a derived metric perf computes from it:</p>
+<ul>
+<li><strong>task-clock</strong> is CPU time the command used (here 8.41 s). "CPUs utilized" is task-clock over elapsed time, so 0.999 means one busy thread.</li>
+<li><strong>GHz</strong> is cycles over task-clock, the average frequency while running: 41.22 × 10<sup>9</sup> cycles / 8.41 s = 4.9 GHz. When turbo or thermal limits move the clock, compare cycles, not seconds.</li>
+<li><strong>insn per cycle</strong> is IPC, 2.24 here. Instruction counts are deterministic for a deterministic program, so two builds that differ in instructions did different work.</li>
+<li><strong>Per-second rates and percentages</strong> such as 2.00% of branches mispredicted. For a model it's more useful to turn these into per-kilo-instruction rates: 356 × 10<sup>6</sup> / 92.3 × 10<sup>9</sup> × 1000 ≈ 3.9 mispredicts per kilo-instruction.</li>
+<li><strong>user and sys</strong> split CPU time between the program and the kernel. A large sys share means system calls, page faults, or I/O are part of the story.</li>
+</ul>
+
+<h3 id="sec-choosing">Choosing Events</h3>
+<ul>
+<li><code>perf list</code> shows every event, grouped by PMU, and <code>perf list -v l3</code> searches descriptions.</li>
+<li>Use the vendor's names for anything specific: <code>mem_load_retired.l3_miss</code> on Intel, <code>ls_any_fills_from_sys.dram_io_all</code> on Zen 4, <code>l2d_cache_refill</code> on Arm. Generic names like <code>cache-misses</code> map to different things on different CPUs.</li>
+<li>Modifiers narrow an event: <code>:u</code> counts only user space, <code>:k</code> only the kernel, so <code>cycles:u</code> leaves out time spent in system calls.</li>
+<li>Braces make a group: <code>-e '{cycles,instructions,mem_load_retired.l3_miss}'</code>. Members run together, so their ratios are exact even if the group gets multiplexed (see <a href="#/prof-how/multiplex">multiplexing</a>).</li>
+<li><code>-M</code> picks a named metric group from perf's built-in tables, which brings its own events and formulas: <code>perf stat -M TopdownL1</code>, or <code>perf list metricgroups</code> to see them.</li>
+</ul>
+
+<h3 id="sec-scope">What and Where to Count</h3>
+<table>
+<tr><th>Option</th><th>Counts</th></tr>
+<tr><td><code>perf stat ./cmd</code></td><td>The command and its children, on any CPU</td></tr>
+<tr><td><code>-p &lt;pid&gt;</code>, <code>-t &lt;tid&gt;</code></td><td>An already running process or thread, until Ctrl-C</td></tr>
+<tr><td><code>-a</code></td><td>Every CPU, every process (needs privileges)</td></tr>
+<tr><td><code>-C 2,3</code></td><td>Only CPUs 2 and 3, every process on them</td></tr>
+<tr><td><code>-A</code>, <code>--per-core</code>, <code>--per-socket</code></td><td>System-wide counts split per CPU, core, or socket instead of summed</td></tr>
+<tr><td><code>-I 500</code></td><td>Print counts every 500 ms, to see phases</td></tr>
+<tr><td><code>-x,</code></td><td>Comma-separated output for scripts</td></tr>
+</table>
+<p>For a multi-threaded simulator, the default counts all threads together, and <code>--per-thread</code> with <code>-p</code> splits them.</p>
+
+<h3 id="sec-repeats">Repeats and Noise</h3>
+<p><code>-r 10</code> runs the command 10 times and prints the mean of each count with <code>( +- x% )</code>. That figure is the standard error of the mean (the sample standard deviation divided by \(\sqrt{n}\)), as a share of the mean, not the spread of single runs. It tells you how well the mean is pinned down, which is what you need to decide whether two builds differ (see <a href="#/math-ci">confidence intervals</a> and <a href="#/prof-workflow/compare">comparing two builds</a>).</p>
+
+<h3 id="sec-topdown">Top-Down Level 1</h3>
+<p>Top-down analysis (see <a href="#/perf-bottlenecks">bottleneck types</a>) splits the core's issue <em>slots</em>, width × cycles, into four shares: front-end bound, bad speculation, retiring, and back-end bound. On Intel Ice Lake and later, a fixed counter counts slots and the <code>PERF_METRICS</code> register reports the four shares directly, so it costs no general-purpose counters:</p>
+<pre><code>$ perf stat -M TopdownL1 ./sim trace.gz        # or: perf stat --topdown
+$ perf stat -M TopdownL2 ./sim trace.gz        # next level, where supported</code></pre>
+<p>On older Intel cores perf computes the same shares from four ordinary events (the formulas are in the practice below), and AMD Zen 4 publishes its own pipeline-utilization metric groups (<code>perf stat -M PipelineL1</code>). Arm Neoverse cores provide <code>STALL_FRONTEND</code> and <code>STALL_BACKEND</code>, which count stalled <em>cycles</em> rather than slots, as in the <a href="#/perf-find-cause/silicon">Graviton example</a>. Pmu-tools' <code>toplev</code> drives perf through all the levels and picks the events per CPU.</p>`,
+  practice: {
+    guided: [
+      {
+        q: String.raw`<p>On a Cascade Lake server (Skylake-SP cores, 4-wide allocation), you count the top-down level 1 events by hand because the metric tables are missing. What are the four level 1 shares, and which category do you drill into?</p><p>Given:</p><ul><li><code>CPU_CLK_UNHALTED.THREAD</code>: 2.0 × 10<sup>10</sup> cycles</li><li><code>IDQ_UOPS_NOT_DELIVERED.CORE</code>: 1.2 × 10<sup>10</sup> slots</li><li><code>UOPS_ISSUED.ANY</code>: 3.4 × 10<sup>10</sup> micro-ops</li><li><code>UOPS_RETIRED.RETIRE_SLOTS</code>: 3.0 × 10<sup>10</sup> slots</li><li><code>INT_MISC.RECOVERY_CYCLES</code>: 0.5 × 10<sup>9</sup> cycles</li><li>Level 1 formulas, with slots = 4 slots/cycle × cycles:<ul><li>front-end bound = not-delivered slots / slots</li><li>bad speculation = (issued − retired slots + 4 slots/cycle × recovery cycles) / slots</li><li>retiring = retired slots / slots</li><li>back-end bound = 1 − the other three</li></ul></li><li>The thread had the core to itself (no Hyper-Threading sibling running)</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Total slots.</strong> Each cycle offers 4 allocation slots.<div class="math chain"><span>\(\displaystyle S = \frac{4\ \text{slots}}{1\ \text{cycle}} \times 2.0 \times 10^{10}\ \text{cycles} \)</span><span>\(\displaystyle = 8.0 \times 10^{10}\ \text{slots} \)</span></div></li><li><strong>Front-end bound.</strong> Slots the front end left empty while the back end could take micro-ops.<div class="math chain"><span>\(\displaystyle FE = \frac{1.2 \times 10^{10}\ \text{slots}}{8.0 \times 10^{10}\ \text{slots}} \)</span><span>\(\displaystyle = \mathbf{15\%} \)</span></div></li><li><strong>Bad speculation.</strong> Micro-ops issued but never retired were wasted, and so were the slots during recovery after each flush.<div class="math chain"><span>\(\displaystyle BS = \frac{3.4 \times 10^{10}\ \text{slots} - 3.0 \times 10^{10}\ \text{slots} + \frac{4\ \text{slots}}{1\ \text{cycle}} \times 0.5 \times 10^{9}\ \text{cycles}}{8.0 \times 10^{10}\ \text{slots}} \)</span><span>\(\displaystyle = \mathbf{7.5\%} \)</span></div></li><li><strong>Retiring.</strong> Slots that did useful work.<div class="math chain"><span>\(\displaystyle RET = \frac{3.0 \times 10^{10}\ \text{slots}}{8.0 \times 10^{10}\ \text{slots}} \)</span><span>\(\displaystyle = \mathbf{37.5\%} \)</span></div></li><li><strong>Back-end bound.</strong> Whatever is left: slots where micro-ops were ready to allocate but the back end had no room.<div class="math chain"><span>\(\displaystyle BE = 1 - 0.15 - 0.075 - 0.375 \)</span><span>\(\displaystyle = \mathbf{40\%} \)</span></div></li><li><strong>Where to drill.</strong> Back-end bound is the largest share, so the next round of counters splits it into memory-bound and core-bound (level 2), for example with <code>CYCLE_ACTIVITY.STALLS_MEM_ANY</code>.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: String.raw`<p>You optimize a simulator, and its run time drops about 6%, but cycles drop only about 1%. What happened, and how much of the gain is your change?</p><p>Given:</p><ul><li>Machine: TSC (reference clock) at 2.6 GHz</li><li>Before: task-clock 10.40 s, cycles 4.68 × 10<sup>10</sup> cycles</li><li>After: task-clock 9.80 s, cycles 4.63 × 10<sup>10</sup> cycles</li><li>Instruction counts are unchanged</li><li>Single-threaded, no time spent halted</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Time saved.</strong><div class="math chain"><span>\(\displaystyle \Delta t = 1 - \frac{9.80\ \text{s}}{10.40\ \text{s}} \)</span><span>\(\displaystyle \approx 5.8\% \)</span></div></li><li><strong>Cycles saved.</strong> Cycles don't depend on the clock rate, so this is the part due to the code (or to effects of the change on the microarchitecture).<div class="math chain"><span>\(\displaystyle \Delta c = 1 - \frac{4.63 \times 10^{10}\ \text{cycles}}{4.68 \times 10^{10}\ \text{cycles}} \)</span><span>\(\displaystyle \approx \mathbf{1.1\%} \)</span></div></li><li><strong>Average frequency.</strong> Cycles over task-clock, which perf prints as GHz.<div class="math chain"><span>\(\displaystyle f_{\text{before}} = \frac{4.68 \times 10^{10}\ \text{cycles}}{10.40\ \text{s}} \)</span><span>\(\displaystyle = 4.50\ \text{GHz} \)</span></div><div class="math chain"><span>\(\displaystyle f_{\text{after}} = \frac{4.63 \times 10^{10}\ \text{cycles}}{9.80\ \text{s}} \)</span><span>\(\displaystyle \approx 4.72\ \text{GHz} \)</span></div>The same follows from <code>ref-cycles</code>, which ticks at the 2.6 GHz reference rate while the core is unhalted: the before run would read 2.6 GHz × 10.40 s = 2.704 × 10<sup>10</sup> reference cycles, and frequency = 2.6 GHz × cycles / ref-cycles.</li><li><strong>Verdict.</strong> About 1.1% is the change, and the rest is the clock running about 5% faster in the second run, from turbo headroom, temperature, or other load on the socket. Same instructions, fewer cycles means IPC rose slightly. Report cycles (or fix the frequency, see <a href="#/prof-workflow/setup">setting up the machine</a>), and repeat with <code>-r</code> to see whether 1.1% is beyond the noise.</li></ol>`
+      },
+      {
+        q: String.raw`<p>Why is <code>perf stat -e cycles,instructions</code> on a heavily multiplexed run less trustworthy for IPC than <code>perf stat -e '{cycles,instructions}'</code>, and on which CPUs does it not matter?</p><p>Given:</p><ul><li>The run asks for more events than the core has counters</li><li>Compare Intel Golden Cove with AMD Zen 4</li></ul>`,
+        a: String.raw`<p>IPC is a ratio, and the numerator and denominator must come from the same stretch of execution. Ungrouped, the two events can land in different rotation slices, each scaled up on its own, so a phase with high IPC can inflate instructions while cycles were sampled in a slow phase. In a group they are scheduled together, so the ratio is exact over the slices they ran, even if the group was on the counters only part of the time. On Intel cores, cycles and instructions have fixed counters that never rotate, so both count 100% of the run and the problem doesn't arise for this pair (it still does for general-purpose events). AMD Zen 4 has no fixed counters, so cycles and instructions take general-purpose counters and rotate with everything else, and grouping matters there.</p>`
+      }
+    ]
+  }
+},
+
+{
+  id: "prof-record",
+  region: "prof",
+  title: "Sampling with Perf Record",
+  sections: [
+    { id: "sampling", label: "How Sampling Works" },
+    { id: "report", label: "Reading Perf Report" },
+    { id: "annotate", label: "Down to the Instruction" },
+    { id: "callgraph", label: "Call Graphs" },
+    { id: "symbols", label: "Symbols, Inlining, and Missing Frames" },
+    { id: "flame", label: "Perf Script and Flame Graphs" },
+    { id: "enough", label: "How Many Samples Are Enough" }
+  ],
+  body: String.raw`
+<p><code>perf record</code> answers "where": it interrupts the program every so often, notes where it was, and writes the samples to <code>perf.data</code>. <code>perf report</code> then counts how many samples landed in each function, and <code>perf annotate</code> in each instruction.</p>
+
+<h3 id="sec-sampling">How Sampling Works</h3>
+<pre><code>$ perf record -g ./sim trace.gz          # cycles, 4000 samples/s, with call stacks
+$ perf record -F 999 -g ./sim trace.gz   # 999 samples/s
+$ perf record -e cycles -c 1000003 ./sim # one sample per 1,000,003 cycles</code></pre>
+<ul>
+<li>The default event is <code>cycles</code> (or <code>cpu-clock</code>, a timer, where no PMU is available), so sample counts measure where time goes.</li>
+<li><code>-F</code> sets a target rate and lets the kernel adjust the period. <code>-c</code> fixes the period. Odd values like 999 Hz or 1,000,003 cycles avoid sampling in lockstep with something periodic in the program, which would always land on the same code.</li>
+<li>The kernel caps the rate (<code>/proc/sys/kernel/perf_event_max_sample_rate</code>) and throttles if the interrupt handler takes too long, which perf reports as "throttled" samples.</li>
+<li>Any event can drive sampling: <code>-e branch-misses</code> shows where mispredicts happen, and <code>-e mem_load_retired.l3_miss</code> shows where L3 misses happen, though ordinary sampling lands a few instructions late (see <a href="#/prof-precise/skid">skid</a>).</li>
+</ul>
+
+<h3 id="sec-report">Reading Perf Report</h3>
+<p><code>perf report</code> opens an interactive list sorted by share of samples. With call graphs it shows two columns:</p>
+<ul>
+<li><strong>Self</strong>: samples whose PC was in the function itself. This is where the CPU actually spent its time.</li>
+<li><strong>Children</strong>: Self plus every sample whose call stack passed through the function. <code>main</code> is always near 100%. This tells you which subtree to look at, not which code to change.</li>
+</ul>
+<p>Useful options:</p>
+<ul>
+<li><code>--no-children</code> sorts by Self only, the classic flat profile.</li>
+<li><code>--sort dso,sym</code> groups by library first, which quickly shows time in libc, libm, or the kernel.</li>
+<li><code>--stdio</code> prints text instead of the interactive interface, for logs and diffs.</li>
+<li><code>--comm sim</code> and <code>--tid</code> filter by process name or thread.</li>
+<li>In the interactive view, <kbd>Enter</kbd> on a function expands its callers or callees, and <kbd>a</kbd> annotates it.</li>
+</ul>
+
+<h3 id="sec-annotate">Down to the Instruction</h3>
+<p><code>perf annotate tick</code> disassembles the function and puts the share of its samples next to each instruction, interleaved with source lines if the binary has debug info (<code>-g</code>). Two things to remember when reading it:</p>
+<ul>
+<li>With ordinary sampling, the hot instruction is often the one <em>after</em> the expensive one: a load that missed shows little, and the instruction that consumed its value, or the next one to retire, shows a lot. Use a precise event to pin it down (see <a href="#/prof-precise/precise">precise modifiers</a>).</li>
+<li>Look for the signatures the <a href="#/r/stall">stall pages</a> describe: spills and reloads to the stack in a hot loop, a divide on the critical path, a chain of pointer loads.</li>
+</ul>
+
+<h3 id="sec-callgraph">Call Graphs</h3>
+<p><code>-g</code> (same as <code>--call-graph fp</code>) records the call stack with each sample. There are three ways to collect it:</p>
+<table>
+<tr><th>Method</th><th>How</th><th>Cost and limits</th></tr>
+<tr><td><code>fp</code></td><td>Walks the chain of saved frame pointers in the kernel at sample time</td><td>Cheap and small (a few hundred bytes per sample). Breaks wherever code was built without frame pointers, which GCC and Clang omit at <code>-O2</code> on x86-64 unless told <code>-fno-omit-frame-pointer</code></td></tr>
+<tr><td><code>dwarf</code></td><td>Copies the top of the user stack (8 KB by default) and the registers into each sample, and unwinds later with the DWARF unwind tables</td><td>Works without frame pointers. Large files and slow reports, and stacks deeper than the copied bytes get cut off. <code>--call-graph dwarf,16384</code> changes the size</td></tr>
+<tr><td><code>lbr</code></td><td>Uses Intel's Last Branch Record in call-stack mode (Haswell and later) to read the most recent calls from hardware</td><td>Very cheap and needs no frame pointers, but user space only and limited to the LBR depth (16 entries on Haswell, 32 on Skylake and later)</td></tr>
+</table>
+<p>For your own C or C++ code, building with <code>-fno-omit-frame-pointer</code> and using <code>fp</code> is the simplest choice. The cost of keeping the frame pointer is usually around 1% or less. Several distributions (Fedora 38 and Ubuntu 24.04 among them) now build their packages that way for this reason.</p>
+
+<h3 id="sec-symbols">Symbols, Inlining, and Missing Frames</h3>
+<ul>
+<li><strong>Hex addresses instead of names:</strong> the binary was stripped, or perf can't find it. Keep a symbol table (don't strip) and debug info (<code>-g</code>, which doesn't change the generated code). perf keeps copies of the binaries it saw in <code>~/.debug</code>, keyed by build ID, so rebuilding later doesn't mix up symbols.</li>
+<li><strong>A function you expected is missing:</strong> it was inlined, so its samples belong to the caller. <code>perf report --inline</code> or <code>-s srcline</code> uses debug info to recover the inlined frames, and <code>__attribute__((noinline))</code> on it during profiling separates it at the cost of slightly changing the code.</li>
+<li><strong><code>[unknown]</code> frames</strong> are almost always frame-pointer unwinding through code without frame pointers, such as a library built the default way. Switch to <code>dwarf</code> or <code>lbr</code> for that run.</li>
+<li><strong>JIT-compiled code</strong> (Java, Node, LuaJIT) needs the runtime to write <code>/tmp/perf-&lt;pid&gt;.map</code>, which perf reads to name the generated functions.</li>
+<li><strong>Kernel symbols</strong> need <code>kptr_restrict</code> 0 or root (see <a href="#/prof-how/access">permissions</a>).</li>
+</ul>
+
+<h3 id="sec-flame">Perf Script and Flame Graphs</h3>
+<p><code>perf script</code> dumps every sample as text: thread, time, event, and the stack. That makes perf data scriptable, and it's how flame graphs are made:</p>
+<pre><code>$ perf record -F 999 -g ./sim trace.gz
+$ perf script | stackcollapse-perf.pl | flamegraph.pl &gt; sim.svg</code></pre>
+<p>A flame graph draws each stack as a column of boxes, callers below callees, and merges identical stacks. Box width is the share of samples, and the left-to-right order is alphabetical, not time. Wide boxes near the top are hot code, and a wide box with nothing on top is Self time. <code>perf report -g caller</code> gives the same information as text.</p>
+
+<h3 id="sec-enough">How Many Samples Are Enough</h3>
+<p>Each sample lands in a given function with probability \(p\), its true share of time, so the measured share over \(n\) samples has a standard error of</p>
+<div class="math chain"><span>\(\displaystyle SE = \sqrt{\frac{p\,(1 - p)}{n}} \)</span></div>
+<p>(the binomial case of the <a href="#/math-clt/se">standard error</a>). A function at a few percent needs tens of thousands of samples before its share is known to a tenth of a percentage point. Short runs at the default rate are fine for finding the top few functions and not for ranking ones with similar shares.</p>`,
+  practice: {
+    guided: [
+      {
+        q: String.raw`<p>You sample a single-threaded simulator and a function shows a share you want to trust. How precise is that share, and how long would the run need to be for a 1% relative standard error?</p><p>Given:</p><ul><li>Sampling: <code>perf record -F 1999</code>, 1999 samples/s, cycles event, one thread busy the whole time</li><li>Run length: 30 s</li><li>The function's measured share of samples: 4.2%</li><li>Treat samples as independent draws, and use the measured share as \(p\)</li><li>Use 1.96 standard errors for a 95% interval</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Number of samples.</strong> Rate times run length.<div class="math chain"><span>\(\displaystyle n = \frac{1999\ \text{samples}}{1\ \text{s}} \times 30\ \text{s} \)</span><span>\(\displaystyle = 59{,}970\ \text{samples} \)</span></div></li><li><strong>Standard error of the share.</strong> Each sample is in the function or not, so the share is a binomial proportion.<div class="math chain"><span>\(\displaystyle SE = \sqrt{\frac{0.042 \times (1 - 0.042)}{59{,}970}} \)</span><span>\(\displaystyle \approx 0.00082 \)</span></div></li><li><strong>95% interval.</strong><div class="math chain"><span>\(\displaystyle 1.96 \times SE = 1.96 \times \sqrt{\frac{0.042 \times (1 - 0.042)}{59{,}970}} \)</span><span>\(\displaystyle \approx 0.0016 \)</span></div>So the share is \(\mathbf{4.2\% \pm 0.16}\) <strong>percentage points</strong>, good enough to rank it against a function at 3.5% and not against one at 4.0%.</li><li><strong>Samples for 1% relative error.</strong> Set \(SE = 0.01 \times p\) and solve for \(n\).<div class="math chain"><span>\(\displaystyle \sqrt{\frac{p\,(1 - p)}{n}} = 0.01\,p \)</span><span>\(\displaystyle n = \frac{1 - p}{0.01^{2}\,p} \)</span><span>\(\displaystyle = \frac{1 - 0.042}{0.01^{2} \times 0.042} \)</span><span>\(\displaystyle \approx 228{,}095\ \text{samples} \)</span></div></li><li><strong>Run length.</strong><div class="math chain"><span>\(\displaystyle t = 228{,}095\ \text{samples} \times \frac{1\ \text{s}}{1999\ \text{samples}} \)</span><span>\(\displaystyle \approx \mathbf{114}\ \textbf{s} \)</span></div>About 3.8 times the 30 s run. Raising the rate instead (say <code>-F 7999</code>) gets there in under 30 s, at the cost of more overhead.</li></ol>`
+      },
+      {
+        q: String.raw`<p>You record a multi-threaded simulator with DWARF call graphs. How much data does it write, and what would you change?</p><p>Given:</p><ul><li>Command: <code>perf record --call-graph dwarf ./sim -j 16</code> at the default 4000 samples/s per thread</li><li>16 threads, all busy</li><li>Run length: 60 s</li><li>Each sample stores 8192 B of user stack (the default dump size), and ignore the smaller fields of each sample</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Data rate.</strong> Every sample from every thread carries the 8192 B stack copy.<div class="math chain"><span>\(\displaystyle R = \frac{8192\ \text{B}}{1\ \text{sample}} \times \frac{4000\ \text{samples}}{1\ \text{s} \cdot \text{thread}} \times 16\ \text{threads} \)</span><span>\(\displaystyle \approx 524\ \text{MB/s} \)</span></div></li><li><strong>Total over the run.</strong><div class="math chain"><span>\(\displaystyle D = \frac{8192\ \text{B}}{1\ \text{sample}} \times \frac{4000\ \text{samples}}{1\ \text{s} \cdot \text{thread}} \times 16\ \text{threads} \times 60\ \text{s} \)</span><span>\(\displaystyle = 31{,}457{,}280{,}000\ \text{B} \)</span><span>\(\displaystyle \approx \mathbf{29.3}\ \textbf{GiB} \)</span></div></li><li><strong>What goes wrong.</strong> Writing at that rate competes with the simulator for disk and memory bandwidth, perf may drop samples (it reports "lost" events) when the ring buffer fills, and <code>perf report</code> then has to unwind every sample offline, which can take longer than the run.</li><li><strong>What to change.</strong><ul><li>Rebuild with <code>-fno-omit-frame-pointer</code> and use <code>-g</code>, which stores a few hundred bytes per sample instead of 8 KB.</li><li>Or use <code>--call-graph lbr</code> on Intel if 32 frames of user-space stack are enough.</li><li>If DWARF is needed (third-party libraries without frame pointers), lower the rate (<code>-F 499</code>), profile one thread or a shorter window (<code>-p</code> with <code>sleep 10</code>), and shrink the dump if the stacks are shallow (<code>--call-graph dwarf,4096</code>).</li></ul></li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: String.raw`<p>In your simulator's profile, how do you read the rows below, and which function do you optimize first?</p><p>Given (from <code>perf report</code> with call graphs, cycles event):</p><ul><li><code>Core::tick()</code>: Children 72%, Self 3%</li><li><code>Cache::lookup()</code>: Children 41%, Self 29%</li><li><code>std::unordered_map::find()</code>: Children 12%, Self 12%, and nearly all its callers are <code>Cache::lookup()</code></li><li><code>Rob::retire()</code>: Children 9%, Self 8%</li></ul>`,
+        a: String.raw`<p>Self is where the CPU actually was, and Children includes everything called beneath. <code>Core::tick()</code> at 72% Children and 3% Self is a driver: almost all of its time is in callees, so there's nothing to change in its own code. <code>Cache::lookup()</code> is the target: 41% of time is inside its subtree, 29% in its own code and 12% in the hash-map <code>find()</code> it calls. That suggests two things to check with <code>perf annotate</code>: what in its own body costs 29% (a loop over ways, a miss on the tag array, a modulo by a non-power-of-two set count), and whether a hash map is the right structure for a set-indexed cache at all, since indexing an array by set would remove the 12% entirely. <code>Rob::retire()</code>, at 8% Self, is worth a look only after that. The shares add up to more than 100% because Children counts each sample in every function on its stack.</p>`
+      },
+      {
+        q: String.raw`<p>Your simulator, built with <code>-O2</code>, profiles with <code>perf record -g</code> and the call graphs are full of <code>[unknown]</code> frames, callers look wrong, and <code>Cache::access()</code>, which you know is hot, doesn't appear at all. Explain each symptom and how you'd fix it.</p><p>Given:</p><ul><li>x86-64 Linux, GCC, default flags apart from <code>-O2</code></li><li><code>Cache::access()</code> is a small function defined in a header</li><li>Some time is spent in libstdc++ and libc</li></ul>`,
+        a: String.raw`<p><code>-g</code> means frame-pointer unwinding, and GCC at <code>-O2</code> on x86-64 omits the frame pointer, using RBP as a general register. The kernel walks whatever is in RBP as if it were a chain of frames, so it either stops (<code>[unknown]</code>) or follows garbage and attributes samples to wrong callers. Fix: rebuild with <code>-fno-omit-frame-pointer</code> (and <code>-mno-omit-leaf-frame-pointer</code> for leaf functions). The system libraries were also built without frame pointers on many distributions, so frames inside libc or libstdc++ still break, and for those use <code>--call-graph dwarf</code> or, on Intel, <code>--call-graph lbr</code>. <code>Cache::access()</code> is missing because it was inlined into its callers, so its samples count as theirs. Build with debug info (<code>-g</code> at compile time, which doesn't change the code) and use <code>perf report --inline</code> or <code>-s sym,srcline</code> to see it, or mark it <code>noinline</code> for a profiling build, knowing that this changes the code being measured slightly.</p>`
+      }
+    ]
+  }
+},
+
+{
+  id: "prof-precise",
+  region: "prof",
+  title: "Precise Sampling and Memory Profiling",
+  sections: [
+    { id: "skid", label: "Skid" },
+    { id: "precise", label: "Precise Modifiers" },
+    { id: "hw", label: "PEBS, IBS, and SPE" },
+    { id: "mem", label: "Load Latency with Perf Mem" },
+    { id: "c2c", label: "False Sharing with Perf C2C" }
+  ],
+  body: String.raw`
+<p>Ordinary sampling tells you which function is hot, but often blames the wrong instruction inside it. Precise sampling fixes that, and on the way it records extra facts about the sampled instruction, like a load's latency and where its data came from, that no counter can give.</p>
+
+<h3 id="sec-skid">Skid</h3>
+<p>An ordinary sample is taken in the overflow interrupt, and the PC it records is wherever the core has gotten to by the time the interrupt is taken. On an out-of-order core that is some instructions after the one that caused the event, and it tends to be the instruction right after a long stall, because that's where retirement resumes. This is <em>skid</em>. A profile of L3 misses with skid piles up on the <code>add</code> after a missing load, and a cycles profile charges a cache miss to the instruction that follows the load.</p>
+
+<h3 id="sec-precise">Precise Modifiers</h3>
+<p>Appending <code>:p</code> to an event asks for less skid, and each extra <code>p</code> asks for more precision:</p>
+<ul>
+<li><code>:p</code> allows a constant skid.</li>
+<li><code>:pp</code> asks for zero skid, the usual choice.</li>
+<li><code>:ppp</code> asks for zero skid and no sampling bias, where the hardware supports it.</li>
+<li><code>:P</code> asks for the most precision this CPU offers.</li>
+</ul>
+<pre><code>$ perf record -e mem_load_retired.l3_miss:pp ./sim      # Intel, via PEBS
+$ perf record -e cycles:pp ./sim                         # precise cycles sampling</code></pre>
+<p>Only some events support precise sampling, and on each vendor it comes from a different mechanism.</p>
+
+<h3 id="sec-hw">PEBS, IBS, and SPE</h3>
+<table>
+<tr><th>Mechanism</th><th>How it works</th><th>What a sample carries</th></tr>
+<tr><td>Intel PEBS (Precise Event-Based Sampling)</td><td>When the counter overflows, hardware captures the state at the next instruction of that event type to retire and writes a record to memory, without an interrupt per sample</td><td>Exact instruction address, registers, and for loads the data address, latency, and data source</td></tr>
+<tr><td>AMD IBS (Instruction-Based Sampling)</td><td>Tags one operation every N fetched or dispatched operations and follows it down the pipeline</td><td>Exact address, whether it hit in each cache and TLB level, latencies, and data source. Exposed as the <code>ibs_op</code> and <code>ibs_fetch</code> PMUs</td></tr>
+<tr><td>Arm SPE (Statistical Profiling Extension)</td><td>Tags one operation every N operations and writes a record to a buffer when it completes</td><td>Address, latency, data source, and events such as TLB walk and mispredict. Exposed as <code>arm_spe_0</code>, with the interval set by <code>-c</code></td></tr>
+</table>
+<p>IBS and SPE sample <em>operations</em> rather than events: they pick ops at random and report what happened to them, so they show both the common case and the rare expensive one. PEBS samples a particular event, so it's the right tool when you already know which event matters. The <a href="#/perf-find-cause/silicon">Graviton example</a> uses SPE to find the load that walks the page table.</p>
+
+<h3 id="sec-mem">Load Latency with Perf Mem</h3>
+<p><code>perf mem</code> wraps the right precise mechanism for this CPU and reports loads and stores by data source:</p>
+<pre><code>$ perf mem record ./sim trace.gz
+$ perf mem report --sort=mem,sym,dso</code></pre>
+<ul>
+<li>Each sample has a <strong>data source</strong> (L1, line fill buffer, L2, L3, local or remote DRAM, another core's cache with a modified line), a <strong>latency</strong> (the weight, in cycles), the data address, and the instruction.</li>
+<li>On Intel, the load-latency PEBS event only samples loads slower than a threshold, 30 cycles by default (<code>--ldlat</code> changes it). Fast L1 and L2 hits are mostly missing from the profile by design.</li>
+<li>Sort by total weight (samples × latency) to see which loads cost the most latency in aggregate. Remember that latency isn't stall time: overlapping misses (high <a href="#/perf-find-cause/mem-concurrency">memory-level parallelism</a>) cost less than their latencies add up to.</li>
+</ul>
+
+<h3 id="sec-c2c">False Sharing with Perf C2C</h3>
+<p>When two cores write different variables on the same cache line, the line bounces between their caches in Modified state (see <a href="#/r/coh">cache coherence</a>), and every access after the other core's write is a coherence miss. <code>perf c2c</code> (cache to cache) finds this:</p>
+<pre><code>$ perf c2c record ./sim -j 8
+$ perf c2c report --stdio</code></pre>
+<ul>
+<li>It samples loads and stores with their data addresses and groups them by cache line.</li>
+<li>Lines are ranked by <strong>HITM</strong> loads: loads that hit a line Modified in another core's cache. Many HITMs on one line means it's being bounced.</li>
+<li>For each hot line it lists the offsets within the line, the code that touched each one, and which CPUs did. Different offsets written by different threads is false sharing. One offset written by all is true sharing.</li>
+</ul>
+<p>The fix for false sharing is to give each thread's data its own line, with <code>alignas(64)</code> or padding. On Intel cores the L2's adjacent-line prefetcher fetches lines in 128 B pairs, so 128 B separation is the safer choice there.</p>`,
+  practice: {
+    guided: [
+      {
+        q: String.raw`<p>You run <code>perf mem</code> on a simulator and summarize the load samples by data source. Which source costs the most load latency in total, and what does that number not tell you?</p><p>Given (Intel Golden Cove, default 30-cycle latency threshold):</p><ul><li>L3 hit: 6,200 samples, average latency 78 cycles</li><li>Line fill buffer hit: 2,900 samples, average latency 52 cycles</li><li>Local DRAM: 1,800 samples, average latency 410 cycles</li><li>Another core's cache, line Modified (HITM): 300 samples, average latency 190 cycles</li><li>Every sample stands for the same number of loads</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Weight per source.</strong> Samples times average latency gives each source's total sampled latency.<div class="math chain"><span>\(\displaystyle W_{\text{L3}} = 6{,}200\ \text{samples} \times \frac{78\ \text{cycles}}{1\ \text{sample}} \)</span><span>\(\displaystyle = 483{,}600\ \text{cycles} \)</span></div><div class="math chain"><span>\(\displaystyle W_{\text{LFB}} = 2{,}900\ \text{samples} \times \frac{52\ \text{cycles}}{1\ \text{sample}} \)</span><span>\(\displaystyle = 150{,}800\ \text{cycles} \)</span></div><div class="math chain"><span>\(\displaystyle W_{\text{DRAM}} = 1{,}800\ \text{samples} \times \frac{410\ \text{cycles}}{1\ \text{sample}} \)</span><span>\(\displaystyle = 738{,}000\ \text{cycles} \)</span></div><div class="math chain"><span>\(\displaystyle W_{\text{HITM}} = 300\ \text{samples} \times \frac{190\ \text{cycles}}{1\ \text{sample}} \)</span><span>\(\displaystyle = 57{,}000\ \text{cycles} \)</span></div></li><li><strong>Total.</strong><div class="math chain"><span>\(\displaystyle W = 483{,}600\ \text{cycles} + 150{,}800\ \text{cycles} + 738{,}000\ \text{cycles} + 57{,}000\ \text{cycles} \)</span><span>\(\displaystyle = 1{,}429{,}400\ \text{cycles} \)</span></div></li><li><strong>Shares.</strong><div class="math chain"><span>\(\displaystyle \frac{W_{\text{DRAM}}}{W} = \frac{738{,}000\ \text{cycles}}{1{,}429{,}400\ \text{cycles}} \)</span><span>\(\displaystyle \approx \mathbf{51.6\%} \)</span></div><div class="math chain"><span>\(\displaystyle \frac{W_{\text{L3}}}{W} = \frac{483{,}600\ \text{cycles}}{1{,}429{,}400\ \text{cycles}} \)</span><span>\(\displaystyle \approx 33.8\% \)</span></div>LFB hits are about 10.5% and HITM about 4.0%. DRAM has the fewest samples apart from HITM but the most total latency.</li><li><strong>What it doesn't tell you.</strong> Latency isn't stall time. If the DRAM misses overlap each other, the core waits far less than their summed latency, and if they're a dependent chain, it waits for all of it. Loads under 30 cycles, the L1 and most L2 hits, aren't in the profile at all. Line fill buffer hits are loads to a line already being fetched, so they're part of the same misses. Next, look at which instructions the DRAM samples land on (<code>--sort=sym,mem</code>) and check memory-level parallelism with counters before deciding between prefetching and changing the data layout.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: String.raw`<p>You want to profile loads with Arm SPE on a Graviton3 core without flooding the disk. What sampling interval do you choose, and why add jitter?</p><p>Given:</p><ul><li>Core: Neoverse V1 at 2.6 GHz, running at an IPC of 1.8 instructions/cycle</li><li>Treat one SPE operation as one instruction</li><li>Each SPE record: 64 B</li><li>Budget: 20 MB/s of SPE data per core</li><li>A first try with an interval of 1024 operations</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Operation rate.</strong><div class="math chain"><span>\(\displaystyle r = \frac{1.8\ \text{ops}}{1\ \text{cycle}} \times \frac{2.6 \times 10^{9}\ \text{cycles}}{1\ \text{s}} \)</span><span>\(\displaystyle = 4.68 \times 10^{9}\ \text{ops/s} \)</span></div></li><li><strong>Data rate at an interval of 1024.</strong> One record per 1024 operations.<div class="math chain"><span>\(\displaystyle R_{1024} = \frac{4.68 \times 10^{9}\ \text{ops}}{1\ \text{s}} \times \frac{1\ \text{record}}{1024\ \text{ops}} \times \frac{64\ \text{B}}{1\ \text{record}} \)</span><span>\(\displaystyle \approx 292.5\ \text{MB/s} \)</span></div>About 15 times the budget.</li><li><strong>Interval that fits the budget.</strong> Solve the same product for the interval.<div class="math chain"><span>\(\displaystyle N = \frac{4.68 \times 10^{9}\ \text{ops}}{1\ \text{s}} \times \frac{64\ \text{B}}{1\ \text{record}} \times \frac{1\ \text{s}}{20 \times 10^{6}\ \text{B}} \)</span><span>\(\displaystyle = 14{,}976\ \frac{\text{ops}}{\text{record}} \)</span></div>Round up to a convenient value, such as <strong>16,384</strong> (<code>-c 16384</code>), which gives about 18.3 MB/s.</li><li><strong>Jitter.</strong> A fixed interval can fall into step with a loop whose length divides it, sampling the same few instructions forever. <code>arm_spe_0/jitter=1/</code> randomizes the low bits of each interval so every operation has a fair chance. <code>load_filter=1</code> can also keep only loads, which cuts the data further if loads are all you need.</li></ol>`
+      },
+      {
+        q: String.raw`<p><code>perf c2c report</code> on your multi-threaded simulator shows one cache line with the most HITM loads by far. What do you look for in its details, and how do you fix it?</p><p>Given:</p><ul><li>The line holds an array <code>uint64_t retired[8]</code>, one counter per worker thread, each incremented every simulated cycle</li><li>8 worker threads, each pinned to its own core of one Intel socket</li><li>Throughput barely improves from 4 to 8 threads</li></ul>`,
+        a: String.raw`<p>In the line's details, check the offsets: each of 0x00, 0x08, through 0x38 should be written by a different thread, from the same increment instruction, with HITM loads on all of them. Different offsets per thread means false sharing: no data is actually shared, but each increment needs the line in Modified state, so the line moves between 8 cores on almost every simulated cycle and each increment pays a cross-core transfer instead of an L1 hit. That's why adding threads stops helping. The fix is to give each counter its own line, padding each thread's counter to 128 B on Intel (the adjacent-line prefetcher pairs 64 B lines), or better, keep a thread-local counter and add it to the shared total only at the end. Rerun <code>perf c2c</code> to confirm the HITMs on that line are gone, and check that throughput now scales.</p>`
+      }
+    ]
+  }
+},
+
+{
+  id: "prof-workflow",
+  region: "prof",
+  title: "Profiling Workflow and Pitfalls",
+  sections: [
+    { id: "setup", label: "Setting Up the Machine" },
+    { id: "loop", label: "The Profiling Loop" },
+    { id: "compare", label: "Comparing Two Builds" },
+    { id: "traps", label: "Common Traps" },
+    { id: "more", label: "Other Subcommands Worth Knowing" }
+  ],
+  body: String.raw`
+<p>The commands on the earlier pages are the easy part. Most wrong conclusions from perf come from a noisy machine, a build that isn't the one you ship, or a difference smaller than the noise.</p>
+
+<h3 id="sec-setup">Setting Up the Machine</h3>
+<ul>
+<li><strong>Check that counters exist:</strong> <code>perf stat -e cycles,instructions true</code>. In a VM or under WSL2, hardware events may show <code>&lt;not supported&gt;</code>, and only software events and timer sampling work.</li>
+<li><strong>Pin the work:</strong> <code>taskset -c 4 ./sim</code> keeps the thread on one core, so it doesn't migrate and lose its caches, and its counters aren't shared with another process.</li>
+<li><strong>Keep the sibling thread idle:</strong> with Hyper-Threading, another process on the same core's other thread shares the caches, the ROB, and the ports. Pin to a core whose sibling is idle, or turn SMT off for benchmarking.</li>
+<li><strong>Control frequency:</strong> turbo depends on temperature and how many cores are busy, so run time varies from run to run. Either compare cycles, or fix the clock (<code>cpupower frequency-set -g performance</code>, and disable turbo for timing runs).</li>
+<li><strong>Warm up:</strong> the first run reads the binary and the trace from disk. Do one untimed run first, or use <code>perf stat -r</code> and check that the first run isn't an outlier.</li>
+<li><strong>Profile the build you ship:</strong> <code>-O2</code> or <code>-O3</code> with the same flags, plus <code>-g</code> for debug info and <code>-fno-omit-frame-pointer</code>. A <code>-O0</code> profile is mostly about code the optimizer would have removed.</li>
+</ul>
+
+<h3 id="sec-loop">The Profiling Loop</h3>
+<ol>
+<li><strong>Count:</strong> <code>perf stat -r 5</code> with cycles, instructions, and top-down level 1. Write down cycles and IPC.</li>
+<li><strong>Locate:</strong> <code>perf record -g</code>, then <code>perf report --no-children</code> for the hottest functions and the Children view for the hottest subtrees.</li>
+<li><strong>Explain:</strong> <code>perf annotate</code> on the top function, and precise events or <code>perf mem</code> for the bottleneck category that level 1 showed.</li>
+<li><strong>Change one thing</strong> and go back to step 1. Compare against the numbers you wrote down, not against memory.</li>
+</ol>
+
+<h3 id="sec-compare">Comparing Two Builds</h3>
+<ul>
+<li><strong>Counts:</strong> <code>perf stat -r 10</code> on each build gives a mean and a standard error. A difference is real only if it is large compared to the two errors combined (see the guided problem below and <a href="#/math-ci/paired">paired comparisons</a>). Alternating the builds (A, B, A, B) instead of running all of A then all of B keeps slow drifts like temperature out of the comparison.</li>
+<li><strong>Profiles:</strong> <code>perf diff perf.data.old perf.data</code> lines up the two profiles by symbol and shows each function's share before and after, and the change. Functions that got more expensive, or that appeared, are where to look.</li>
+<li><strong>Instructions:</strong> for a deterministic program, instructions retired barely change from run to run, so a change in instruction count is a reliable sign of a change in the work done, even when time is noisy.</li>
+</ul>
+
+<h3 id="sec-traps">Common Traps</h3>
+<ul>
+<li><strong>Amdahl's law:</strong> making a function with 8% of the time 25% faster saves at most 8% × 25% = 2% of the total. Check the function's share before spending a day on it.</li>
+<li><strong>Startup and teardown:</strong> a short run measures parsing the trace and freeing memory more than simulating. Profile a run long enough that the steady state dominates, or start recording at the right time (<code>perf record -D 2000</code> delays 2 s, and <code>--control</code> lets the program turn recording on and off).</li>
+<li><strong>Multiplexing:</strong> a count with a percentage after it is an estimate, and ratios of ungrouped events can be wrong (see <a href="#/prof-how/multiplex">multiplexing</a>).</li>
+<li><strong>Skid:</strong> the instruction after the expensive one gets the blame in ordinary sampling (see <a href="#/prof-precise/skid">skid</a>).</li>
+<li><strong>Observer effect:</strong> high sample rates and DWARF call graphs slow the program and disturb its caches. Check that cycles under <code>perf record</code> are within a few percent of cycles under <code>perf stat</code>.</li>
+<li><strong>Kernel and libraries:</strong> time in <code>memcpy</code>, <code>malloc</code>, or page faults is real time. Don't filter it out with <code>:u</code> without first checking how big it is.</li>
+</ul>
+
+<h3 id="sec-more">Other Subcommands Worth Knowing</h3>
+<table>
+<tr><th>Command</th><th>Use</th></tr>
+<tr><td><code>perf top</code></td><td>A live, system-wide profile, like <code>top</code> for functions</td></tr>
+<tr><td><code>perf trace</code></td><td>System calls with timing, like <code>strace</code> with much less overhead</td></tr>
+<tr><td><code>perf sched record</code> / <code>perf sched latency</code></td><td>Scheduler delays: how long threads waited to run</td></tr>
+<tr><td><code>perf lock</code></td><td>Kernel lock contention</td></tr>
+<tr><td><code>perf probe</code></td><td>Add a dynamic trace point to any function, kernel or user (<code>perf probe -x ./sim Cache::flush</code>), then count or record it like any event</td></tr>
+<tr><td><code>perf annotate --stdio</code> / <code>perf report --stdio</code></td><td>Text output to save next to results</td></tr>
+</table>`,
+  practice: {
+    guided: [
+      {
+        q: String.raw`<p>A change to your simulator's event queue seems to make it faster. Is the cycle difference beyond the noise?</p><p>Given (each from <code>perf stat -r 10 -e cycles</code>, pinned, builds alternated):</p><ul><li>Build A (before): mean 3.112 × 10<sup>10</sup> cycles, <code>( +- 0.45% )</code></li><li>Build B (after): mean 3.071 × 10<sup>10</sup> cycles, <code>( +- 0.52% )</code></li><li>perf's ± is the standard error of the mean, as a share of that mean</li><li>The runs of the two builds are independent</li><li>Critical t value for 95% confidence with 18 degrees of freedom: 2.101</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>The difference.</strong><div class="math chain"><span>\(\displaystyle d = 3.112 \times 10^{10}\ \text{cycles} - 3.071 \times 10^{10}\ \text{cycles} \)</span><span>\(\displaystyle = 4.1 \times 10^{8}\ \text{cycles} \)</span></div>That's 4.1 × 10<sup>8</sup> / 3.112 × 10<sup>10</sup> ≈ 1.3% fewer cycles.</li><li><strong>Each standard error in cycles.</strong> Turn perf's percentages back into cycles.<div class="math chain"><span>\(\displaystyle SE_A = 0.0045 \times 3.112 \times 10^{10}\ \text{cycles} \)</span><span>\(\displaystyle = 1.4004 \times 10^{8}\ \text{cycles} \)</span></div><div class="math chain"><span>\(\displaystyle SE_B = 0.0052 \times 3.071 \times 10^{10}\ \text{cycles} \)</span><span>\(\displaystyle \approx 1.5969 \times 10^{8}\ \text{cycles} \)</span></div></li><li><strong>Standard error of the difference.</strong> For independent means, variances add.<div class="math chain"><span>\(\displaystyle SE_d = \sqrt{(1.4004 \times 10^{8}\ \text{cycles})^{2} + (1.5969 \times 10^{8}\ \text{cycles})^{2}} \)</span><span>\(\displaystyle \approx 2.124 \times 10^{8}\ \text{cycles} \)</span></div></li><li><strong>Test statistic.</strong><div class="math chain"><span>\(\displaystyle t = \frac{4.1 \times 10^{8}\ \text{cycles}}{2.124 \times 10^{8}\ \text{cycles}} \)</span><span>\(\displaystyle \approx \mathbf{1.93} \)</span></div></li><li><strong>Verdict.</strong> 1.93 is below 2.101, so at 95% confidence the 1.3% gain is <strong>not yet distinguishable from noise</strong>. It's likely real (the gap is almost two standard errors), so run more repeats, or reduce the noise first (fix the frequency, idle the sibling thread), and check that instructions retired didn't change, since equal work makes a cycle difference easier to trust.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: String.raw`<p>A colleague rewrote the scheduler loop in your simulator, and a microbenchmark shows it 30% faster, but the full simulation barely speeds up. What speedup should they have expected, and what else could hide even that?</p><p>Given:</p><ul><li>Profile before the change: <code>schedule()</code> has 12% Self time, and almost nothing below it</li><li>Measured end-to-end gain: 0.5% fewer cycles</li><li>Assume the 30% applies to all of <code>schedule()</code>'s time in the full run</li></ul>`,
+        a: String.raw`<ol class="steps"><li><strong>Expected gain (Amdahl).</strong> Only 12% of the time gets 30% faster.<div class="math chain"><span>\(\displaystyle \text{saved} = 0.12 \times 0.30 \)</span><span>\(\displaystyle = 3.6\% \)</span></div><div class="math chain"><span>\(\displaystyle S = \frac{1}{1 - 0.12 \times 0.30} \)</span><span>\(\displaystyle \approx \mathbf{1.037} \)</span></div>So about 3.6% fewer cycles at best, not 30%.</li><li><strong>Why 0.5% instead of 3.6%.</strong><ul><li>The microbenchmark isn't the real workload: with a small queue the new code fits in L1, while in the full run its data competes with the cache model's arrays, so its 30% doesn't carry over (the stated assumption fails).</li><li>The cost moved instead of vanishing: for example, the new loop leaves more work, or more cache misses, for its callers or for the next function to touch the same data. <code>perf diff</code> of the two full-run profiles shows which functions grew.</li><li>The gain is within noise: 3.6% should be visible with <code>-r 10</code>, but 0.5% may not be, so check the standard errors.</li></ul></li><li><strong>Next.</strong> Profile the full run with both builds, compare <code>schedule()</code>'s cycles directly (its share times total cycles), and look at <code>perf diff</code> for where the rest went.</li></ol>`
+      },
+      {
+        q: String.raw`<p>You try perf inside WSL2 on your laptop and <code>perf stat</code> prints <code>&lt;not supported&gt;</code> for cycles and instructions. What's going on, what can you still learn there, and where do you go for the rest?</p><p>Given:</p><ul><li>WSL2 runs Linux in a lightweight Hyper-V virtual machine</li><li>task-clock, page-faults, and context-switches print normal counts</li></ul>`,
+        a: String.raw`<p>WSL2 is a virtual machine, and here its hypervisor doesn't expose the CPU's performance monitoring unit to the guest, so every hardware event is unsupported. Software events come from the kernel itself, so they work. You can still learn a lot: <code>task-clock</code> gives CPU time, page faults and context switches show memory and scheduling behaviour, and <code>perf record</code> falls back to <code>cpu-clock</code>, a timer-driven sample, which gives a good function-level profile of where time goes (though with no event other than time, and with more skid than cycle sampling). What you can't get is anything microarchitectural: IPC, cache and TLB misses, branch mispredicts, top-down, or precise sampling. For those, run on bare-metal Linux, or on a cloud instance that exposes the PMU (for example a full-socket or bare-metal instance), or use the vendor's tool on the Windows host (Intel VTune or AMD uProf), which read the counters directly when the host's virtualization-based security settings allow it.</p>`
+      }
+    ]
+  }
+}
+]);

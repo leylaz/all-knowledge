@@ -1178,7 +1178,7 @@ int get(int *arr, unsigned i) { return arr[i]; }
 <h3 id="sec-measure">Measure Before Changing Code</h3>
 <ul>
 <li><strong>Build the way you'll run:</strong> <code>-O2</code> or <code>-O3</code>, plus <code>-march=native</code> if the binary only runs on this host (it enables AVX2 or AVX-512, BMI, and so on). <code>-g</code> adds debug info without changing the code.</li>
-<li><strong>Find the hot spots:</strong> <code>perf record -g ./sim</code> and <code>perf report</code> on Linux, or VTune. Then <code>perf stat -e cycles,instructions,branch-misses,cache-misses</code> tells you whether a hot function is limited by the front end, mispredictions, or memory (see <a href="#/perf-bounds">Bounds</a>).</li>
+<li><strong>Find the hot spots:</strong> <code>perf record -g ./sim</code> and <code>perf report</code> on Linux (see <a href="#/r/prof">Profiling with Perf</a>), or VTune. Then <code>perf stat -e cycles,instructions,branch-misses,cache-misses</code> tells you whether a hot function is limited by the front end, mispredictions, or memory (see <a href="#/perf-bounds">Bounds</a>).</li>
 <li><strong>Read the assembly of the hot loop:</strong> <code>perf annotate</code> or Compiler Explorer. Look for spills to <code>[rsp+N]</code>, calls that weren't inlined, and scalar code where you expected vectors.</li>
 <li><strong>Ask the compiler what it didn't do:</strong> <code>-fopt-info-vec-missed</code> (GCC) and <code>-Rpass-missed=loop-vectorize</code> (Clang) say why a loop didn't vectorize.</li>
 <li><strong>Benchmark with care:</strong> pin the thread (<code>taskset</code>), fix the frequency or report cycles rather than time, repeat runs, and make sure the result is used so the work isn't deleted.</li>

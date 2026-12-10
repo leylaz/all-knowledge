@@ -16,7 +16,7 @@ function section(region, notes) {
 const TABS = [
   { id: "cpu", name: "CPU Core", regions: ["isa", "pipe", "fe", "core", "ren", "sched", "mord", "mdep", "ldp", "arith"] },
   { id: "memsys", name: "Memory System", regions: ["mem", "sram", "dram", "ctr", "vm", "coh", "icx"] },
-  { id: "perf", name: "Performance Modeling", regions: ["perf", "stall", "proc"] },
+  { id: "perf", name: "Performance Modeling", regions: ["perf", "stall", "prof", "proc"] },
   { id: "c", name: "C and C++", regions: ["clang", "avx", "cpph", "stl", "conc"] },
   { id: "gpu", name: "GPUs", regions: ["gk", "gthr", "gvis", "gsm", "gwarp", "gmem", "gai", "gperf"] },
   { id: "os", name: "Operating System", regions: ["os", "task", "osmem", "io"] },
