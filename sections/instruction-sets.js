@@ -358,7 +358,7 @@ Little-endian puts the “little end” at the lowest address, so the bytes look
 <tr><td><code>and</code>, <code>or</code>, <code>xor</code>, <code>not</code>, <code>neg</code></td><td>Bitwise operations, and two's-complement negation</td><td>The bitwise three clear CF and OF</td></tr>
 <tr><td><code>shl</code>, <code>shr</code>, <code>sar</code></td><td>Shift left, logical right, arithmetic right</td><td>A variable shift count must be in cl</td></tr>
 <tr><td><code>cmp a, b</code></td><td>Computes a − b, sets the flags, discards the result</td><td>Usually fused with the following branch</td></tr>
-<tr><td><code>test a, b</code></td><td>Computes a AND b, sets the flags, discards the result</td><td><code>test eax, eax</code> checks for zero or negative in 2 bytes</td></tr>
+<tr><td><code>test a, b</code></td><td>Computes a AND b, sets the flags, discards the result</td><td><code>test eax, eax</code> checks for zero or negative in 2 bytes. Like <code>cmp</code>, it usually fuses with the following branch</td></tr>
 <tr><td><code>lock add</code>, <code>lock xadd</code>, <code>lock cmpxchg</code></td><td>Atomic read-modify-write on memory</td><td>Also a full memory barrier on x86, so far slower than the plain instruction</td></tr>
 </table></div>
 <h3 id="sec-ctrl">Branches, Calls, and Returns</h3>
@@ -366,7 +366,7 @@ Little-endian puts the “little end” at the lowest address, so the bytes look
 <div class="tbl"><table>
 <tr><th>After <code>cmp a, b</code></th><th>Signed</th><th>Unsigned</th></tr>
 <tr><td>a = b</td><td><code>je</code> (also <code>jz</code>)</td><td><code>je</code></td></tr>
-<tr><td>a ≠ b</td><td><code>jne</code></td><td><code>jne</code></td></tr>
+<tr><td>a ≠ b</td><td><code>jne</code> (also <code>jnz</code>)</td><td><code>jne</code></td></tr>
 <tr><td>a &lt; b</td><td><code>jl</code></td><td><code>jb</code></td></tr>
 <tr><td>a ≤ b</td><td><code>jle</code></td><td><code>jbe</code></td></tr>
 <tr><td>a &gt; b</td><td><code>jg</code></td><td><code>ja</code></td></tr>

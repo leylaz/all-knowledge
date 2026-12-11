@@ -26,7 +26,7 @@ section({
 <ul>
 <li><a href="#/prof-how">How perf works</a>: the kernel interface, kinds of events, counting vs. sampling and why sampling takes every Nth event, and why counters are scarce and get multiplexed.</li>
 <li><a href="#/prof-stat">Counting with perf stat</a>: reading the output, choosing and grouping events, scope, repeats, and top-down level 1.</li>
-<li><a href="#/prof-record">Sampling with perf record</a>: sampling periods, what each sample records, <code>perf report</code> and <code>perf annotate</code>, call graphs, symbols, flame graphs, and how many samples are enough.</li>
+<li><a href="#/prof-record">Sampling with perf record</a>: sampling periods, what each sample records, <code>perf report</code> and <code>perf annotate</code>, a worked pointer-chase example, call graphs, symbols, flame graphs, and how many samples are enough.</li>
 <li><a href="#/prof-precise">Precise sampling and memory profiling</a>: skid and how to read around it, PEBS, IBS, and SPE, load latency with <code>perf mem</code>, and false sharing with <code>perf c2c</code>.</li>
 <li><a href="#/prof-workflow">Profiling workflow and pitfalls</a>: setting up a quiet machine, comparing two builds, and the traps that make profiles lie.</li>
 </ul>
@@ -273,6 +273,7 @@ $ perf stat -M TopdownL2 ./sim trace.gz        # next level, where supported</co
     { id: "contents", label: "What a Sample Contains" },
     { id: "report", label: "Reading Perf Report" },
     { id: "annotate", label: "Down to the Instruction" },
+    { id: "annotate-example", label: "Worked Example: A Pointer Chase" },
     { id: "callgraph", label: "Call Graphs" },
     { id: "symbols", label: "Symbols, Inlining, and Missing Frames" },
     { id: "flame", label: "Perf Script and Flame Graphs" },
@@ -392,7 +393,7 @@ $ perf annotate --stdio -d sim -M intel --asm-raw  # every sampled function in s
 <p><strong>Kernel functions.</strong> <code>perf annotate -k &lt;vmlinux&gt; &lt;symbol&gt;</code> needs an uncompressed <code>vmlinux</code> with debug symbols. perf can't read the compressed <code>/boot/vmlinuz</code> the machine boots from. <code>vmlinux</code> usually comes from the distribution's kernel debug-info package, such as <code>linux-image-$(uname -r)-dbgsym</code> on Ubuntu (installed as <code>/usr/lib/debug/boot/vmlinux-$(uname -r)</code>) or <code>kernel-debuginfo</code> on Fedora. perf looks in those install paths by itself, so <code>-k</code> is needed only for a <code>vmlinux</code> kept elsewhere, such as one from a kernel you built. Kernel symbols also need the <a href="#/prof-record/symbols">permissions</a> below.</p>
 <p>Two things to remember when reading it:</p>
 <ul>
-<li>With ordinary sampling, the sample's IP is the next instruction to retire when the interrupt is taken, so the hot instruction is often the one <em>after</em> the expensive one: a load that missed DRAM shows little, and the instruction after it shows a lot. After a short stall the stalled instruction can keep the sample itself, as the loads in the listing above do (the box below explains it). Use a precise event to pin it down (see <a href="#/prof-precise/precise">precise modifiers</a>).</li>
+<li>With ordinary sampling, the sample's IP is the next instruction to retire when the interrupt is taken, so the hot instruction is often the one <em>after</em> the expensive one: a load that missed DRAM shows little, and the instruction after it shows a lot (worked through in <a href="#/prof-record/annotate-example">the pointer-chase example</a>). After a short stall the stalled instruction can keep the sample itself, as the loads in the listing above do (the box below explains it). Use a precise event to pin it down (see <a href="#/prof-precise/precise">precise modifiers</a>).</li>
 <li>Look for the signatures the <a href="#/r/stall">stall pages</a> describe: spills and reloads to the stack in a hot loop, a divide on the critical path, a chain of pointer loads.</li>
 </ul>
 <details class="deep"><summary>Under the hood: why the compare is the hot instruction</summary>
@@ -401,6 +402,101 @@ $ perf annotate --stdio -d sim -M intel --asm-raw  # every sampled function in s
 <p><strong>Where the samples land.</strong> The sample's IP is the next instruction to retire when the interrupt is taken (see <a href="#/prof-precise/skid">skid</a>). The stalled instructions are the two loads, each waiting about 5 cycles for forwarded data. That stall is short, so the interrupt often arrives while a load still sits at the head of the ROB, and the load keeps the sample itself: 19.52% on the first load and 38.88% on the reload. The cmp is the reload's victim and gets the largest share, 41.44%. It waits for the reload's value, and an interrupt recognized just after the reload retires lands on it, the skid case. The add, the store, and the jb finish right behind their producers and retire in the same burst, so they almost never get a sample. The exact split depends on the microarchitecture and, here, on Hyper-V, which delivers the interrupt to the WSL2 guest.</p>
 <p><strong>Takeaway.</strong> Nothing about the compare is slow. The hot instruction is often a victim, so look upstream for its producer: the cmp needs the reload, the reload needs the store, the store needs the add and the previous load. Here the fix is to keep <code>count</code> in a register, which any optimization level does (and <code>-O2</code> deletes this loop outright, since its result is never used). In real code, a <a href="#/prof-precise/precise">precise event</a> confirms which instruction caused the event.</p>
 </details>
+
+<h3 id="sec-annotate-example">Worked Example: A Pointer Chase</h3>
+<p>Here is the "look upstream" rule on a loop where it decides everything: a function that walks a linked list far larger than the caches, profiled with plain <code>cycles</code>.</p>
+<ul>
+<li><strong>Machine:</strong> a Skylake-SP server with a 38.5 MB shared L3, 64 B cache lines, and 4 KiB pages.</li>
+<li><strong>Data:</strong> a simulator's free list of 2<sup>26</sup> nodes, 16 B each, linked in random order (1 GiB in all).</li>
+<li><strong>Recording:</strong> <code>perf record -e cycles ./sim</code> (default <code>-F 4000</code>), then <code>perf annotate count_free</code>.</li>
+<li><strong>Source:</strong></li>
+</ul>
+<pre><code>struct node {
+    struct node *next;   /* offset 0 */
+    long data;           /* offset 8 */
+};                       /* 16 bytes */
+
+int count_free(struct node *n) {
+    int count = 0;
+    for (; n; n = n-&gt;next)
+        count++;
+    return count;
+}</code></pre>
+<p>Built with <code>-O2 -g</code>, so perf prints each source line above its instructions. The <code>#</code> comments are added here:</p>
+<pre class="listing"><code> Percent |      Source code &amp; Disassembly of sim for cycles
+         :      int count_free(struct node *n) {
+         :          int count = 0;
+    0.02 :  401110:   xor    %eax,%eax          # count = 0
+         :          for (; n; n = n-&gt;next)
+    0.01 :  401112:   test   %rdi,%rdi          # ZF=1 if n == NULL
+    0.00 :  401115:   je     40112b             # empty list: skip to return
+    0.00 :  401117:   nopw   0x0(%rax,%rax,1)   # padding: the loop starts on a 16 B boundary
+    1.87 :  401120:   mov    (%rdi),%rdi        # n = n-&gt;next: load 8 B from n + 0
+         :              count++;
+   93.41 :  401123:   add    $0x1,%eax          # count++
+    3.08 :  401126:   test   %rdi,%rdi          # ZF=1 if the new n is NULL
+    1.61 :  401129:   jne    401120             # loop while n != NULL
+         :          return count;
+    0.00 :  40112b:   retq                      # result in %eax</code></pre>
+<details class="deep"><summary>Reading the instructions in this listing</summary>
+<ol>
+<li><strong>AT&amp;T syntax.</strong> The source comes first and the destination last. Registers take <code>%</code>, immediates take <code>$</code>, and <code>disp(base)</code> is the memory at base + disp. <code>perf annotate -M intel</code> prints Intel syntax instead (see <a href="#/isa-x86/syntax">reading the syntax</a>).</li>
+<li><strong>Registers.</strong> rax, eax, ax, and al are one register at 64, 32, 16, and 8 bits, and writing eax zeroes the upper 32 bits of rax. Under the System V ABI, rdi holds the first argument (<code>n</code>) and eax the <code>int</code> return value (<code>count</code>), so the compiler keeps <code>count</code> in eax for the whole loop (see <a href="#/isa-x86/regs">registers and operand sizes</a> and <a href="#/c-hood/abi">the x86-64 ABI</a>).</li>
+<li><strong>How we know <code>int</code> is 32 bits.</strong> x86-64 Linux is LP64: <code>int</code> is 32 bits, and <code>long</code> and pointers are 64. That's why <code>count</code> is in %eax while <code>n</code> is in %rdi (see <a href="#/c-widths/models">data models</a>).</li>
+<li><strong><code>xor %eax,%eax</code></strong> sets <code>count = 0</code>. It's 2 bytes against 5 for <code>mov $0,%eax</code>, and it's a zeroing idiom: rename sees that the result doesn't depend on eax's old value, so it breaks the dependency and needs no execution unit (see <a href="#/isa-x86/idioms">idioms the core recognizes</a>).</li>
+<li><strong><code>test a,b</code></strong> computes a AND b, sets the flags, and discards the result, the AND counterpart of <code>cmp</code>. <code>test %rdi,%rdi</code> sets ZF=1 exactly when <code>n == NULL</code>. A <code>test</code> followed by a conditional jump macro-fuses into one µop (see <a href="#/isa-x86/alu">arithmetic, logic, and flags</a>).</li>
+<li><strong><code>je</code> and <code>jne</code></strong> jump if ZF=1 and if ZF=0 (they are the same instructions as <code>jz</code> and <code>jnz</code>). The <code>for</code> loop became a guarded do-while: one <code>test</code>/<code>je</code> before the loop skips it for an empty list, and a <code>test</code>/<code>jne</code> at the bottom of each iteration loops back (see <a href="#/isa-x86/ctrl">branches, calls, and returns</a>).</li>
+<li><strong><code>mov (%rdi),%rdi</code> is <code>n = n-&gt;next</code>.</strong> A struct's address is the address of its first member, and <code>next</code> is at offset 0, so <code>(%rdi)</code>, the same as <code>0(%rdi)</code>, loads it, and the result overwrites <code>n</code>. If <code>next</code> were at offset 8, the operand would be <code>0x8(%rdi)</code> (see <a href="#/c-hood/structs">struct layout</a>).</li>
+</ol>
+</details>
+<p>The question: the <code>add</code> touches no memory, yet it holds 93.41% of the samples. Which instruction is the CPU really waiting on, and why do the samples land on the <code>add</code>?</p>
+<ol class="steps">
+<li><strong>Read the numbers.</strong> The percentages are local and period-weighted (see <a href="#/prof-record/annotate">reading the output</a> above). So the 93.41% says that 93.41% of the cycles sampled in <code>count_free</code> had their IP at 401123. That's where the IP was when the interrupt was taken, which isn't necessarily where the cost is.</li>
+<li><strong>Rule out the hot instruction.</strong> <code>add $0x1,%eax</code> is a 1-cycle register operation that touches no memory. It can't cost 93% of the loop's time by itself, so it's a victim. Look upstream.</li>
+<li><strong>Find the expensive instruction.</strong> The only instruction in the loop that touches memory is <code>mov (%rdi),%rdi</code>, the <code>n-&gt;next</code> load, right above the <code>add</code>.</li>
+<li><strong>Why it's slow every time.</strong> The list is about 27 times the size of the L3 (Intel's MB here is binary, so 1 GiB is 1024 MB), and its order is random. Nearly every load misses all the caches and goes to DRAM, about 80 to 100 ns, or a few hundred cycles, and the prefetchers find no pattern to follow.
+<div class="math chain"><span>\(\displaystyle \frac{\text{list}}{\text{L3}} = \frac{2^{26}\ \text{nodes} \times \frac{16\ \text{B}}{1\ \text{node}}}{38.5\ \text{MB}} \)</span><span>\(\displaystyle = \frac{1024\ \text{MB}}{38.5\ \text{MB}} \)</span><span>\(\displaystyle \approx \mathbf{26.6} \)</span></div>
+The load also misses the TLB. The list spans 262,144 pages, and Skylake's 1,536-entry second-level TLB (STLB) covers only 6 MiB of them:
+<div class="math chain"><span>\(\displaystyle \text{pages} = \frac{2^{30}\ \text{B}}{\frac{2^{12}\ \text{B}}{1\ \text{page}}} \)</span><span>\(\displaystyle = 2^{18}\ \text{pages} \)</span><span>\(\displaystyle = \mathbf{262{,}144}\ \textbf{pages} \)</span></div>
+<div class="math chain"><span>\(\displaystyle \text{STLB reach} = 1536\ \text{entries} \times \frac{4\ \text{KiB}}{1\ \text{entry}} \)</span><span>\(\displaystyle = 6144\ \text{KiB} \)</span><span>\(\displaystyle = \mathbf{6}\ \textbf{MiB} \)</span></div>
+<div class="math chain"><span>\(\displaystyle P(\text{STLB miss}) = 1 - \frac{1536\ \text{pages}}{262{,}144\ \text{pages}} \)</span><span>\(\displaystyle \approx \mathbf{0.994} \)</span></div>
+So almost every load needs a page walk too. The walk reads page-table entries (8 B per page, 2 MiB for the whole list), which usually hit in the caches, so it adds tens of cycles rather than a second trip to DRAM.</li>
+<li><strong>Why the misses don't overlap.</strong> Each load's address is the previous load's result: <code>mov (%rdi),%rdi</code> reads %rdi and writes %rdi. The next load can't issue until this one's data arrives, so only one miss is ever in flight, however large the ROB is and however many fill buffers there are. There's no memory-level parallelism, and each node costs about one full memory latency. At 90 ns per node, one call takes:
+<div class="math chain"><span>\(\displaystyle T = 2^{26}\ \text{nodes} \times \frac{90\ \text{ns}}{1\ \text{node}} \)</span><span>\(\displaystyle \approx \mathbf{6.0}\ \textbf{s} \)</span></div>
+The loop moves one 64 B line per node. Six channels of DDR4-2666 could supply about 128 GB/s, but the loop uses well under 1% of it:
+<div class="math chain"><span>\(\displaystyle \text{bandwidth used} = \frac{64\ \text{B}}{90\ \text{ns}} \)</span><span>\(\displaystyle \approx \mathbf{0.71}\ \textbf{GB/s} \)</span></div>
+It's latency-bound, not bandwidth-bound.</li>
+<li><strong>Why the samples land on the <code>add</code>.</strong> Four things happen in order:
+<ul>
+<li><strong>The overflow falls on a random cycle.</strong> In <code>-F</code> mode the kernel keeps adjusting the period (see <a href="#/prof-record/contents">what a sample contains</a>), so the overflow lands on an essentially random cycle. The chance it falls during a stall is the fraction of cycles spent stalled, about 93%.
+<div class="math chain"><span>\(\displaystyle \text{period} \approx \frac{3 \times 10^{9}\ \text{cycles}}{1\ \text{s}} \times \frac{1\ \text{s}}{4000\ \text{samples}} \)</span><span>\(\displaystyle = \mathbf{750{,}000}\ \frac{\textbf{cycles}}{\textbf{sample}} \)</span></div></li>
+<li><strong>The load holds the head of the ROB.</strong> During the stall the load sits at the ROB head. The <code>add</code> behind it has already executed, since it needs only the previous <code>count</code>, but it can't retire, because retirement is in order. The <code>test</code> and <code>jne</code> need the new <code>n</code>, so they wait for the load's data too.</li>
+<li><strong>The interrupt waits for a retirement boundary.</strong> The overflow is signaled to the local APIC, which raises the interrupt. The core takes an interrupt only at a boundary between retired instructions, and it saves the next instruction to retire as the IP. Nothing retires during the stall, so the interrupt waits.</li>
+<li><strong>The next boundary is before the <code>add</code>.</strong> When the data arrives, the load retires, and the next boundary is right before the <code>add</code>, so the <code>add</code>'s address is saved. The <code>add</code> doesn't use the load's result. It's just next in program order.</li>
+</ul>
+This is <a href="#/prof-precise/skid">skid</a> at its smallest, one instruction.</li>
+<li><strong>The small numbers.</strong> The fused <code>test</code>/<code>jne</code> needs the loaded <code>n</code>, so it executes a cycle or so after the data arrives. An interrupt recognized in that window, after the <code>add</code> has retired, lands one or two instructions further on: 3.08% on the <code>test</code> and 1.61% on the <code>jne</code>. The <code>mov</code>'s 1.87% comes from overflows in the few cycles of each iteration that aren't stalled, when the load is next to retire.</li>
+<li><strong>Conclusion.</strong> The cost is the pointer-chasing load at 401120: one serialized DRAM miss per node, usually with a TLB miss on top. The <code>add</code> at 401123 is its victim, and making the <code>add</code> faster would change nothing.</li>
+<li><strong>Confirm it.</strong> Count first, then move the samples onto the load with a precise event (see <a href="#/prof-precise/precise">precise modifiers</a>), then measure the latency and where the data came from (see <a href="#/prof-precise/mem">perf mem</a>):
+<pre><code>$ perf stat -e cycles,instructions,LLC-load-misses,dTLB-load-misses ./sim
+$ perf record -e mem_load_retired.l3_miss:pp ./sim
+$ perf annotate count_free
+$ perf mem record ./sim
+$ perf mem report</code></pre>
+<ul>
+<li><code>perf stat</code> should show about one LLC miss and close to one dTLB miss per node, and an IPC on the order of 0.01 to 0.02. The loop runs 4 instructions per node, so at 90 ns and 3 GHz:
+<div class="math chain"><span>\(\displaystyle \text{IPC} \approx \frac{4\ \text{instructions}}{90\ \text{ns} \times \frac{3\ \text{cycles}}{1\ \text{ns}}} \)</span><span>\(\displaystyle = \frac{4\ \text{instructions}}{270\ \text{cycles}} \)</span><span>\(\displaystyle \approx \mathbf{0.015}\ \frac{\textbf{instructions}}{\textbf{cycle}} \)</span></div></li>
+<li>With the precise event, <code>perf annotate</code> moves the samples from the <code>add</code> onto the <code>mov</code>.</li>
+<li><code>perf mem report</code> shows the load with a latency of hundreds of cycles and a DRAM data source.</li>
+</ul></li>
+<li><strong>Fix it.</strong> Attack the chain, then the layout, then the TLB:
+<ul>
+<li><strong>Avoid the chain.</strong> Keep a <code>free_count</code> that insert and remove update, so counting is O(1) and never walks the list.</li>
+<li><strong>Make the layout friendlier.</strong> Keep free nodes in an array or stack of indices, or allocate them from a contiguous pool so list order roughly follows address order. Then the prefetchers can follow the stream and several misses can be outstanding at once.</li>
+<li><strong>Remove the TLB misses</strong> with 2 MiB huge pages. The list then fits in 512 pages, well inside the STLB's 1,536 entries:
+<div class="math chain"><span>\(\displaystyle \text{pages} = \frac{2^{30}\ \text{B}}{\frac{2^{21}\ \text{B}}{1\ \text{page}}} \)</span><span>\(\displaystyle = \mathbf{512}\ \textbf{pages} \)</span></div></li>
+</ul></li>
+</ol>
 
 <h3 id="sec-callgraph">Call Graphs</h3>
 <p><code>-g</code> (same as <code>--call-graph fp</code>) records the call stack with each sample. There are three ways to collect it:</p>

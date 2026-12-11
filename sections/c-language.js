@@ -128,7 +128,7 @@ section({
 </ul>
 
 <h3 id="sec-structs">Struct Layout and Padding</h3>
-<p>Each member sits at an offset that is a multiple of its own alignment (on x86-64 usually its size), and the whole struct's size is rounded up to a multiple of its largest member's alignment so that arrays of it stay aligned. Members are never reordered.</p>
+<p>Each member sits at an offset that is a multiple of its own alignment (on x86-64 usually its size), and the whole struct's size is rounded up to a multiple of its largest member's alignment so that arrays of it stay aligned. Members are never reordered, and the first one sits at offset 0, so a pointer to a struct is also a pointer to its first member, and loading that member needs no displacement (<code>mov rax, [rdi]</code>).</p>
 <pre><code>struct A { char tag; double v; int n; };   // sizeof = 24
 //   tag at 0, 7 B padding, v at 8, n at 16, 4 B tail padding
 
