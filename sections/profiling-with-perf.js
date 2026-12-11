@@ -434,8 +434,8 @@ int count_free(struct node *n) {
     1.87 :  401120:   mov    (%rdi),%rdi        # n = n-&gt;next: load 8 B from n + 0
          :              count++;
    93.41 :  401123:   add    $0x1,%eax          # count++
-    3.08 :  401126:   test   %rdi,%rdi          # ZF=1 if the new n is NULL
-    1.61 :  401129:   jne    401120             # loop while n != NULL
+    4.69 :  401126:   test   %rdi,%rdi          # ZF=1 if the new n is NULL
+    0.00 :  401129:   jne    401120             # loop while n != NULL
          :          return count;
     0.00 :  40112b:   retq                      # result in %eax</code></pre>
 <details class="deep"><summary>Reading the instructions in this listing</summary>
@@ -475,7 +475,7 @@ It's latency-bound, not bandwidth-bound.</li>
 <li><strong>The next boundary is before the <code>add</code>.</strong> When the data arrives, the load retires, and the next boundary is right before the <code>add</code>, so the <code>add</code>'s address is saved. The <code>add</code> doesn't use the load's result. It's just next in program order.</li>
 </ul>
 This is <a href="#/prof-precise/skid">skid</a> at its smallest, one instruction.</li>
-<li><strong>The small numbers.</strong> The fused <code>test</code>/<code>jne</code> needs the loaded <code>n</code>, so it executes a cycle or so after the data arrives. An interrupt recognized in that window, after the <code>add</code> has retired, lands one or two instructions further on: 3.08% on the <code>test</code> and 1.61% on the <code>jne</code>. The <code>mov</code>'s 1.87% comes from overflows in the few cycles of each iteration that aren't stalled, when the load is next to retire.</li>
+<li><strong>The small numbers.</strong> The fused <code>test</code>/<code>jne</code> needs the loaded <code>n</code>, so it executes a cycle or so after the data arrives. An interrupt recognized in that window, after the <code>add</code> has retired, lands on the fused pair, which retires as one µop and so is reported at the <code>test</code>'s address: 4.69% on the <code>test</code> and nothing on the <code>jne</code>. The <code>mov</code>'s 1.87% comes from overflows in the few cycles of each iteration that aren't stalled, when the load is next to retire.</li>
 <li><strong>Conclusion.</strong> The cost is the pointer-chasing load at 401120: one serialized DRAM miss per node, usually with a TLB miss on top. The <code>add</code> at 401123 is its victim, and making the <code>add</code> faster would change nothing.</li>
 <li><strong>Confirm it.</strong> Count first, then move the samples onto the load with a precise event (see <a href="#/prof-precise/precise">precise modifiers</a>), then measure the latency and where the data came from (see <a href="#/prof-precise/mem">perf mem</a>):
 <pre><code>$ perf stat -e cycles,instructions,LLC-load-misses,dTLB-load-misses ./sim
