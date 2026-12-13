@@ -275,6 +275,7 @@ $ perf stat -M TopdownL2 ./sim trace.gz        # next level, where supported</co
     { id: "annotate", label: "Down to the Instruction" },
     { id: "annotate-example", label: "Worked Example: A Pointer Chase" },
     { id: "annotate-two-loads", label: "Worked Example: Two Loads, One Missing Line" },
+    { id: "annotate-overlap", label: "Worked Example: Overlapping Misses in a Table Lookup" },
     { id: "callgraph", label: "Call Graphs" },
     { id: "symbols", label: "Symbols, Inlining, and Missing Frames" },
     { id: "flame", label: "Perf Script and Flame Graphs" },
@@ -585,6 +586,139 @@ Counted per load, the merged second load halves the miss rate:
 <ul>
 <li><strong><code>-e</code></strong> selects the event perf samples on. <code>-e cycles</code> takes a sample every N core cycles, with N set by the default <code>-F 4000</code>. With no <code>:p</code> or <code>:P</code> modifier the sampling is non-precise and has <a href="#/prof-precise/skid">skid</a>. Plain <code>perf record</code> with no <code>-e</code> defaults to <code>cycles:P</code>, which is precise (see <a href="#/prof-precise/precise">precise modifiers</a>).</li>
 <li><strong><code>--stdio</code></strong> prints the annotate output as plain text instead of the interactive interface. The trailing argument, <code>sum_vals</code>, is the symbol to annotate, which is why the percentages are local to that function.</li>
+</ul>
+</details>
+
+<h3 id="sec-annotate-overlap">Worked Example: Overlapping Misses in a Table Lookup</h3>
+<p>The two examples above each had one chain of misses, so only one miss was ever in flight. Here every lookup is still two dependent misses, but the lookups are independent of each other, so the core can overlap many of them. The <a href="#/prof-record/annotate-example">pointer chase</a> covers period weighting and why a sample lands one instruction late, and the <a href="#/prof-record/annotate-two-loads">two-loads example</a> covers loads merging into one fill buffer. The steps below refer back to them and spend their time on what's new: how many misses overlap, what caps that number, and how the stall splits between two loads.</p>
+<ul>
+<li><strong>Machine:</strong> an Intel Xeon Platinum 8380 (Ice Lake-SP) with a 352-entry ROB, a 60 MB shared L3, a 48 KB L1D and a 1.25 MB L2 per core, and 64 B cache lines. One core is active, so it runs at its 3.4 GHz single-core turbo.</li>
+<li><strong>Data:</strong>
+<ul>
+<li><code>tab</code>: 2<sup>24</sup> pointers (128 MiB), each to a separately allocated 16 B <code>struct entry</code>, allocated in shuffled order (256 MiB of entries).</li>
+<li><code>idx</code>: 2<sup>26</sup> <code>unsigned</code> indices, uniformly random in [0, 2<sup>24</sup>) (256 MiB).</li>
+</ul></li>
+<li><strong>Recording:</strong> <code>perf record -e cycles ./sim</code> (default <code>-F 4000</code>, non-precise), then <code>perf annotate --stdio sum_lookup</code>. <code>perf stat</code> on the same run reports 1.10 s for the 2<sup>26</sup> lookups.</li>
+<li><strong>Source:</strong></li>
+</ul>
+<pre><code>struct entry {
+    long key;   /* offset 0 */
+    long val;   /* offset 8 */
+};              /* 16 bytes */
+
+long sum_lookup(struct entry **tab, const unsigned *idx, long n) {
+    long sum = 0;
+    for (long i = 0; i &lt; n; i++)
+        sum += tab[idx[i]]-&gt;val;
+    return sum;
+}</code></pre>
+<p>Built with <code>-O2 -g</code>, so perf prints each source line above its instructions. The <code>#</code> comments are added here, and the box after the steps explains the registers, the addressing, and the instructions before the loop:</p>
+<pre class="listing"><code> Percent |      Source code &amp; Disassembly of sim for cycles
+         :      long sum_lookup(struct entry **tab, const unsigned *idx, long n) {
+         :          long sum = 0;
+    0.00 :  401160:   xor    %eax,%eax            # sum = 0
+         :          for (long i = 0; i &lt; n; i++)
+    0.00 :  401162:   test   %rdx,%rdx            # entry guard: n &lt;= 0 ...
+    0.00 :  401165:   jle    401185               # ... skips the loop
+    0.00 :  401167:   xor    %ecx,%ecx            # i = 0
+    0.00 :  401169:   nopl   0x0(%rax)            # 7 B pad: the loop starts on a 16 B boundary
+         :              sum += tab[idx[i]]-&gt;val;
+    0.92 :  401170:   mov    (%rsi,%rcx,4),%r8d   # load idx[i], zero-extended into %r8
+    3.47 :  401174:   mov    (%rdi,%r8,8),%r8     # p = tab[idx[i]]
+   22.85 :  401178:   add    0x8(%r8),%rax        # sum += p-&gt;val
+         :          for (long i = 0; i &lt; n; i++)
+   66.41 :  40117c:   add    $0x1,%rcx            # i++
+    3.78 :  401180:   cmp    %rcx,%rdx            # flags from n - i
+    2.57 :  401183:   jne    401170               # loop while i != n
+         :          return sum;
+    0.00 :  401185:   retq                        # result in %rax</code></pre>
+<p>The question: the hottest instruction is <code>i++</code>, and the two loads of the lookup hold only 3.47% and 22.85%. Which load is the CPU waiting on, how many misses overlap, and what stops more of them from overlapping?</p>
+<ol class="steps">
+<li><strong>Read the numbers.</strong> As in the <a href="#/prof-record/annotate-example">pointer chase</a>, the percentages are local and period-weighted (see <a href="#/prof-record/annotate">reading the output</a>). Two lines hold 89% of the samples: 66.41% at 40117c and 22.85% at 401178. The run is short, 1.10 s × 4000 samples/s ≈ 4400 samples, which is plenty for those two lines but too few to read much into the differences between the small ones (see <a href="#/prof-record/enough">how many samples are enough</a>).</li>
+<li><strong>Three loads per iteration.</strong> Each has a different access pattern:
+<ul>
+<li><strong><code>idx[i]</code></strong> (401170) walks <code>idx</code> in order, 16 indices per line. The prefetchers stream it, so it's cheap.</li>
+<li><strong><code>tab[idx[i]]</code></strong> (401174) is a random 8 B read in a 128 MiB array.</li>
+<li><strong><code>p-&gt;val</code></strong> (the load half of the <code>add</code> at 401178) is a random read among the separately allocated entries. glibc's <code>malloc</code> rounds each 16 B request up to a 32 B chunk (see <a href="#/c-hood/malloc">what malloc does</a>), so the entries actually spread over 512 MiB of heap.</li>
+</ul>
+Both random loads read far more data than the 60 MB L3 holds, so most of them are DRAM misses, about 100 ns, or 340 cycles at 3.4 GHz. With 4 KB pages they usually need a page walk too, since their pages far outnumber Ice Lake's 2048-entry STLB:
+<div class="math chain"><span>\(\displaystyle \text{pages}_{\text{tab}} = \frac{2^{27}\ \text{B}}{\frac{2^{12}\ \text{B}}{1\ \text{page}}} \)</span><span>\(\displaystyle = \mathbf{32{,}768}\ \textbf{pages} \)</span></div>
+<div class="math chain"><span>\(\displaystyle \text{pages}_{\text{entries}} = \frac{2^{24}\ \text{entries} \times \frac{32\ \text{B}}{1\ \text{entry}}}{\frac{2^{12}\ \text{B}}{1\ \text{page}}} \)</span><span>\(\displaystyle = \mathbf{131{,}072}\ \textbf{pages} \)</span></div></li>
+<li><strong>What can overlap.</strong> Within one iteration the three loads are serial: <code>idx[i]</code> gives the index, the index gives the address of <code>tab[idx[i]]</code>, and that pointer gives the address of <code>p-&gt;val</code>. Across iterations they're independent. Every iteration writes %r8, but renaming gives each write a new physical register, so iteration k+1's loads don't wait for iteration k's. Only two registers carry from one iteration to the next:
+<ul>
+<li><strong>%rcx</strong> (<code>i</code>), a 1-cycle <code>add</code> that never waits on memory.</li>
+<li><strong>%rax</strong> (<code>sum</code>). The <code>add 0x8(%r8),%rax</code> is split into a load µop that needs only %r8 and an ALU add that needs the loaded value and the old %rax. The ALU adds form a chain, but the loads don't wait for it, so the chain doesn't serialize the misses.</li>
+</ul>
+So unlike the two examples above, the core can run ahead and start the misses of many later lookups while the oldest one is still waiting.</li>
+<li><strong>What limits the overlap.</strong> Four things:
+<ul>
+<li><strong>The window.</strong> An iteration is 5 fused µops: the two <code>mov</code> loads, the micro-fused load-and-add, the <code>i++</code>, and the macro-fused <code>cmp</code>/<code>jne</code>. Both the ROB and the 128-entry load buffer bound how many iterations are in flight, and the load buffer is the tighter bound:
+<div class="math chain"><span>\(\displaystyle \text{iterations}_{\text{ROB}} = \frac{352\ \text{entries}}{\frac{5\ \text{entries}}{1\ \text{iteration}}} \)</span><span>\(\displaystyle \approx \mathbf{70}\ \textbf{iterations} \)</span></div>
+<div class="math chain"><span>\(\displaystyle \text{iterations}_{\text{LB}} = \frac{128\ \text{entries}}{\frac{3\ \text{entries}}{1\ \text{iteration}}} \)</span><span>\(\displaystyle \approx \mathbf{42}\ \textbf{iterations} \)</span></div></li>
+<li><strong>The L1D fill buffers</strong>, about a dozen on this core. Each outstanding L1D miss holds one, and a miss that finds them all busy waits for one to free.</li>
+<li><strong>The page-miss handlers.</strong> The STLB misses need walks, and only a few walks can run at once (see <a href="#/page-walk/walkers">multiple walkers</a>).</li>
+<li><strong>Two latencies per lookup.</strong> A lookup's second miss can't start until its first returns, so each lookup takes at least two DRAM latencies from start to finish, however much overlap there is between lookups.</li>
+</ul></li>
+<li><strong>Little's law on the runtime.</strong> The run gives the cycles per lookup:
+<div class="math chain"><span>\(\displaystyle \frac{\text{cycles}}{\text{lookup}} = \frac{1.10\ \text{s} \times \frac{3.4 \times 10^{9}\ \text{cycles}}{1\ \text{s}}}{2^{26}\ \text{lookups}} \)</span><span>\(\displaystyle = \frac{3.74 \times 10^{9}\ \text{cycles}}{67{,}108{,}864\ \text{lookups}} \)</span><span>\(\displaystyle \approx \frac{\mathbf{55.7}\ \textbf{cycles}}{\mathbf{1}\ \textbf{lookup}} \)</span></div>
+Each lookup has two DRAM misses of 340 cycles each, so by <a href="#/math-little">Little's law</a> the average number of misses in flight is the miss rate times the time each one is outstanding:
+<div class="math chain"><span>\(\displaystyle N = \frac{2\ \text{misses}}{1\ \text{lookup}} \times \frac{2^{26}\ \text{lookups}}{3.74 \times 10^{9}\ \text{cycles}} \times 340\ \text{cycles} \)</span><span>\(\displaystyle \approx \mathbf{12.2}\ \textbf{misses} \)</span></div>
+Done one at a time, a lookup would cost both latencies back to back, so the overlap buys about 12x:
+<div class="math chain"><span>\(\displaystyle \text{speedup} = \frac{\frac{2\ \text{misses}}{1\ \text{lookup}} \times \frac{340\ \text{cycles}}{1\ \text{miss}}}{\frac{3.74 \times 10^{9}\ \text{cycles}}{2^{26}\ \text{lookups}}} \)</span><span>\(\displaystyle \approx \frac{680\ \text{cycles}}{55.7\ \text{cycles}} \)</span><span>\(\displaystyle \approx \mathbf{12.2} \)</span></div>
+About 12 misses in flight is the fill-buffer count. The window could hold far more, up to 2 misses in each of the 42 iterations the load buffer allows:
+<div class="math chain"><span>\(\displaystyle N_{\text{window}} = \frac{128\ \text{entries}}{\frac{3\ \text{entries}}{1\ \text{iteration}}} \times \frac{2\ \text{misses}}{1\ \text{iteration}} \)</span><span>\(\displaystyle \approx \mathbf{85}\ \textbf{misses} \)</span></div>
+So the loop is MSHR-bound, not window-bound and not latency-bound. Page walks add to each miss's time, so the true number in flight is a little higher than 12.2, which still fits the same cap. (See <a href="#/latency-tolerance/mlp">memory-level parallelism</a> for the general picture.)</li>
+<li><strong>Who holds the head of the ROB.</strong> Map each hot line back one instruction, the <a href="#/prof-record/annotate-example">pointer chase</a>'s rule:
+<ul>
+<li><strong>66.41% at 40117c</strong> (<code>i++</code>): the instruction before it, the <code>add</code> at 401178, was at the head. Its <code>p-&gt;val</code> load was the one still waiting.</li>
+<li><strong>22.85% at 401178</strong> (the <code>add</code>): the <code>mov</code> at 401174 was at the head, waiting on <code>tab[idx[i]]</code>.</li>
+</ul>
+So the second miss of each lookup holds the head about three times as long as the first.</li>
+<li><strong>Why about 3:1.</strong> The two misses of one lookup don't start at the same point in its life:
+<ul>
+<li>An iteration's <code>tab</code> miss starts soon after the iteration enters the window, long before it reaches the head. By the time it's the oldest, that miss has usually been outstanding for most of its latency.</li>
+<li>Its <code>p-&gt;val</code> miss can start only after the <code>tab</code> data returns, possibly after waiting for a free fill buffer too, and then lasts another full latency. So when the iteration reaches the head, the second miss is usually still outstanding, often with most of its latency left.</li>
+</ul>
+Fill-buffer contention delays both loads alike, so it doesn't explain the asymmetry. The dependence does: the second miss always starts a full latency later.</li>
+<li><strong>The other 11%.</strong> 100% − 66.41% − 22.85% = 10.74% is left:
+<ul>
+<li><strong>3.47% at 401174</strong> means the <code>idx[i]</code> load at 401170 was at the head. The L2 streamer doesn't prefetch across a 4 KB page boundary, so at the start of each new page of <code>idx</code>, every 1024 indices, the stream stalls on a few misses before it picks up again.</li>
+<li><strong>The rest</strong> (0.92%, 3.78%, 2.57%) is skid spread after the big stalls (see <a href="#/prof-precise/skid">skid</a>), as in the <a href="#/prof-record/annotate-two-loads">two-loads example</a>.</li>
+</ul></li>
+<li><strong>Confirm it.</strong> Count the misses, measure the occupancy, then sample on a precise event:
+<pre><code>$ perf stat -e cycles,mem_load_retired.l3_miss,l1d_pend_miss.pending,l1d_pend_miss.pending_cycles,l1d_pend_miss.fb_full,dtlb_load_misses.walk_active ./sim
+$ perf record -e mem_load_retired.l3_miss:pp ./sim
+$ perf annotate --stdio sum_lookup</code></pre>
+<ul>
+<li><code>mem_load_retired.l3_miss</code> should be close to 2 per lookup, a little less for the lines that hit in the L3.</li>
+<li><code>l1d_pend_miss.pending</code> adds up the outstanding L1D misses every cycle, and <code>l1d_pend_miss.pending_cycles</code> counts the cycles with at least one. Their ratio is the average number outstanding (see <a href="#/cache-stats/occupancy">occupancy, MLP, and latency</a>), and it should come out near 12.</li>
+<li><code>l1d_pend_miss.fb_full</code> counts the cycles a miss found all the fill buffers busy. A large count here is the direct sign of the MSHR cap.</li>
+<li><code>dtlb_load_misses.walk_active</code> counts the cycles at least one page walk was running, the time the walks add.</li>
+<li>With <code>mem_load_retired.l3_miss:pp</code> the samples land on the two missing loads themselves, 401174 and 401178, not on the instructions after them.</li>
+</ul></li>
+<li><strong>Fix it.</strong> Each fix gets more out of each fill buffer:
+<ul>
+<li><strong>Store the entries by value</strong> in <code>tab</code> (an array of <code>struct entry</code>, not of pointers). That's one miss per lookup instead of two, so about 2x at the same MSHR cap.</li>
+<li><strong>Huge pages</strong> remove most of the page walks.</li>
+<li><strong>Two-stage software prefetch</strong> D iterations ahead: prefetch <code>&amp;tab[idx[i+D]]</code>, and D/2 iterations later, once that line has arrived, prefetch <code>&amp;tab[idx[i+D/2]]-&gt;val</code>. The demand loads then hit, and both misses of a lookup are in flight before it reaches the head.</li>
+<li><strong>Sort or batch <code>idx</code></strong> when the order of the lookups doesn't matter, as it doesn't for a sum. Nearby indices then share lines and pages.</li>
+</ul>
+None of these raises the fill-buffer cap of about 12 misses in flight. They only make each of those misses do more useful work.</li>
+</ol>
+<p><strong>Takeaway.</strong> In annotate, map each hot line back one instruction, and use Little's law on the runtime to see whether the loop is latency-bound, window-bound, or MSHR-bound.</p>
+<details class="deep"><summary>Reading the registers and addressing in this listing</summary>
+<p>The <a href="#/prof-record/annotate-example">pointer chase</a>'s box covers AT&amp;T syntax, <code>xor</code> zeroing, <code>test</code>, and <code>je</code>/<code>jne</code>. This one adds what's new here.</p>
+<ul>
+<li><strong>Argument registers.</strong> Under the System V AMD64 ABI, the first six integer or pointer arguments go in rdi, rsi, rdx, rcx, r8, and r9, and the rest on the stack. The return value goes in rax. rax, rcx, rdx, rsi, rdi, and r8 to r11 are caller-saved, so a function may overwrite them freely. rbx, rbp, and r12 to r15 are callee-saved. Here <code>tab</code> is in rdi, <code>idx</code> in rsi, and <code>n</code> in rdx, and the loop uses rcx and r8 as scratch. It touches no callee-saved register, so this leaf function needs no <code>push</code> or <code>pop</code> (see <a href="#/c-hood/abi">the x86-64 ABI</a>).</li>
+<li><strong>Scaled-index addressing.</strong> In AT&amp;T syntax <code>disp(base,index,scale)</code> is the address disp + base + index × scale, with scale 1, 2, 4, or 8:
+<ul>
+<li><code>(%rsi,%rcx,4)</code> is <code>idx</code> + 4i, the address of <code>idx[i]</code>, since an <code>unsigned</code> is 4 B.</li>
+<li><code>(%rdi,%r8,8)</code> is <code>tab</code> + 8 × <code>idx[i]</code>, the address of <code>tab[idx[i]]</code>, since a pointer is 8 B.</li>
+</ul>
+(See <a href="#/isa-x86/syntax">reading the syntax</a>.)</li>
+<li><strong>r8d.</strong> r8, r8d, r8w, and r8b are one register at 64, 32, 16, and 8 bits. As with eax in the pointer chase, writing the 32-bit r8d zero-extends into all of r8, so the 4 B <code>unsigned</code> index becomes a 64-bit index with no extra instruction. Writes to the 8- and 16-bit names don't do that, they leave the upper bits as they were (see <a href="#/isa-x86/regs">registers and operand sizes</a>).</li>
+<li><strong>The entry guard.</strong> The compiler rotated the <code>for</code> loop into a do-while with a guard in front. With <code>i = 0</code>, the first test <code>i &lt; n</code> is just <code>n &gt; 0</code>. <code>test %rdx,%rdx</code> ANDs <code>n</code> with itself, which sets ZF and SF from <code>n</code> and clears OF, and <code>jle</code> jumps when ZF=1 or SF≠OF, so it skips the loop exactly when <code>n</code> ≤ 0 as a signed number. The per-iteration check is the <code>cmp %rcx,%rdx</code> / <code>jne</code> at the bottom (see <a href="#/isa-x86/ctrl">branches, calls, and returns</a>).</li>
+<li><strong>The 7 B <code>nopl</code>.</strong> At <code>-O2</code>, GCC aligns loop heads to 16 B (<code>-falign-loops</code>), so the body spans fewer fetch blocks and µop-cache lines. The padding runs once, on the way in, and the <code>jne</code> jumps to 401170, past it.</li>
 </ul>
 </details>
 
