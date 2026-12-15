@@ -76,6 +76,7 @@ section({
   region: "stack",
   title: "ABI Compatibility in Practice",
   sections: [
+    { id: "mech", label: "Mechanism in the ISA, Rules in the ABI" },
     { id: "psabi", label: "One psABI per ISA" },
     { id: "abi-api", label: "ABI vs. API Compatibility" },
     { id: "kernel", label: "The Kernel's Two ABIs" },
@@ -84,6 +85,30 @@ section({
   ],
   body: `
 <p><a href="#/isa-defines/abi">What an ISA Defines: ISA vs. ABI</a> lists what an ABI specifies: argument and return registers, callee-saved registers, type sizes and alignment, struct layout, the stack frame, and the system call convention. This page is about keeping that agreement over time and across tools: where the rules are written down, what counts as breaking them, and one well-known case where they were broken on purpose.</p>
+
+<h3 id="sec-mech">Mechanism in the ISA, Rules in the ABI</h3>
+<p>The ISA provides the <strong>mechanisms</strong> for a procedure call. The <strong>rules</strong> for using them come from a separate document, the ABI. On x86-64 the ISA gives you:</p>
+<ul>
+<li><code>call</code>, which pushes the return address and jumps, and <code>ret</code>, which pops it and jumps back.</li>
+<li><code>rsp</code> as the stack pointer, which <code>push</code> and <code>pop</code> change implicitly.</li>
+<li>The registers and how each instruction uses them.</li>
+</ul>
+<p>The ISA says nothing about which register holds the first argument, who saves <code>rbx</code>, or how a frame is laid out. To the hardware, <code>rdi</code> is just a general-purpose register. Those rules come from the calling convention in the ABI (listed in <a href="#/isa-defines/abi">ISA vs. ABI</a>, with the x86-64 frame rules in <a href="#/comp-regalloc/frames">Prologue and Epilogue</a>).</p>
+<p><strong>Who writes it.</strong> OS and toolchain vendors write the ABI, and compilers implement it:</p>
+<ul>
+<li>Microsoft writes the x64 convention that Windows uses.</li>
+<li>The System V AMD64 psABI that Linux uses was drafted by GCC and SUSE developers together with AMD before the first x86-64 chips shipped. Intel later joined, and it's now maintained in the open by toolchain developers from Intel, SUSE, and others.</li>
+</ul>
+<p>The ABI is a software agreement, and it exists so that code from different compilers and libraries can call each other. That is why the same x86-64 hardware runs two different conventions on Linux and Windows.</p>
+<p><strong>The rules only bind calls that cross a boundary.</strong> A <code>static</code> function that nothing outside its file can call is free to ignore the convention, because the compiler sees every caller. GCC does this through interprocedural passes. It makes specialized clones, named with suffixes such as <code>.isra.0</code> and <code>.constprop.0</code>, that drop or reorder arguments or pass parts of a struct in registers. <code>-fipa-ra</code> lets a caller keep values in caller-saved registers that the callee is known not to touch.</p>
+<p><strong>The ISA still pushes the ABI in some directions.</strong> Some ISAs build parts of the convention into the hardware or the spec:</p>
+<ul>
+<li><strong>Arm:</strong> <code>bl</code> always writes the return address into x30, the link register, so that role is fixed by the hardware.</li>
+<li><strong>RISC-V:</strong> <code>jal</code> can write any register, but the spec's register table uses the ABI names (<code>ra</code>, <code>sp</code>, <code>a0</code>), and its return-address-stack hints treat x1 and x5 as link registers. A call that uses another register works, but the return predictor won't track it.</li>
+<li><strong>x86:</strong> <code>call</code> and <code>ret</code> use the stack, so the return address has to live in memory at <code>[rsp]</code>.</li>
+<li><strong>SPARC:</strong> register windows shift on <code>save</code> and <code>restore</code>, so the caller's out registers become the callee's in registers, and the hardware fixes where arguments pass.</li>
+</ul>
+<p>Even so, the ISA and the ABI are separate documents.</p>
 
 <h3 id="sec-psabi">One psABI per ISA</h3>
 <p>The base System V ABI describes ELF and the parts that don't depend on the processor. Each ISA adds a <strong>processor-specific supplement (psABI)</strong>, and that document is what compilers, assemblers, linkers, and debuggers implement:</p>
