@@ -328,7 +328,7 @@ section({
     { id: "futex", label: "Sleeping Locks and the Futex" },
     { id: "mutex-atomics", label: "The Atomic Calls in the Mutex" },
     { id: "futex-kernel", label: "Inside the Futex System Call" },
-    { id: "pthread-mutex", label: "From pthread_mutex_lock to the Futex" },
+    { id: "pthread-mutex", label: "From std::mutex to the Futex" },
     { id: "read-mostly", label: "Read-Mostly Data: Seqlocks and RCU" },
     { id: "deadlock", label: "Deadlock" },
     { id: "inversion", label: "Priority Inversion" },
@@ -343,12 +343,12 @@ section({
 <li><strong>Atomicity:</strong> one thread's load, add, and store can interleave with another thread's, as in the lost increment.</li>
 <li><strong>Visibility and ordering:</strong> even with no interleaving, a thread can see another thread's writes late, or in a different order than they were written. The compiler keeps values in registers and reorders accesses, and the core holds retired stores in its store buffer before other cores can see them (the litmus tests on <a href="#/consistency/litmus">Memory Consistency Models in Hardware</a> show the outcomes).</li>
 </ul>
-<p>C11 turns the second problem into a rule. Two accesses <strong>conflict</strong> if they touch the same memory location and at least one of them writes. A program has a <strong>data race</strong> if two conflicting accesses in different threads are not both atomic and neither <em>happens before</em> the other (C17, section 5.1.2.4). A data race is undefined behavior, not just a wrong value. The compiler may assume that no other thread changes a non-atomic variable between synchronization points, so it is allowed to read the variable once and keep it in a register:</p>
-<pre><code>int done;                     /* plain int, set to 1 by another thread */
+<p>The C++ memory model (and C11's, which is the same) turns the second problem into a rule. Two accesses <strong>conflict</strong> if they touch the same memory location and at least one of them writes. A program has a <strong>data race</strong> if two conflicting accesses in different threads are not both atomic and neither <em>happens before</em> the other (C++ standard, [intro.races]). A data race is undefined behavior, not just a wrong value. The compiler may assume that no other thread changes a non-atomic variable between synchronization points, so it is allowed to read the variable once and keep it in a register:</p>
+<pre><code>bool done = false;            // plain bool, set to true by another thread
 
-while (!done)                 /* GCC -O2 loads done once, before the loop ... */
-    ;                         /* ... and then spins forever on that copy */</code></pre>
-<p><code>volatile</code> forces a load on every iteration but gives neither atomicity nor ordering, so it doesn't remove the race. An atomic variable (<code>atomic_int done</code>) does, but only for one access at a time. Any sequence of operations that must appear indivisible to other threads is a <strong>critical section</strong>, and a lock guarantees that at most one thread is inside it at a time. A correct lock needs three properties:</p>
+while (!done)                 // g++ -O2 loads done once, before the loop ...
+    ;                         // ... and then spins forever on that copy</code></pre>
+<p><code>volatile</code> forces a load on every iteration but gives neither atomicity nor ordering, so it doesn't remove the race. An atomic variable (<code>std::atomic&lt;bool&gt; done</code>) does, but only for one access at a time. Any sequence of operations that must appear indivisible to other threads is a <strong>critical section</strong>, and a lock guarantees that at most one thread is inside it at a time. A correct lock needs three properties:</p>
 <ul>
 <li><strong>Mutual exclusion:</strong> at most one thread holds the lock.</li>
 <li><strong>Progress:</strong> if the lock is free and threads want it, one of them gets it.</li>
@@ -356,21 +356,21 @@ while (!done)                 /* GCC -O2 loads done once, before the loop ... */
 </ul>
 
 <h3 id="sec-mutex">What a Mutex Guarantees</h3>
-<p>A mutex (<code>pthread_mutex_t</code>, or C11's <code>mtx_t</code>) fixes both problems above with two guarantees. The second is the one people forget:</p>
+<p>A mutex (<code>std::mutex</code>, which wraps <code>pthread_mutex_t</code> on Linux) fixes both problems above with two guarantees. The second is the one people forget:</p>
 <ol>
-<li><strong>Mutual exclusion:</strong> at most one thread is between <code>lock</code> and <code>unlock</code> at a time, so two critical sections on the same mutex never interleave.</li>
-<li><strong>A happens-before edge:</strong> an unlock <em>synchronizes-with</em> the lock that next acquires the same mutex (C17, section 7.26.4, and POSIX's "Memory Synchronization" rules). Everything the previous owner did before its unlock happens before everything the next owner does after its lock. So the next owner sees every write the previous owner made, including writes to plain, non-atomic variables, and those accesses are not a data race.</li>
+<li><strong>Mutual exclusion:</strong> at most one thread is between <code>lock()</code> and <code>unlock()</code> at a time, so two critical sections on the same mutex never interleave.</li>
+<li><strong>A happens-before edge:</strong> an <code>unlock()</code> <em>synchronizes-with</em> the <code>lock()</code> that next acquires the same mutex (C++ standard, [thread.mutex.requirements], and POSIX's "Memory Synchronization" rules for <code>pthread_mutex_t</code>). Everything the previous owner did before its unlock happens before everything the next owner does after its lock. So the next owner sees every write the previous owner made, including writes to plain, non-atomic variables, and those accesses are not a data race.</li>
 </ol>
-<pre><code>pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
-struct quote { int bid, ask; } q;           /* plain struct, guarded by m */
+<pre><code>std::mutex m;
+struct Quote { int bid, ask; } q;           // plain struct, guarded by m
 
-/* thread 0 */                    /* thread 1 */
-pthread_mutex_lock(&amp;m);           pthread_mutex_lock(&amp;m);
+// thread 0                       // thread 1
+m.lock();                         m.lock();
 q.bid = 101;                      b = q.bid;
 q.ask = 102;                      a = q.ask;
-pthread_mutex_unlock(&amp;m);         pthread_mutex_unlock(&amp;m);</code></pre>
-<p>Whichever thread takes the lock first, thread 1 reads either the old pair or the new pair, never a mix. If thread 0 goes first, the edge runs from its unlock to thread 1's lock, so both of its stores are visible to thread 1's loads, even on a machine that reorders stores.</p>
-<p><strong>A mutex is also a memory barrier.</strong> In C11 terms, <code>lock</code> is an <em>acquire</em> operation and <code>unlock</code> a <em>release</em> (the pairing is on <a href="#/c11-ordering/synchronizes">C11 Memory Ordering</a>). The implementation makes that true with the orders on its atomic instructions, shown in <a href="#/sync/mutex-atomics">The Atomic Calls in the Mutex</a>. Each half is a one-way barrier, which binds the compiler and the hardware alike:</p>
+m.unlock();                       m.unlock();</code></pre>
+<p>Whichever thread takes the lock first, thread 1 reads either the old pair or the new pair, never a mix. If thread 0 goes first, the edge runs from its unlock to thread 1's lock, so both of its stores are visible to thread 1's loads, even on a machine that reorders stores. Real code doesn't call <code>lock()</code> and <code>unlock()</code> by hand. It writes <code>std::lock_guard&lt;std::mutex&gt; g(m);</code> (or <code>std::unique_lock</code> when it must unlock early or wait on a condition variable), so the destructor unlocks even when an exception leaves the scope.</p>
+<p><strong>A mutex is also a memory barrier.</strong> In memory-model terms, <code>lock()</code> is an <em>acquire</em> operation and <code>unlock()</code> a <em>release</em> (the pairing is on <a href="#/c11-ordering/synchronizes">C11 Memory Ordering</a>). The implementation makes that true with the orders on its atomic instructions, shown in <a href="#/sync/mutex-atomics">The Atomic Calls in the Mutex</a>. Each half is a one-way barrier, which binds the compiler and the hardware alike:</p>
 <ul>
 <li><strong><code>lock</code> (acquire):</strong> no load or store after <code>lock</code> may be moved before it. Otherwise a read of the guarded data could happen before the thread owns the lock.</li>
 <li><strong><code>unlock</code> (release):</strong> no load or store before <code>unlock</code> may be moved after it. Otherwise a write could become visible after the next owner has already read.</li>
@@ -381,27 +381,27 @@ pthread_mutex_unlock(&amp;m);         pthread_mutex_unlock(&amp;m);</code></pre>
 
 <h3 id="sec-loads-stores">A Lock from Loads and Stores</h3>
 <p>In principle a lock needs no special instruction. <strong>Peterson's algorithm</strong> (1981) gives two threads mutual exclusion with three shared variables, each of which is only ever loaded or stored:</p>
-<pre><code>atomic_int flag[2];   /* flag[i] == 1: thread i wants in */
-atomic_int turn;      /* which thread waits if both want in */
+<pre><code>std::atomic&lt;int&gt; flag[2];   // flag[i] == 1: thread i wants in
+std::atomic&lt;int&gt; turn;      // which thread waits if both want in
 
 void peterson_lock(int me) {
     int other = 1 - me;
-    atomic_store(&amp;flag[me], 1);          /* I want in */
-    atomic_store(&amp;turn, other);          /* but you go first */
-    /* both stores must be visible to the other thread before the loads below read */
-    while (atomic_load(&amp;flag[other]) &amp;&amp; atomic_load(&amp;turn) == other)
-        ;                                 /* wait while you want in and have priority */
+    flag[me].store(1);                  // I want in
+    turn.store(other);                  // but you go first
+    // both stores must be visible to the other thread before the loads below read
+    while (flag[other].load() &amp;&amp; turn.load() == other)
+        ;                               // wait while you want in and have priority
 }
 
 void peterson_unlock(int me) {
-    atomic_store(&amp;flag[me], 0);
+    flag[me].store(0);
 }</code></pre>
 <ul>
 <li><strong>No contention:</strong> if the other thread doesn't want in, its flag is 0, and this thread walks straight in.</li>
 <li><strong>The tie-break:</strong> if both want in, both write <code>turn</code>, and it keeps whichever value was written last. The thread that wrote last gave priority away, so it waits, and the other enters.</li>
 <li><strong>Why both can't be inside:</strong> suppose both are, and thread 0 wrote <code>turn</code> last. Then <code>turn</code> is 1 when thread 0 checks it, so thread 0 got in only by reading <code>flag[1] == 0</code>. But thread 1 stored <code>flag[1] = 1</code> before it stored <code>turn</code>, which came before thread 0 stored <code>turn</code>, which came before thread 0 loaded <code>flag[1]</code>. So that load had to return 1, a contradiction.</li>
 </ul>
-<p>The proof uses one step that the hardware does not provide for free. It assumes that a thread's store is visible to the other thread before that thread's own later load reads memory. A store buffer breaks exactly that. On x86, each thread's <code>flag</code> store can still be in its store buffer when its load of the other thread's flag reads 0 from the cache, and then both threads enter. This is the store-buffering litmus test on <a href="#/consistency/litmus">Memory Consistency Models in Hardware</a>, and Arm and RISC-V allow it too. The fix is a <strong>full fence</strong> between the stores and the loads. The default (<code>seq_cst</code>) C atomics above ask for one: GCC on x86-64 compiles each <code>seq_cst</code> store to <code>xchg</code>, which drains the store buffer, and each load to a plain <code>mov</code>. With plain <code>int</code> variables the compiler could also hoist the loads out of the loop or reorder them, so the variables have to be atomics.</p>
+<p>The proof uses one step that the hardware does not provide for free. It assumes that a thread's store is visible to the other thread before that thread's own later load reads memory. A store buffer breaks exactly that. On x86, each thread's <code>flag</code> store can still be in its store buffer when its load of the other thread's flag reads 0 from the cache, and then both threads enter. This is the store-buffering litmus test on <a href="#/consistency/litmus">Memory Consistency Models in Hardware</a>, and Arm and RISC-V allow it too. The fix is a <strong>full fence</strong> between the stores and the loads. The default (<code>seq_cst</code>) <code>store</code> and <code>load</code> above ask for one: GCC on x86-64 compiles each <code>seq_cst</code> store to <code>xchg</code>, which drains the store buffer, and each load to a plain <code>mov</code>. With plain <code>int</code> variables the compiler could also hoist the loads out of the loop or reorder them, so the variables have to be atomics.</p>
 <p>Peterson's lock is used for teaching, not in production code:</p>
 <ul>
 <li>It works only for two threads. Lamport's bakery algorithm and the filter lock extend it to <em>n</em>, but Burns and Lynch (1980) proved that mutual exclusion for <em>n</em> threads from loads and stores needs at least <em>n</em> shared variables, so the lock grows with the thread count.</li>
@@ -423,20 +423,20 @@ void peterson_unlock(int me) {
 </ol>
 <p>The fences each ISA offers:</p>
 <ul>
-<li><strong>x86 <code>mfence</code>:</strong> a full fence. On Skylake, the microcode fix for erratum SKL079 also made it hold back younger non-memory instructions, the way <code>lfence</code> does, so it became slower than a locked instruction. Since Linux 4.15, <code>smp_mb()</code> on x86-64 has been <code>lock addl $0,-4(%rsp)</code>, and GCC 15 compiles <code>atomic_thread_fence(memory_order_seq_cst)</code> to <code>lock or qword [rsp], 0</code>. Any locked instruction is a full fence.</li>
+<li><strong>x86 <code>mfence</code>:</strong> a full fence. On Skylake, the microcode fix for erratum SKL079 also made it hold back younger non-memory instructions, the way <code>lfence</code> does, so it became slower than a locked instruction. Since Linux 4.15, <code>smp_mb()</code> on x86-64 has been <code>lock addl $0,-4(%rsp)</code>, and GCC 15 compiles <code>std::atomic_thread_fence(std::memory_order_seq_cst)</code> to <code>lock or qword [rsp], 0</code>. Any locked instruction is a full fence.</li>
 <li><strong>x86 <code>lfence</code>:</strong> this one does match the issue picture. Intel defines it to execute only after all older instructions have completed locally, and no younger instruction begins execution until it completes. It barely matters for memory ordering, since x86 never reorders loads with loads. Its real uses are stopping speculation, as in Spectre bounds-check fixes, and ordering <code>rdtsc</code>.</li>
 <li><strong>x86 <code>sfence</code>:</strong> orders stores against stores. Ordinary x86 stores are already in order, so it matters only for non-temporal stores (<code>movnt*</code>) and write-combining memory.</li>
 <li><strong>Arm <code>DMB</code>:</strong> <code>DMB ISH</code> orders all accesses among the cores, <code>DMB ISHLD</code> orders older loads against younger loads and stores, and <code>DMB ISHST</code> orders stores against stores.</li>
 <li><strong>Arm <code>DSB</code> and <code>ISB</code>:</strong> <code>DSB</code> waits until older accesses and cache and TLB maintenance have completed, and no younger instruction executes until then. It is needed after a TLB invalidation, not for locking. <code>ISB</code> flushes the pipeline so that younger instructions are fetched again, for example after a system register changes.</li>
-<li><strong>One-sided fences:</strong> Arm's <code>LDAR</code> (load-acquire) and <code>STLR</code> (store-release) order only one direction, which is all a lock needs. Acquiring the lock must come before the critical section, and the critical section must come before the release. They are cheaper than a <code>DMB</code>. C's <code>memory_order_acquire</code> and <code>memory_order_release</code> map onto them.</li>
+<li><strong>One-sided fences:</strong> Arm's <code>LDAR</code> (load-acquire) and <code>STLR</code> (store-release) order only one direction, which is all a lock needs. Acquiring the lock must come before the critical section, and the critical section must come before the release. They are cheaper than a <code>DMB</code>. <code>std::memory_order_acquire</code> and <code>std::memory_order_release</code> map onto them.</li>
 </ul>
 <p>Hand-written fences are rare. Lock functions and atomics with a memory order already include the fence they need. What fences cost is on <a href="#/consistency/cost">What Fences Cost</a>.</p>
 
 <h3 id="sec-exchange">Atomic Exchange</h3>
 <p>Every real lock is built on an atomic <strong>read-modify-write</strong> (RMW) instruction, which reads a location and writes it with no other core's write in between. The simplest one is <strong>atomic exchange</strong>, also called swap. It writes a new value to a memory location and returns the value the location held, in one indivisible step:</p>
-<pre><code>/* atomic_exchange(obj, desired), done as one indivisible step */
-int old = *obj;
-*obj = desired;
+<pre><code>// x.exchange(desired), done as one indivisible step
+int old = x;
+x = desired;
 return old;</code></pre>
 <p>It is called an exchange because the two values trade places. In <code>xchg eax, [rdi]</code>, the register gets the old memory value and memory gets the old register value. A thread that exchanges 1 into a free lock word and gets 0 back knows it was the one that took the lock. Every other thread's exchange happened either before its own, so this thread would have gotten 1, or after, so the other thread gets 1.</p>
 <ul>
@@ -467,13 +467,13 @@ return old;</code></pre>
 <p>LL/SC works differently and never holds off snoops. The load-exclusive sets a reservation (Arm's exclusive monitor) on the line, snoops are answered normally, and if another core takes the line, the reservation is cleared and the store-exclusive fails. Atomicity costs a retry instead of a delay. Arm's LSE atomics can instead be sent to wherever the line lives ("far atomics"), which avoids moving a contended line at all.</p>
 
 <h3 id="sec-cas">Compare-and-Swap</h3>
-<p><strong>Compare-and-swap</strong> (CAS, called compare-exchange in C) writes a new value only if the location still holds the value the thread expects:</p>
-<pre><code>/* atomic_compare_exchange_strong(obj, expected, desired), as one indivisible step */
-if (*obj == *expected) {
-    *obj = desired;         /* still what we saw: install ours */
+<p><strong>Compare-and-swap</strong> (CAS, called compare-exchange in C and C++) writes a new value only if the location still holds the value the thread expects:</p>
+<pre><code>// x.compare_exchange_strong(expected, desired), as one indivisible step
+if (x == expected) {
+    x = desired;            // still what we saw: install ours
     return true;
 }
-*expected = *obj;           /* someone changed it: report the current value */
+expected = x;               // someone changed it: report the current value
 return false;</code></pre>
 <p>On x86, <code>lock cmpxchg [mem], reg</code> compares <code>eax</code> with memory. If they are equal it stores <code>reg</code>, otherwise it loads memory into <code>eax</code>, and the zero flag says which happened. Arm has the LSE <code>CAS</code>, or on Armv8.0 a loop of <code>LDAXR</code>, compare, and <code>STLXR</code>.</p>
 <p><strong>Why CAS is enough for anything.</strong> CAS makes a write conditional on nothing having changed since the thread looked. That gives one recipe for any atomic update of any shared state:</p>
@@ -483,11 +483,11 @@ return false;</code></pre>
 <li>Install it with CAS, which succeeds only if the value is still the one read in step 1.</li>
 <li>If the CAS fails, start again from the value it returned.</li>
 </ol>
-<pre><code>int old = atomic_load(&amp;x);
-int new;
+<pre><code>int old = x.load();
+int desired;
 do {
-    new = f(old);           /* any function of the old value */
-} while (!atomic_compare_exchange_weak(&amp;x, &amp;old, new));</code></pre>
+    desired = f(old);       // any function of the old value
+} while (!x.compare_exchange_weak(old, desired));   // on failure, old is refreshed</code></pre>
 <p>For a structure bigger than a word, the shared word is a pointer. The thread builds a new node or copy privately and uses CAS to swing the pointer. A lock is the special case <code>CAS(lock, 0, 1)</code>.</p>
 <p>Herlihy (1991) made this precise with the <strong>consensus number</strong> of a primitive: the most threads for which it can solve consensus (every thread proposes a value and all must agree on one of them) wait-free, so no thread ever waits for another. He also proved that a primitive with consensus number <em>n</em> can implement every concurrent object wait-free for <em>n</em> threads.</p>
 <div class="tbl"><table>
@@ -512,22 +512,22 @@ do {
 <li><strong>Wait-free:</strong> every thread completes in a bounded number of its own steps.</li>
 </ul>
 <p>The standard example is Treiber's stack (IBM, 1986), a linked list whose head is changed only by CAS:</p>
-<pre><code>struct node { struct node *next; int val; };
-_Atomic(struct node *) top;
+<pre><code>struct Node { Node *next; int val; };
+std::atomic&lt;Node *&gt; top{nullptr};
 
-void push(struct node *n) {
-    struct node *old = atomic_load_explicit(&amp;top, memory_order_relaxed);
+void push(Node *n) {
+    Node *old = top.load(std::memory_order_relaxed);
     do {
-        n-&gt;next = old;                    /* link to the top we saw */
-    } while (!atomic_compare_exchange_weak_explicit(&amp;top, &amp;old, n,
-                 memory_order_release, memory_order_relaxed));
+        n-&gt;next = old;                    // link to the top we saw
+    } while (!top.compare_exchange_weak(old, n,
+                 std::memory_order_release, std::memory_order_relaxed));
 }
 
-struct node *pop(void) {
-    struct node *old = atomic_load_explicit(&amp;top, memory_order_acquire);
-    while (old &amp;&amp; !atomic_compare_exchange_weak_explicit(&amp;top, &amp;old, old-&gt;next,
-                 memory_order_acquire, memory_order_acquire))
-        ;                                 /* old now holds the new top: retry */
+Node *pop() {
+    Node *old = top.load(std::memory_order_acquire);
+    while (old &amp;&amp; !top.compare_exchange_weak(old, old-&gt;next,
+                 std::memory_order_acquire, std::memory_order_acquire))
+        ;                                 // old now holds the new top: retry
     return old;
 }</code></pre>
 <p>It is lock-free because a CAS on <code>top</code> fails only if another thread's CAS on <code>top</code> succeeded in between. Each failure means someone else finished an operation, so the structure as a whole always makes progress. No thread ever waits for a particular other thread.</p>
@@ -538,37 +538,37 @@ struct node *pop(void) {
 </ul>
 
 <h3 id="sec-spinlocks">Spinlocks and Coherence Traffic</h3>
-<p>A <strong>spinlock</strong> waits by looping until the lock is free. The simplest one loops on <strong>test-and-set</strong>, an RMW that sets a word to 1 and returns its old value. The name comes from the IBM System/360's <code>TS</code> instruction (1964), which tested a byte, setting the condition code from its leftmost bit, and set the whole byte to ones, in one indivisible storage access. Today it is an exchange of 1 (x86 <code>xchg</code>, Arm <code>SWP</code>, RISC-V <code>AMOSWAP</code>), and C exposes it as <code>atomic_flag_test_and_set</code>:</p>
-<pre><code>/* test_and_set(p), as one indivisible step */
-int old = *p;
-*p = 1;
-return old;                 /* 0: the lock was free, and now it is ours */</code></pre>
-<pre><code>#include &lt;stdatomic.h&gt;
-#include &lt;immintrin.h&gt;      /* _mm_pause */
+<p>A <strong>spinlock</strong> waits by looping until the lock is free. The simplest one loops on <strong>test-and-set</strong>, an RMW that sets a word to 1 and returns its old value. The name comes from the IBM System/360's <code>TS</code> instruction (1964), which tested a byte, setting the condition code from its leftmost bit, and set the whole byte to ones, in one indivisible storage access. Today it is an exchange of 1 (x86 <code>xchg</code>, Arm <code>SWP</code>, RISC-V <code>AMOSWAP</code>), and C++ exposes it as <code>std::atomic_flag::test_and_set</code>:</p>
+<pre><code>// flag.test_and_set(), as one indivisible step
+bool old = flag;
+flag = true;
+return old;                 // false: the lock was free, and now it is ours</code></pre>
+<pre><code>#include &lt;atomic&gt;
+#include &lt;immintrin.h&gt;      // _mm_pause
 
-atomic_flag lk = ATOMIC_FLAG_INIT;   /* clear: unlocked */
+std::atomic_flag lk;        // clear (unlocked) when default-constructed, since C++20
 
-void tas_lock(atomic_flag *l) {
-    while (atomic_flag_test_and_set_explicit(l, memory_order_acquire))
-        _mm_pause();                  /* got 1 back: someone holds it */
+void tas_lock(std::atomic_flag &amp;l) {
+    while (l.test_and_set(std::memory_order_acquire))
+        _mm_pause();        // got true back: someone holds it
 }
 
-void tas_unlock(atomic_flag *l) {
-    atomic_flag_clear_explicit(l, memory_order_release);
+void tas_unlock(std::atomic_flag &amp;l) {
+    l.clear(std::memory_order_release);
 }</code></pre>
 <p>GCC compiles the test-and-set to <code>mov eax, 1</code> and <code>xchg al, [lk]</code>, and the clear to a plain byte store. The acquire and the release are the lock's two one-way barriers from <a href="#/sync/mutex">What a Mutex Guarantees</a>.</p>
 <p>Each exchange is a write, so each one takes the line in the modified state and invalidates every other copy, even when it writes the 1 that was already there (see <a href="#/sync/locked-rmw">Inside a Locked Instruction</a>). With several waiters, the lock's line moves from core to core on every iteration, and the holder's release has to win the line back from them. <strong>Test-and-test-and-set</strong> fixes the steady state by spinning on a plain load:</p>
-<pre><code>void lock(atomic_int *l) {
+<pre><code>void lock(std::atomic&lt;int&gt; &amp;l) {
     for (;;) {
-        if (!atomic_exchange_explicit(l, 1, memory_order_acquire))
-            return;                       /* was 0: we hold it */
-        while (atomic_load_explicit(l, memory_order_relaxed))
-            _mm_pause();                  /* spin on a shared copy in our own L1 */
+        if (!l.exchange(1, std::memory_order_acquire))
+            return;                       // was 0: we hold it
+        while (l.load(std::memory_order_relaxed))
+            _mm_pause();                  // spin on a shared copy in our own L1
     }
 }
 
-void unlock(atomic_int *l) {
-    atomic_store_explicit(l, 0, memory_order_release);
+void unlock(std::atomic&lt;int&gt; &amp;l) {
+    l.store(0, std::memory_order_release);
 }</code></pre>
 <p>While the lock is held, every waiter hits in its own L1 on a shared copy, so spinning causes no traffic. The trouble is the release. The holder's store invalidates every copy, every waiter misses and reads the line again, all of them see 0, and all of them try the exchange. One wins, and the rest fail but still take the line in the modified state, one after another. A single handoff costs a burst of coherence transactions that grows with the number of waiters, all serialized on one line (Anderson, 1990).</p>
 <p>Three designs bound that burst:</p>
@@ -577,32 +577,32 @@ void unlock(atomic_int *l) {
 <li><strong>Ticket lock:</strong> an atomic increment of <code>next_ticket</code> hands each arriving thread a number, and the thread spins until <code>now_serving</code> equals it. The release increments <code>now_serving</code>. It is FIFO, and only the next owner sees its number, but the release still invalidates every waiter's copy, and the next owner's re-read waits in line with all the others. Linux on x86 used ticket spinlocks from 2.6.25 to 4.1.</li>
 <li><strong>Queue lock (MCS):</strong> each waiter spins on a flag in its own node, in its own cache line, and the nodes form a queue. The lock word is just a pointer to the tail.</li>
 </ul>
-<pre><code>struct mcs_node {
-    struct mcs_node *_Atomic next;
-    atomic_int locked;
+<pre><code>struct McsNode {
+    std::atomic&lt;McsNode *&gt; next;
+    std::atomic&lt;int&gt; locked;
 };
 
-void mcs_lock(struct mcs_node *_Atomic *tail, struct mcs_node *me) {
-    atomic_store(&amp;me-&gt;next, NULL);
-    atomic_store(&amp;me-&gt;locked, 1);
-    struct mcs_node *prev = atomic_exchange(tail, me);   /* join the queue */
+void mcs_lock(std::atomic&lt;McsNode *&gt; &amp;tail, McsNode *me) {
+    me-&gt;next.store(nullptr);
+    me-&gt;locked.store(1);
+    McsNode *prev = tail.exchange(me);    // join the queue
     if (prev) {
-        atomic_store(&amp;prev-&gt;next, me);
-        while (atomic_load(&amp;me-&gt;locked))
-            _mm_pause();                  /* nobody else touches this line */
+        prev-&gt;next.store(me);
+        while (me-&gt;locked.load())
+            _mm_pause();                  // nobody else touches this line
     }
 }
 
-void mcs_unlock(struct mcs_node *_Atomic *tail, struct mcs_node *me) {
-    struct mcs_node *next = atomic_load(&amp;me-&gt;next);
+void mcs_unlock(std::atomic&lt;McsNode *&gt; &amp;tail, McsNode *me) {
+    McsNode *next = me-&gt;next.load();
     if (!next) {
-        struct mcs_node *expect = me;
-        if (atomic_compare_exchange_strong(tail, &amp;expect, NULL))
-            return;                       /* no one was waiting */
-        while (!(next = atomic_load(&amp;me-&gt;next)))
-            ;                             /* a successor is still linking in */
+        McsNode *expect = me;
+        if (tail.compare_exchange_strong(expect, nullptr))
+            return;                       // no one was waiting
+        while (!(next = me-&gt;next.load()))
+            ;                             // a successor is still linking in
     }
-    atomic_store(&amp;next-&gt;locked, 0);      /* hand off to exactly one waiter */
+    next-&gt;locked.store(0);                // hand off to exactly one waiter
 }</code></pre>
 <p>An MCS handoff costs two line transfers no matter how many threads wait: the releaser's store pulls the successor's flag line over, and the successor's next load pulls it back. Linux's <strong>qspinlock</strong> (x86 since 4.2) packs this into a 4-byte word: a locked byte, a pending bit, and a tail that names a CPU and one of its four per-CPU MCS nodes (one each for task, softirq, hardirq, and NMI context). The first waiter spins on the word itself with the pending bit set, and only the third and later contenders queue on MCS nodes, so the common case of light contention never touches a node.</p>
 <p>Two hardware details shape every spin loop:</p>
@@ -627,36 +627,38 @@ void mcs_unlock(struct mcs_node *_Atomic *tail, struct mcs_node *me) {
 <li><strong><code>FUTEX_WAKE(addr, n)</code>:</strong> wake up to <code>n</code> threads sleeping on <code>addr</code>.</li>
 </ul>
 <p>Drepper's mutex encodes three states in the word: 0 for unlocked, 1 for locked with no waiters, and 2 for locked with possible waiters. Only state 2 makes the unlock call into the kernel. glibc has no wrapper for the futex system call, so the two helpers call it through <code>syscall</code>:</p>
-<pre><code>#include &lt;stdatomic.h&gt;
-#include &lt;linux/futex.h&gt;       /* FUTEX_WAIT_PRIVATE, FUTEX_WAKE_PRIVATE */
-#include &lt;sys/syscall.h&gt;       /* SYS_futex */
-#include &lt;unistd.h&gt;            /* syscall */
+<pre><code>#include &lt;atomic&gt;
+#include &lt;linux/futex.h&gt;       // FUTEX_WAIT_PRIVATE, FUTEX_WAKE_PRIVATE
+#include &lt;sys/syscall.h&gt;       // SYS_futex
+#include &lt;unistd.h&gt;            // syscall
 
-static void futex_wait(atomic_int *m, int val) {   /* sleep if *m == val */
-    syscall(SYS_futex, m, FUTEX_WAIT_PRIVATE, val, NULL, NULL, 0);
+static_assert(sizeof(std::atomic&lt;int&gt;) == 4 &amp;&amp; std::atomic&lt;int&gt;::is_always_lock_free);
+
+void futex_wait(std::atomic&lt;int&gt; &amp;m, int val) {   // sleep if m == val
+    syscall(SYS_futex, &amp;m, FUTEX_WAIT_PRIVATE, val, nullptr, nullptr, 0);
 }
 
-static void futex_wake(atomic_int *m, int n) {     /* wake up to n sleepers */
-    syscall(SYS_futex, m, FUTEX_WAKE_PRIVATE, n, NULL, NULL, 0);
+void futex_wake(std::atomic&lt;int&gt; &amp;m, int n) {     // wake up to n sleepers
+    syscall(SYS_futex, &amp;m, FUTEX_WAKE_PRIVATE, n, nullptr, nullptr, 0);
 }
 
-void mutex_lock(atomic_int *m) {
+void mutex_lock(std::atomic&lt;int&gt; &amp;m) {
     int c = 0;
-    if (atomic_compare_exchange_strong_explicit(m, &amp;c, 1,
-            memory_order_acquire, memory_order_relaxed))
-        return;                           /* fast path: 0 -&gt; 1, no system call */
+    if (m.compare_exchange_strong(c, 1,
+            std::memory_order_acquire, std::memory_order_relaxed))
+        return;                           // fast path: 0 -&gt; 1, no system call
     if (c != 2)
-        c = atomic_exchange_explicit(m, 2, memory_order_acquire);  /* announce a waiter */
+        c = m.exchange(2, std::memory_order_acquire);   // announce a waiter
     while (c != 0) {
-        futex_wait(m, 2);                 /* sleep while the word is still 2 */
-        c = atomic_exchange_explicit(m, 2, memory_order_acquire);
+        futex_wait(m, 2);                 // sleep while the word is still 2
+        c = m.exchange(2, std::memory_order_acquire);
     }
 }
 
-void mutex_unlock(atomic_int *m) {
-    if (atomic_fetch_sub_explicit(m, 1, memory_order_release) != 1) {
-        /* it was 2: someone may be asleep */
-        atomic_store_explicit(m, 0, memory_order_release);
+void mutex_unlock(std::atomic&lt;int&gt; &amp;m) {
+    if (m.fetch_sub(1, std::memory_order_release) != 1) {
+        // it was 2: someone may be asleep
+        m.store(0, std::memory_order_release);
         futex_wake(m, 1);
     }
 }</code></pre>
@@ -664,21 +666,20 @@ void mutex_unlock(atomic_int *m) {
 <p>Most mutexes also spin briefly before sleeping. The kernel's own <code>mutex</code> spins as long as the owner is running on another CPU, since the owner is then likely to release soon, and sleeps as soon as the owner is not running. glibc offers the same idea as <code>PTHREAD_MUTEX_ADAPTIVE_NP</code>.</p>
 
 <h3 id="sec-mutex-atomics">The Atomic Calls in the Mutex</h3>
-<p>Every line of the mutex above that touches the word is a C11 atomic call. Their full signatures and the orders each accepts are on <a href="#/c11-atomics">The C11 Atomics API</a>. Here is what each call does in this mutex and why it has the arguments it has.</p>
+<p>Every line of the mutex above that touches the word is a member function of <code>std::atomic&lt;int&gt;</code>. Each one has a C twin on <a href="#/c11-atomics">The C11 Atomics API</a>, which lists every operation's legal memory orders: <code>m.load(o)</code> is <code>atomic_load_explicit(&amp;m, o)</code>, <code>m.fetch_sub(1, o)</code> is <code>atomic_fetch_sub_explicit(&amp;m, 1, o)</code>, and so on. Here is what each call does in this mutex and why it has the arguments it has.</p>
 <ul>
-<li><strong><code>atomic_int</code></strong> is <code>_Atomic int</code>: an <code>int</code> (4 bytes, 4-byte aligned on x86-64 and Arm64) whose every access is an atomic operation. Plain <code>int</code> would make the threads' concurrent accesses a data race. Its representation is a plain 32-bit integer and it is lock-free (<code>ATOMIC_INT_LOCK_FREE</code> is 2), which is why the kernel can read the same word as a <code>u32</code> when <code>futex_wait</code> passes its address.</li>
-<li><strong><code>atomic_compare_exchange_strong_explicit(m, &amp;c, 1, memory_order_acquire, memory_order_relaxed)</code></strong> is the compare-and-swap from <a href="#/sync/cas">Compare-and-Swap</a>. The arguments, in order:
+<li><strong><code>std::atomic&lt;int&gt;</code></strong> is an <code>int</code> whose every access is an atomic operation. Plain <code>int</code> would make the threads' concurrent accesses a data race. Every member function takes an optional memory order, and leaving it out means <code>std::memory_order_seq_cst</code>. So do the operators: <code>m = 0</code>, <code>m++</code>, and reading <code>m</code> are all <code>seq_cst</code> operations. It can't be copied, since a copy couldn't be atomic. On x86-64 and Arm64 it is 4 bytes, 4-byte aligned, and always lock-free, which is what the <code>static_assert</code> checks. That makes it the same 32-bit word the kernel reads as a <code>u32</code> when <code>futex_wait</code> passes <code>&amp;m</code>.</li>
+<li><strong><code>m.compare_exchange_strong(c, 1, std::memory_order_acquire, std::memory_order_relaxed)</code></strong> is the compare-and-swap from <a href="#/sync/cas">Compare-and-Swap</a>, applied to <code>m</code> itself. The arguments, in order:
 <ol>
-<li><code>m</code>: the object to update.</li>
-<li><code>&amp;c</code>: the expected value, 0 here (unlocked). It is a pointer because it is in-out: on failure the call writes the word's current value into <code>c</code>, so the next line already knows whether the word was 1 or 2 without loading it again.</li>
+<li><code>c</code>: the expected value, 0 here (unlocked). It is taken by reference (<code>int &amp;</code>) because it is in-out: on failure the call writes the word's current value into <code>c</code>, so the next line already knows whether the word was 1 or 2 without loading it again. C passes the same argument as a pointer.</li>
 <li><code>1</code>: the desired value, stored only if the word still equals <code>c</code>.</li>
-<li><code>memory_order_acquire</code>: the success order. Taking the lock is the acquire half of the happens-before edge.</li>
-<li><code>memory_order_relaxed</code>: the failure order. A failed CAS stores nothing and takes no lock, so it needs no ordering. The lock is taken later by an acquire exchange.</li>
+<li><code>std::memory_order_acquire</code>: the success order. Taking the lock is the acquire half of the happens-before edge.</li>
+<li><code>std::memory_order_relaxed</code>: the failure order. A failed CAS stores nothing and takes no lock, so it needs no ordering. The lock is taken later by an acquire exchange.</li>
 </ol>
-It returns true if it stored. It uses the strong form because it is a single attempt, not a loop. A weak CAS could fail spuriously on an LL/SC machine with the word still 0, and the thread would then take the slow path, exchange in 2, get 0 back, and own the lock with the word at 2. That is still correct, but its unlock would make a <code>FUTEX_WAKE</code> call for nobody. On x86 it compiles to <code>lock cmpxchg</code>, on Arm64 with LSE to <code>casa</code>.</li>
-<li><strong><code>atomic_exchange_explicit(m, 2, memory_order_acquire)</code></strong> stores 2 unconditionally and returns the old value. One instruction both announces "there is a waiter" and tries to take the lock: if the old value was 0, the lock was free and this thread now owns it, which is why the order is acquire. An unconditional store is what the slow path wants, so there is no need for a CAS loop. It compiles to <code>xchg</code>, or <code>swpa</code> with LSE.</li>
-<li><strong><code>atomic_fetch_sub_explicit(m, 1, memory_order_release)</code></strong> subtracts 1 and returns the value <em>before</em> the subtraction. A result of 1 means the word was "locked, no waiters" and is now 0, so the unlock is done with no system call. A result of 2 means there may be sleepers, and the word is left at 1 for a moment, still locked. It is a release because on the fast path it is the store that frees the lock. It compiles to <code>lock xadd</code> (or <code>lock sub</code> when the result is unused), or <code>ldaddl</code> with LSE.</li>
-<li><strong><code>atomic_store_explicit(m, 0, memory_order_release)</code></strong> frees the lock on the slow path. It must be a release too: the next owner gets the lock by reading this 0, and the release is what makes the critical section's writes visible to it. A relaxed store here would break the edge, because a release sequence continues only through read-modify-writes, so the earlier <code>fetch_sub</code>'s release doesn't carry over to a plain store. On x86 it is a plain <code>mov</code>, on Arm64 <code>stlr</code>.</li>
+It returns <code>true</code> if it stored. It uses the strong form because it is a single attempt, not a loop. A weak CAS could fail spuriously on an LL/SC machine with the word still 0, and the thread would then take the slow path, exchange in 2, get 0 back, and own the lock with the word at 2. That is still correct, but its unlock would make a <code>FUTEX_WAKE</code> call for nobody. On x86 it compiles to <code>lock cmpxchg</code>, on Arm64 with LSE to <code>casa</code>.</li>
+<li><strong><code>m.exchange(2, std::memory_order_acquire)</code></strong> stores 2 unconditionally and returns the old value. One instruction both announces "there is a waiter" and tries to take the lock: if the old value was 0, the lock was free and this thread now owns it, which is why the order is acquire. An unconditional store is what the slow path wants, so there is no need for a CAS loop. It compiles to <code>xchg</code>, or <code>swpa</code> with LSE.</li>
+<li><strong><code>m.fetch_sub(1, std::memory_order_release)</code></strong> subtracts 1 and returns the value <em>before</em> the subtraction. A result of 1 means the word was "locked, no waiters" and is now 0, so the unlock is done with no system call. A result of 2 means there may be sleepers, and the word is left at 1 for a moment, still locked. It is a release because on the fast path it is the store that frees the lock. It compiles to <code>lock xadd</code> (or <code>lock sub</code> when the result is unused), or <code>ldaddl</code> with LSE. Unlike <code>m--</code>, it lets the caller pick the order.</li>
+<li><strong><code>m.store(0, std::memory_order_release)</code></strong> frees the lock on the slow path. It must be a release too: the next owner gets the lock by reading this 0, and the release is what makes the critical section's writes visible to it. A relaxed store here would break the edge, because a release sequence continues only through read-modify-writes, so the earlier <code>fetch_sub</code>'s release doesn't carry over to a plain store. On x86 it is a plain <code>mov</code>, on Arm64 <code>stlr</code>.</li>
 </ul>
 <p>The pattern is the general one: the operation that takes the lock is an acquire, the one that frees it is a release, and the attempts that take or free nothing are relaxed. That is the whole implementation of the barrier described in <a href="#/sync/mutex">What a Mutex Guarantees</a>.</p>
 
@@ -688,7 +689,7 @@ It returns true if it stored. It uses the strong form because it is a single att
 <li><strong><code>uaddr</code>:</strong> the address of the 32-bit word, which must be 4-byte aligned.</li>
 <li><strong><code>futex_op</code>:</strong> the operation, such as <code>FUTEX_WAIT</code> or <code>FUTEX_WAKE</code>. The <code>_PRIVATE</code> forms add <code>FUTEX_PRIVATE_FLAG</code>, which promises the word is not shared with another process, so the kernel can key it by address space and virtual address without looking up the backing page.</li>
 <li><strong><code>val</code>:</strong> for a wait, the value the word must still hold for the thread to sleep. For a wake, the most threads to wake.</li>
-<li><strong><code>timeout</code>:</strong> for a wait, a relative timeout, or <code>NULL</code> to wait forever. <code>pthread_mutex_timedlock</code> uses it.</li>
+<li><strong><code>timeout</code>:</strong> for a wait, a relative timeout, or a null pointer to wait forever. <code>pthread_mutex_timedlock</code> uses it.</li>
 </ul>
 <p><code>FUTEX_WAIT</code> runs these steps in the kernel:</p>
 <ol>
@@ -702,21 +703,21 @@ It returns true if it stored. It uses the strong form because it is a single att
 <p><code>FUTEX_WAKE</code> hashes to the same bucket, first checks a per-bucket waiter count without taking the lock (no waiters means return 0 at once), then locks the bucket, removes up to <code>val</code> waiters whose key matches, makes them runnable, and returns how many it woke. A woken thread is not handed the lock. It returns to user space and competes for the word with <code>exchange(2)</code> like anyone else, which is why a running thread can barge in ahead of it.</p>
 <p>The costs follow from those steps. The fast path makes no system call at all. A wait or wake costs a kernel entry and exit plus the bucket lock, and a thread that actually sleeps adds two context switches, a few microseconds in all with cold caches afterward (see <a href="#/context-switch">Context Switching</a>).</p>
 
-<h3 id="sec-pthread-mutex">From pthread_mutex_lock to the Futex</h3>
-<p>On Linux, C11's <code>mtx_t</code> and C++'s <code>std::mutex</code> (in libstdc++ and libc++) both wrap glibc's <code>pthread_mutex_t</code>, and a default <code>pthread_mutex_t</code> is the three-state futex mutex above with small changes:</p>
+<h3 id="sec-pthread-mutex">From std::mutex to the Futex</h3>
+<p>On Linux, <code>std::mutex</code> (in libstdc++ and libc++) holds a glibc <code>pthread_mutex_t</code>, and <code>lock()</code> and <code>unlock()</code> call <code>pthread_mutex_lock</code> and <code>pthread_mutex_unlock</code>. A default <code>pthread_mutex_t</code> is the three-state futex mutex above with small changes:</p>
 <ul>
 <li><strong>Lock:</strong> <code>lll_lock</code> tries the same acquire CAS from 0 to 1. On failure, <code>__lll_lock_wait</code> exchanges in 2 with acquire, and while the old value is not 0, calls <code>FUTEX_WAIT</code> with 2.</li>
 <li><strong>Unlock:</strong> <code>lll_unlock</code> exchanges in 0 with release and calls <code>FUTEX_WAKE</code> for one thread if the old value was 2. One exchange replaces Drepper's <code>fetch_sub</code> and store, so the word goes straight to 0.</li>
 <li><strong>Owner and count:</strong> the <code>pthread_mutex_t</code> also records the owner's thread ID and a recursion count, which the default type doesn't use for locking but the other types do.</li>
 </ul>
-<p>The mutex type, set with <code>pthread_mutexattr_settype</code>, decides what misuse does:</p>
+<p>The C++ mutex types map onto the pthread types, which decide what misuse does:</p>
 <ul>
-<li><strong><code>PTHREAD_MUTEX_NORMAL</code> and the default:</strong> relocking a mutex the thread already holds deadlocks it on itself, and unlocking a mutex another thread holds is undefined behavior.</li>
-<li><strong><code>PTHREAD_MUTEX_ERRORCHECK</code>:</strong> checks the owner and returns <code>EDEADLK</code> on a relock and <code>EPERM</code> on an unlock by a non-owner.</li>
-<li><strong><code>PTHREAD_MUTEX_RECURSIVE</code>:</strong> lets the owner lock again and counts, releasing on the matching last unlock. Needing it usually means a function takes a lock its caller already holds.</li>
-<li><strong>Robust and priority-inheritance mutexes</strong> (<code>PTHREAD_MUTEX_ROBUST</code>, <code>PTHREAD_PRIO_INHERIT</code>) store the owner's thread ID in the futex word itself, so the kernel can tell when an owner dies or must be boosted (see <a href="#/sync/inversion">Priority Inversion</a>).</li>
+<li><strong><code>std::mutex</code> (the default pthread type):</strong> relocking a mutex the thread already holds, or unlocking one another thread holds, is undefined behavior. With glibc the relock deadlocks the thread on itself.</li>
+<li><strong><code>std::recursive_mutex</code> (<code>PTHREAD_MUTEX_RECURSIVE</code>):</strong> lets the owner lock again and counts, releasing on the matching last unlock. Needing it usually means a function takes a lock its caller already holds.</li>
+<li><strong><code>PTHREAD_MUTEX_ERRORCHECK</code></strong> (pthreads only): checks the owner and returns <code>EDEADLK</code> on a relock and <code>EPERM</code> on an unlock by a non-owner.</li>
+<li><strong>Robust and priority-inheritance mutexes</strong> (<code>PTHREAD_MUTEX_ROBUST</code>, <code>PTHREAD_PRIO_INHERIT</code>, pthreads only) store the owner's thread ID in the futex word itself, so the kernel can tell when an owner dies or must be boosted (see <a href="#/sync/inversion">Priority Inversion</a>).</li>
 </ul>
-<p>The same futex word also implements condition variables, semaphores, <code>pthread_join</code>, and <code>pthread_once</code>.</p>
+<p>The same futex word also implements <code>std::condition_variable</code>, semaphores, <code>std::thread::join</code>, and <code>std::call_once</code>. C++20 exposes the futex itself portably: <code>m.wait(old)</code> blocks while <code>m</code> still holds <code>old</code>, and <code>m.notify_one()</code> and <code>m.notify_all()</code> wake waiters. libstdc++ implements them with <code>FUTEX_WAIT</code> and <code>FUTEX_WAKE</code> on Linux, so the mutex above can be written without <code>syscall</code> at all.</p>
 
 <details class="ex"><summary>Worked example: what a handoff costs</summary>
 <p><strong>Question.</strong> 32 threads, each on its own core, loop forever doing 10 µs of private work and then a 400 ns critical section under one lock. Assume:</p>
@@ -775,10 +776,10 @@ kfree(old);</code></pre>
 <li><strong>Circular wait:</strong> the waits form a cycle.</li>
 </ol>
 <p>The classic case is two threads taking the same two locks in opposite orders:</p>
-<pre><code>/* thread 0 */                  /* thread 1 */
-lock(&amp;acct_a);                  lock(&amp;acct_b);
-lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
-<p>Breaking any one condition prevents deadlock, and in practice the one broken is circular wait: every lock gets a place in a global order, and code takes locks only in that order, for example by address when two locks of the same type are involved. The Linux memory manager writes its order down in a comment at the top of <code>mm/rmap.c</code>, and lockdep enforces orders at runtime: it records each order in which two lock classes are ever taken and reports any new order that would close a cycle, even if the threads involved never actually collided. Breaking hold-and-wait with <code>trylock</code> (take the second lock if free, otherwise release the first and retry) works too, but two threads can then keep backing off in step forever, which is <strong>livelock</strong>. Single-lock deadlocks exist as well: a thread that takes a non-recursive mutex it already holds, or a spinlock its own interrupt handler wants, waits for itself.</p>
+<pre><code>// thread 0                    // thread 1
+acct_a.lock();                  acct_b.lock();
+acct_b.lock();  // waits        acct_a.lock();  // waits</code></pre>
+<p>Breaking any one condition prevents deadlock, and in practice the one broken is circular wait: every lock gets a place in a global order, and code takes locks only in that order, for example by address when two locks of the same type are involved. The Linux memory manager writes its order down in a comment at the top of <code>mm/rmap.c</code>, and lockdep enforces orders at runtime: it records each order in which two lock classes are ever taken and reports any new order that would close a cycle, even if the threads involved never actually collided. Breaking hold-and-wait with <code>try_lock()</code> (take the second lock if free, otherwise release the first and retry) works too, but two threads can then keep backing off in step forever, which is <strong>livelock</strong>. C++17's <code>std::scoped_lock g(acct_a, acct_b);</code> takes several mutexes at once with exactly that try-and-back-off algorithm, in an order that avoids livelock in practice, and unlocks them all when it goes out of scope. Single-lock deadlocks exist as well: a thread that takes a non-recursive mutex it already holds, or a spinlock its own interrupt handler wants, waits for itself.</p>
 
 <h3 id="sec-inversion">Priority Inversion</h3>
 <p>Locks interfere with priority scheduling. Suppose a low-priority thread L holds a lock that a high-priority thread H needs. H blocks, which is expected, since L will finish soon. But if a medium-priority thread M becomes runnable, it preempts L, and as long as M runs, L can't release the lock and H can't run. A thread that doesn't touch the lock at all has delayed the highest-priority thread for an unbounded time. That is <strong>priority inversion</strong>.</p>
@@ -833,12 +834,12 @@ lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
         a: `<ol><li><strong>4 threads:</strong> 4 &times; 3.0 &times; 10<sup>9</sup> &times; 1.1 = 13.2 &times; 10<sup>9</sup> instructions per second, divided by 2.0 &times; 10<sup>6</sup> operations, is <strong>6,600</strong> instructions per operation. With no contention, all of them are useful.</li><li><strong>8 threads:</strong> 8 &times; 3.0 &times; 10<sup>9</sup> &times; 1.6 = 38.4 &times; 10<sup>9</sup> instructions per second, divided by 1.6 &times; 10<sup>6</sup>, is <strong>24,000</strong> instructions per operation.</li><li>Wasted: (24,000 &minus; 6,600) / 24,000 = <strong>72.5%</strong> of the instructions.</li><li>The global lock is now contended, and waiters spin. A spin loop is a load that hits in the L1, a compare, and a branch that predicts well, so it retires at a high IPC while doing nothing, and it raises the average IPC even as throughput falls.</li><li>Report operations per second, or cycles per operation, which goes from 3.0 &times; 10<sup>9</sup> &times; 4 / 2.0 &times; 10<sup>6</sup> = 6,000 to 3.0 &times; 10<sup>9</sup> &times; 8 / 1.6 &times; 10<sup>6</sup> = 15,000 cycles of core time per operation. Alameldeen and Wood make this point for simulation studies: IPC is not a valid comparison when threads can spin. Fixes on the software side are a <code>pause</code> in the spin loop, a queue or sleeping lock, or splitting the global lock.</li></ol>`
       },
       {
-        q: `<p>Can a lock and unlock of a mutex stand in for a full fence? Decide whether <code>r0 = r1 = 0</code> is possible in each case below.</p><p>Given:</p><ul><li><code>atomic_int x, y</code> both start at 0, and every access to them is <code>memory_order_relaxed</code>.</li><li>Thread 0 runs <code>x = 1; lock(A); unlock(A); r0 = y;</code></li><li>Thread 1 runs <code>y = 1; lock(B); unlock(B); r1 = x;</code></li><li>Case 1: <code>A</code> and <code>B</code> are the same mutex.</li><li>Case 2: <code>A</code> and <code>B</code> are different mutexes.</li><li>The mutexes are glibc's default <code>pthread_mutex_t</code>, and the code runs on an x86-64 machine and on an Arm64 machine with LSE atomics.</li></ul>`,
-        a: `<ol><li><strong>Case 1 is impossible.</strong> One thread takes the mutex first, say thread 0. Its unlock synchronizes-with thread 1's lock, so <code>x = 1</code>, which comes before thread 0's unlock, happens before <code>r1 = x</code>, which comes after thread 1's lock. Thread 1 must read 1. If thread 1 goes first, thread 0 reads <code>y = 1</code> the same way. On any machine, one of the two loads sees 1.</li><li><strong>Case 2 is allowed by C11.</strong> Different mutexes create no edge between the threads. Within each thread, <code>x = 1</code> may sink below the acquire <code>lock</code> and <code>r0 = y</code> may rise above the release <code>unlock</code>, so the load can be performed before the store. That is the store-buffering pattern, and the language permits <code>r0 = r1 = 0</code>.</li><li><strong>On x86 it won't happen with glibc.</strong> The lock is a <code>lock cmpxchg</code> and the unlock an <code>xchg</code>, and each locked instruction drains the store buffer before the later load reads. The outcome is allowed but not produced, so code that relies on it works by accident on x86.</li><li><strong>On Arm64 it can happen.</strong> The lock is a <code>casa</code>, which only keeps later accesses below it, and the unlock a <code>swpl</code>, which only keeps earlier accesses above it. The <code>str</code> of <code>x</code> and the later <code>ldr</code> of <code>y</code> are not ordered by either, so each load can read 0 while the other core's store is still in its store buffer.</li><li><strong>The fix</strong> for code that needs the ordering without a shared lock is an <code>atomic_thread_fence(memory_order_seq_cst)</code> between the store and the load, or <code>seq_cst</code> accesses to <code>x</code> and <code>y</code>.</li></ol>`
+        q: `<p>Can a lock and unlock of a mutex stand in for a full fence? Decide whether <code>r0 = r1 = 0</code> is possible in each case below.</p><p>Given:</p><ul><li><code>std::atomic&lt;int&gt; x, y</code> both start at 0, and every access to them is <code>std::memory_order_relaxed</code>.</li><li>Thread 0 runs <code>x.store(1, relaxed); A.lock(); A.unlock(); r0 = y.load(relaxed);</code></li><li>Thread 1 runs <code>y.store(1, relaxed); B.lock(); B.unlock(); r1 = x.load(relaxed);</code></li><li>Case 1: <code>A</code> and <code>B</code> are the same mutex.</li><li>Case 2: <code>A</code> and <code>B</code> are different mutexes.</li><li>The mutexes are <code>std::mutex</code> on Linux with glibc, and the code runs on an x86-64 machine and on an Arm64 machine with LSE atomics.</li></ul>`,
+        a: `<ol><li><strong>Case 1 is impossible.</strong> One thread takes the mutex first, say thread 0. Its unlock synchronizes-with thread 1's lock, so the store to <code>x</code>, which comes before thread 0's unlock, happens before the load into <code>r1</code>, which comes after thread 1's lock. Thread 1 must read 1. If thread 1 goes first, thread 0 reads <code>y = 1</code> the same way. On any machine, one of the two loads sees 1.</li><li><strong>Case 2 is allowed by the C++ memory model.</strong> Different mutexes create no edge between the threads. Within each thread, the store to <code>x</code> may sink below the acquire <code>lock()</code> and the load of <code>y</code> may rise above the release <code>unlock()</code>, so the load can be performed before the store. That is the store-buffering pattern, and the language permits <code>r0 = r1 = 0</code>.</li><li><strong>On x86 it won't happen with glibc.</strong> The lock is a <code>lock cmpxchg</code> and the unlock an <code>xchg</code>, and each locked instruction drains the store buffer before the later load reads. The outcome is allowed but not produced, so code that relies on it works by accident on x86.</li><li><strong>On Arm64 it can happen.</strong> The lock is a <code>casa</code>, which only keeps later accesses below it, and the unlock a <code>swpl</code>, which only keeps earlier accesses above it. The <code>str</code> of <code>x</code> and the later <code>ldr</code> of <code>y</code> are not ordered by either, so each load can read 0 while the other core's store is still in its store buffer.</li><li><strong>The fix</strong> for code that needs the ordering without a shared lock is a <code>std::atomic_thread_fence(std::memory_order_seq_cst)</code> between the store and the load, or <code>seq_cst</code> accesses to <code>x</code> and <code>y</code>.</li></ol>`
       },
       {
-        q: `<p>A colleague proposes a Treiber stack push without CAS, using a single exchange. Is the stack still lock-free?</p><pre><code>void push(struct node *n) {
-    struct node *old = atomic_exchange(&amp;top, n);
+        q: `<p>A colleague proposes a Treiber stack push without CAS, using a single exchange. Is the stack still lock-free?</p><pre><code>void push(Node *n) {
+    Node *old = top.exchange(n);
     n-&gt;next = old;
 }</code></pre><p>Given:</p><ul><li><code>pop</code> is unchanged from this page and still uses CAS.</li><li>Nodes are never freed, so memory reclamation and ABA are not the issue.</li><li>Any thread can be descheduled between any two of its instructions.</li></ul><p>Then explain what this says about exchange versus CAS.</p>`,
         a: `<ol><li><strong>Concurrent pushes are fine.</strong> Each exchange returns the previous top and installs its node, so two pushers chain correctly: if pusher 1 swaps in <code>n1</code> over <code>A</code> and pusher 2 swaps in <code>n2</code> over <code>n1</code>, they then set <code>n2-&gt;next = n1</code> and <code>n1-&gt;next = A</code>. Each push is one exchange plus one store, so push alone is even wait-free.</li><li><strong>Pop sees a half-built node.</strong> Between the exchange and <code>n-&gt;next = old</code>, <code>top</code> points to <code>n</code>, whose <code>next</code> field is not set yet. A <code>pop</code> in that window reads garbage from <code>n-&gt;next</code> and CASes it into <code>top</code>, which loses every node below <code>n</code> or installs a wild pointer.</li><li><strong>The only fix is to wait.</strong> The pusher can set <code>n-&gt;next</code> to a reserved "not yet linked" value before the exchange, and <code>pop</code> can spin until it changes. But if the pusher is descheduled between its two instructions, every popper spins until it runs again. One stalled thread blocks all the others, so the stack is no longer lock-free.</li><li><strong>Why CAS avoids this.</strong> With CAS, the pusher sets <code>n-&gt;next</code> first and publishes <code>n</code> only if <code>top</code> is still the value it linked to. The node is complete before any other thread can see it. Exchange publishes unconditionally, so the pusher has to publish first and finish linking afterward. This is the consensus-number gap on this page in practice: exchange can build a lock, but not every lock-free structure.</li></ol>`
