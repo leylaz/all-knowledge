@@ -2,6 +2,134 @@
    One region of the die plus its pages, in display order.
    To add a page, append an object to the list below (region: "clang"). */
 
+/* The stack map on The Call Stack and Stack Frames (c-stack). Two real
+   frames, dumped from inside W while Q was calling it (GCC 15.2 on Ubuntu,
+   -O2 -fno-omit-frame-pointer -fstack-protector-strong, ASLR off). Rows run
+   from high addresses (top) to low. Every slot links to the section that
+   explains it. Colors are the --stk-* tokens in index.html. */
+const STK_BASE = 0x7fffffff0000;
+const stkHex = a => "0x" + (STK_BASE + a).toString(16);
+const STK_SEC = { older: "stack", ret: "ret", rbp: "rbp", callee: "callee", canary: "canary", local: "locals",
+  spill: "caller", arg: "args", pad: "align", red: "redzone" };
+const STK_KIND = {
+  ret: ["Return address", "pushed by call, popped into rip by ret"],
+  rbp: ["Saved rbp", "the caller's frame pointer, the link in the rbp chain"],
+  callee: ["Callee-saved register", "the caller's value, saved so this function can use the register"],
+  canary: ["Canary", "a random guard value checked before ret"],
+  local: ["Local variable", "a local that needs an address"],
+  spill: ["Spilled caller-saved", "a caller-saved register's value kept across a call"],
+  arg: ["Stack argument", "argument 7 and up, at the bottom of the caller's frame"],
+  pad: ["Padding or unused", "space that keeps rsp or an array 16 B aligned"]
+};
+/* [address (low 16 bits), size in B, kind, label, value] */
+const STK_ROWS = [
+  [0xe0c8, 8, "ret", "Return address into main", "0x401228"],
+  [0xe0c0, 8, "rbp", "Saved rbp: main's frame pointer", "0x7fffffffe0d0"],
+  [0xe0b8, 8, "callee", "Saved r14", "0x7ffff7ffd000"],
+  [0xe0b0, 8, "callee", "Saved r13", "0x1"],
+  [0xe0a8, 8, "callee", "Saved r12", "0x7fffffffe208"],
+  [0xe0a0, 8, "callee", "Saved rbx", "0x0"],
+  [0xe098, 8, "canary", "Canary", "0x291cb998ff466100"],
+  [0xe090, 8, "pad", "Unused: name starts on a 16 B boundary", ""],
+  [0xe080, 16, "local", "char name[16]", "\"leaf\""],
+  [0xe078, 8, "local", "long n (get_name is passed &n)", "3"],
+  [0xe070, 8, "pad", "Padding: rounds the locals to 48 B", ""],
+  [0xe068, 8, "arg", "Arg 8: (long)name", "0x7fffffffe080"],
+  [0xe060, 8, "arg", "Arg 7", "7"],
+  [0xe058, 8, "ret", "Return address into P", "0x401324"],
+  [0xe050, 8, "rbp", "Saved rbp: P's frame pointer", "0x7fffffffe0c0"],
+  [0xe048, 8, "callee", "Saved r12 (P's x)", "0x1"],
+  [0xe040, 8, "callee", "Saved rbx (P's t)", "0x5"],
+  [0xe038, 8, "canary", "Canary (the same value)", "0x291cb998ff466100"],
+  [0xe030, 8, "pad", "Unused: acc starts on a 16 B boundary", ""],
+  [0xe020, 16, "local", "long acc[2] (fill writes it)", "10, 20"],
+  [0xe018, 8, "spill", "Spilled a3 (rdx) across call fill", "3"],
+  [0xe010, 8, "pad", "Padding: rounds the locals to 48 B", ""],
+  [0xe008, 8, "pad", "Padding: sub rsp, 8 before 3 pushes", "stale 0x40125f"],
+  [0xe000, 8, "arg", "Arg 9: acc[0]", "10"],
+  [0xdff8, 8, "arg", "Arg 8: a8", "0x7fffffffe080"],
+  [0xdff0, 8, "arg", "Arg 7: a7", "7"]
+];
+
+function stackMapSVG() {
+  const W = 720, AX = 138, X = 146, CW = 330, RH = 26, PX = 512;
+  const link = (sec, tip, inner) => `<a href="#/c-stack/${sec}" aria-label="${tip}"><title>${tip}</title>${inner}</a>`;
+  let s = "";
+  /* Legend: one swatch per kind, each a link. */
+  Object.entries(STK_KIND).forEach(([k, [name, what]], i) => {
+    const lx = 8 + (i % 4) * 178, ly = 8 + Math.floor(i / 4) * 24;
+    s += link(STK_SEC[k], `${name}: ${what}`,
+      `<rect class="c k-${k}" x="${lx}" y="${ly}" width="16" height="16" rx="2"/><text x="${lx + 22}" y="${ly + 12.5}">${name}</text>`);
+  });
+  let y = 66;
+  s += `<text class="note" x="${X}" y="${y + 12}">↑ higher addresses (pink addresses are multiples of 16, a dashed line marks each 16 B boundary)</text>`;
+  y += 22;
+  /* main's frame and everything older. */
+  const olderTop = y;
+  s += link("stack", "Earlier frames: main, and the C runtime's start code below it",
+    `<rect class="c k-older" x="${X}" y="${y}" width="${CW}" height="34" rx="3"/><text x="${X + 10}" y="${y + 21}">⋮ main's frame and older frames (libc start code)</text>`);
+  y += 34;
+  const yc = {};
+  STK_ROWS.forEach(([a, size, k, label, val]) => {
+    const h = RH * size / 8, al = a % 16 === 0;
+    yc[a] = y + h / 2;
+    s += `<text class="addr${al ? " al" : ""}" x="${AX}" y="${y + h / 2 + 4}">${stkHex(a)}</text>`;
+    s += link(STK_SEC[k], `${label}: ${STK_KIND[k][1]}`,
+      `<rect class="c k-${k}" x="${X}" y="${y}" width="${CW}" height="${h}"/>` +
+      `<text x="${X + 10}" y="${y + h / 2 + 4}">${label.replace(/&/g, "&amp;")}</text>` +
+      (val ? `<text class="val" x="${X + CW - 8}" y="${y + h / 2 + 4}">${val.replace(/"/g, "&quot;")}</text>` : ""));
+    y += h;
+    if (al) s += `<line class="bnd" x1="${AX - 86}" y1="${y}" x2="${X + CW}" y2="${y}"/>`;
+  });
+  const bottom = y;
+  /* Red zone: the 128 B below the current rsp. */
+  s += link("redzone", "Red zone: the 128 B below rsp that signal handlers never touch",
+    `<rect class="c k-red" x="${X}" y="${y + 6}" width="${CW}" height="58" rx="3"/>` +
+    `<text x="${X + 10}" y="${y + 24}">Red zone: 128 B below rsp</text>` +
+    `<text class="mono" x="${X + 10}" y="${y + 40}">${stkHex(0xdf70)} to ${stkHex(0xdfef)}</text>` +
+    `<text class="note" x="${X + 10}" y="${y + 55}">call W will push its return address at ${stkHex(0xdfe8)}</text>`);
+  s += `<text class="note" x="${X}" y="${y + 84}">↓ lower addresses: the stack grows down</text>`;
+  /* Frame braces on the left. */
+  const brace = (top, bot, name, sec) => {
+    const mid = (top + bot) / 2;
+    return link(sec, `${name}: open its notes`,
+      `<path class="brace" d="M30,${top + 2} L22,${top + 2} L22,${bot - 2} L30,${bot - 2}"/>` +
+      `<text class="hd" transform="translate(14 ${mid}) rotate(-90)" text-anchor="middle">${name}</text>`);
+  };
+  const rowTop = a => yc[a] - RH * STK_ROWS.find(r => r[0] === a)[1] / 16;
+  const rowBot = a => yc[a] + RH * STK_ROWS.find(r => r[0] === a)[1] / 16;
+  s += brace(olderTop, rowBot(0xe0c8), "main", "stack");
+  s += brace(rowTop(0xe0c0), rowBot(0xe058), "P's frame", "stack");
+  s += brace(rowTop(0xe050), rowBot(0xdff0), "Q's frame", "stack");
+  /* The rbp chain: each saved rbp points at the caller's saved rbp. */
+  const R = X + CW;
+  s += `<defs><marker id="stkArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--stk-rbp-line)"/></marker></defs>`;
+  s += link("rbp", "The rbp chain: each saved rbp holds the address of the caller's saved rbp",
+    `<path class="chain" d="M${R + 2},${yc[0xe050]} C${R + 34},${yc[0xe050]} ${R + 34},${yc[0xe0c0]} ${R + 4},${yc[0xe0c0]}" marker-end="url(#stkArr)"/>` +
+    `<path class="chain" d="M${R + 2},${yc[0xe0c0] - 4} C${R + 24},${yc[0xe0c0] - 4} ${R + 24},${olderTop + 17} ${R + 4},${olderTop + 17}" marker-end="url(#stkArr)"/>`);
+  /* Pointer labels. */
+  const ptr = (a, sec, l1, l2) => link(sec, `${l1}: ${l2}`,
+    `<text class="ptr" x="${PX}" y="${yc[a] - 2}">◀ ${l1}</text><text class="note" x="${PX + 14}" y="${yc[a] + 11}">${l2}</text>`);
+  s += ptr(0xe0c0, "rbp", "rbp while P runs", "Q puts it back with pop rbp");
+  s += ptr(0xe060, "align", "rsp at P's call Q", "…e060, a multiple of 16 ✓");
+  s += ptr(0xe058, "align", "rsp on entry to Q", "…e058, 8 past a multiple of 16");
+  s += ptr(0xe050, "rbp", "rbp now, in Q", "a7 at [rbp+16], a8 at [rbp+24]");
+  s += ptr(0xe010, "align", "rsp at Q's call fill", "…e010, a multiple of 16 ✓");
+  s += ptr(0xdff0, "align", "rsp now, at Q's call W", "…dff0, a multiple of 16 ✓");
+  /* rip and the return addresses. */
+  const py = rowTop(0xe0b8) + 2, lines = [
+    ["hd", "Registers now"], ["mono", "rip = 0x401287  Q: call W"], ["mono", "rsp = 0x7fffffffdff0"], ["mono", "rbp = 0x7fffffffe050"],
+    ["hd", "Return addresses"], ["note", "Each is the instruction after a call:"],
+    ["mono", "0x401228  main: and eax, 0x7f"], ["mono", "0x401324  P: add rbx, rax"], ["mono", "0x40128c  Q: add rax, [rbp-0x28]"],
+    ["note", "The last one is pushed when call W runs."]
+  ];
+  s += link("ret", "rip and the return addresses: call pushes the address of the next instruction, ret pops it into rip",
+    `<rect class="panel" x="${PX - 6}" y="${py}" width="${W - PX + 2}" height="${lines.length * 17 + 14}" rx="4"/>` +
+    lines.map(([c, t], i) => `<text class="${c}" x="${PX + 4}" y="${py + 20 + i * 17}">${t}</text>`).join(""));
+  const H = bottom + 96;
+  return `<div class="tbl"><svg class="stk" viewBox="0 0 ${W} ${H}" role="group" aria-label="The stack at the moment Q calls W: main's frame on top, then P's frame (return address into main, saved rbp, saved r14, r13, r12, and rbx, the canary, name, n, padding, and arguments 8 and 7), then Q's frame (return address into P, saved rbp, saved r12 and rbx, the canary, acc, the spilled a3, padding, and arguments 9, 8, and 7 for W), then the red zone. Each slot links to its section.">${s}</svg></div>`;
+}
+
 section({
   id: "clang",
   name: "C Language",
@@ -12,6 +140,7 @@ section({
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <ul>
 <li><a href="#/c-hood">C Under the Hood</a>: where each variable lives, how types and structs are laid out in bytes, pointers as addresses, the x86-64 calling convention, what <code>malloc</code> does, and how the optimizer uses undefined behavior.</li>
+<li><a href="#/c-stack">The Call Stack and Stack Frames</a>: a clickable map of two real stack frames, then each part in turn: <code>call</code>, <code>ret</code>, and <code>rip</code>, stack arguments, callee-saved and caller-saved registers, locals, the <code>rbp</code> chain, the canary, 16 B alignment, the red zone, recursion depth, and the Windows differences.</li>
 <li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, <code>typedef</code> versus <code>#define</code>, and what each standard from C89 to C23 added.</li>
 <li><a href="#/c-widths">C and C++ Integer Widths and Data Models</a>: why C and C++ set minimum sizes rather than exact ones, the storage and range orderings and the padding bits that separate them, data models (ILP32, LP64, LLP64, ILP64) and why Windows chose LLP64, measuring a width with <code>sizeof</code> and <code>numeric_limits</code>, exact, least, and fast types, what breaks between LP64 and LLP64, and pointer tagging with <code>uintptr_t</code>.</li>
 <li><a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>: why a narrow type needs zero or sign extension in a wider register, a <code>uint16_t</code> loop on AArch64 before and after the optimizer, and the AArch64 extension instructions.</li>
@@ -168,7 +297,7 @@ struct B { double v; int n; char tag; };   // sizeof = 16
 <li><strong>Structs of 16 B or less</strong> are passed and returned in registers, split into 8 B pieces. Larger structs are copied to the stack for arguments and returned through a hidden pointer the caller passes in <code>rdi</code>.</li>
 <li><strong><code>rsp</code> must be 16 B aligned at each <code>call</code></strong>, which is why compilers sometimes adjust the stack by 8 B for no visible reason.</li>
 <li><strong>Every vector register is caller-saved on Linux.</strong> A call inside a vectorized loop forces the live vectors to be spilled and reloaded around it.</li>
-<li>A non-inlined call costs a <code>call</code> and <code>ret</code> (predicted by the return stack buffer), saving and restoring any callee-saved registers the callee uses, and lost optimization across the boundary. That last cost is usually the biggest. Stack frames and spills are covered in <a href="#/comp-regalloc">Register Allocation, Spills, and Stack Frames</a>.</li>
+<li>A non-inlined call costs a <code>call</code> and <code>ret</code> (predicted by the return stack buffer), saving and restoring any callee-saved registers the callee uses, and lost optimization across the boundary. That last cost is usually the biggest. Stack frames and spills are covered in <a href="#/comp-regalloc">Register Allocation, Spills, and Stack Frames</a>, and a full frame is mapped byte by byte in <a href="#/c-stack">The Call Stack and Stack Frames</a>.</li>
 </ul>
 
 <h3 id="sec-malloc">What malloc Does</h3>
@@ -236,6 +365,302 @@ struct B { double v; int n; char tag; };   // sizeof = 16
 <li><strong><code>struct Res</code></strong> is 4 B + 4 B = 8 B, so it comes back in <code>rax</code> alone, with no memory traffic.</li>
 <li><strong>Changes:</strong> pass <code>const struct Req *</code>, or pass the three fields as scalar arguments (they go in <code>rdi</code>, <code>rsi</code>, <code>edx</code>). Better still, make the function <code>static inline</code> in a header, or build with LTO, so the call and the copy disappear and the optimizer sees the caller's values.</li>
 </ul>`
+      }
+    ]
+  }
+},
+
+{
+  id: "c-stack",
+  region: "clang",
+  title: "The Call Stack and Stack Frames",
+  sections: [
+    { id: "map", label: "Two Frames on the Stack" },
+    { id: "walk", label: "Building the Frames Step by Step" },
+    { id: "stack", label: "The Run-Time Stack" },
+    { id: "ret", label: "Passing Control with call and ret" },
+    { id: "args", label: "Passing Arguments" },
+    { id: "callee", label: "Callee-Saved Registers" },
+    { id: "caller", label: "Caller-Saved Registers and Spill Slots" },
+    { id: "locals", label: "Locals on the Stack" },
+    { id: "rbp", label: "The Frame Pointer and the rbp Chain" },
+    { id: "canary", label: "The Stack Canary" },
+    { id: "align", label: "16-Byte Alignment at Every call" },
+    { id: "redzone", label: "The Red Zone" },
+    { id: "recur", label: "Recursion and Stack Depth" },
+    { id: "win", label: "Windows x64 Differences" }
+  ],
+  body: `
+<p>Every C function call needs somewhere to keep the state that must outlive the jump into the callee: where to come back to, the caller's values in registers the callee will reuse, locals that need an address, and arguments that don't fit in registers. x86-64 keeps all of it on one stack, in a <strong>stack frame</strong> per active call. This page builds two real frames byte by byte, then explains each part. It follows the System V ABI that Linux and macOS use, with the Windows differences at the end.</p>
+
+<h3 id="sec-map">Two Frames on the Stack</h3>
+<p>The example: <code>main</code> calls <code>P(1, 2)</code>, <code>P</code> calls <code>Q</code> with 8 arguments, and <code>Q</code> calls <code>W</code> with 9. <code>Q</code> is marked <code>noinline</code> so that it keeps its own frame.</p>
+<pre><code>long W(long, long, long, long, long, long, long, long, long);
+void fill(long *);
+void get_name(char *, long *);
+
+__attribute__((noinline))
+long Q(long a1, long a2, long a3, long a4, long a5, long a6, long a7, long a8) {
+    long acc[2];
+    fill(acc);
+    long r = W(a1, a2, a3, 4, 5, 6, a7, a8, acc[0]);
+    return r + acc[1] + a1 + a2;
+}
+
+long P(long x, long y) {
+    char name[16];
+    long n;
+    get_name(name, &amp;n);
+    long t = x * y + n;
+    long r = Q(x, y, n, 4, 5, 6, 7, (long)name);
+    return r + t + x;
+}</code></pre>
+<p>The map shows the stack at the instant <code>Q</code> executes <code>call W</code>. It isn't a sketch. The values were dumped from inside <code>W</code> in a real run (GCC 15.2 on Ubuntu, <code>-O2 -fno-omit-frame-pointer -fstack-protector-strong</code>, address randomization off), and the offsets match GCC's assembly exactly. <strong>Click any slot to jump to the section that explains it.</strong></p>
+${stackMapSVG()}
+<p>How to read it:</p>
+<ul>
+<li><strong>Top to bottom is high to low addresses.</strong> The stack grows down, so the newest frame is at the bottom, and <code>rsp</code> points at its lowest used slot.</li>
+<li><strong>Each row is one 8 B slot</strong>, with its address on the left and the value it held on the right. Addresses in pink are multiples of 16, and the dashed line under each marks a 16 B boundary.</li>
+<li><strong>A frame runs from the caller's return address down.</strong> Following CSAPP, the return address and the stack arguments count as part of the <em>caller's</em> frame, because the caller put them there. Some texts count them with the callee instead, and the bytes are the same either way.</li>
+<li><strong>Both frames have the same shape</strong>: saved <code>rbp</code>, callee-saved registers, canary, locals and spill slots, padding, and outgoing arguments. P's frame covers 14 slots (112 B, from <code>…e0c0</code> down to its return address at <code>…e058</code>), and Q's covers 13 so far (104 B, down to argument 7 at <code>…dff0</code>).</li>
+</ul>
+
+<h3 id="sec-walk">Building the Frames Step by Step</h3>
+<p>Step through the real instructions from <code>main</code>'s <code>call P</code> to <code>Q</code>'s return. Each step shows the bytes it writes (outlined in pink), where <code>rsp</code> and <code>rbp</code> point, and the instruction <code>rip</code> is on. Faded slots are below <code>rsp</code>: free, but still holding whatever was written there last.</p>
+<div class="anim" data-anim="call-stack"></div>
+
+<h3 id="sec-stack">The Run-Time Stack</h3>
+<p>Calls nest: while <code>Q</code> runs, <code>P</code> is suspended, and <code>Q</code> must finish before <code>P</code> can continue. That is last-in, first-out order, so a stack fits it exactly. A call adds a frame, and the return removes it.</p>
+<ul>
+<li><strong><code>rsp</code> is the stack pointer.</strong> It holds the address of the lowest byte in use, the top of the stack. The stack grows toward lower addresses.</li>
+<li><strong><code>push src</code></strong> subtracts 8 from <code>rsp</code> and stores 8 B at the new <code>[rsp]</code>. <strong><code>pop dst</code></strong> loads <code>[rsp]</code> and adds 8.</li>
+<li><strong>Bulk allocation is one subtraction.</strong> <code>sub rsp, 0x30</code> reserves 48 B of locals in one instruction, and adding to <code>rsp</code> (or reloading it from <code>rbp</code>) frees them. Nothing is cleared either way: Q's padding slot at <code>…e008</code> still holds <code>0x40125f</code>, the return address of Q's earlier call to <code>fill</code>.</li>
+<li><strong>Frames are only as big as needed.</strong> A leaf function (one that calls nothing) that keeps everything in registers needs no frame at all. Its only stack use is the return address its caller pushed.</li>
+<li><strong>Where the stack lives:</strong> the main thread's stack sits near the top of the user address space, and Linux grows it on demand, page fault by page fault, up to <code>ulimit -s</code> (8 MiB by default). Each extra thread gets its own fixed-size stack, which glibc sizes from the same limit by default.</li>
+</ul>
+
+<h3 id="sec-ret">Passing Control with call and ret</h3>
+<p>The register <code>rip</code> (the instruction pointer, or program counter) holds the address of the next instruction to run. Calling a function only means setting <code>rip</code> to the function's first instruction, but the callee must also learn where to come back to. x86-64 handles that with two instructions:</p>
+<ul>
+<li><strong><code>call Q</code></strong> pushes the <strong>return address</strong>, the address of the instruction right after the <code>call</code>, then sets <code>rip</code> to <code>Q</code>.</li>
+<li><strong><code>ret</code></strong> pops 8 B off the stack into <code>rip</code>.</li>
+</ul>
+<p><code>rip</code> itself is never stored on the stack. The return address is the value <code>rip</code> will have after the <code>ret</code>. P's <code>call Q</code> sits at <code>0x40131f</code> and is 5 B long, so it pushes <code>0x401324</code>, the address of P's next instruction, <code>add rbx, rax</code>.</p>
+<div class="tbl"><table>
+<tr><th>Instruction</th><th>At</th><th>rsp before</th><th>rsp after</th><th>Pushed or popped</th><th>rip after</th></tr>
+<tr><td><code>main: call P</code></td><td><code>0x401223</code></td><td><code>…e0d0</code></td><td><code>…e0c8</code></td><td>Pushes <code>0x401228</code></td><td><code>0x4012c0</code> (P)</td></tr>
+<tr><td><code>P: call Q</code></td><td><code>0x40131f</code></td><td><code>…e060</code></td><td><code>…e058</code></td><td>Pushes <code>0x401324</code></td><td><code>0x401230</code> (Q)</td></tr>
+<tr><td><code>Q: call W</code></td><td><code>0x401287</code></td><td><code>…dff0</code></td><td><code>…dfe8</code></td><td>Pushes <code>0x40128c</code></td><td><code>0x401156</code> (W)</td></tr>
+<tr><td><code>W: ret</code></td><td>end of W</td><td><code>…dfe8</code></td><td><code>…dff0</code></td><td>Pops <code>0x40128c</code></td><td><code>0x40128c</code> (back in Q)</td></tr>
+<tr><td><code>Q: ret</code></td><td><code>0x4012ad</code></td><td><code>…e058</code></td><td><code>…e060</code></td><td>Pops <code>0x401324</code></td><td><code>0x401324</code> (back in P)</td></tr>
+<tr><td><code>P: ret</code></td><td><code>0x401346</code></td><td><code>…e0c8</code></td><td><code>…e0d0</code></td><td>Pops <code>0x401228</code></td><td><code>0x401228</code> (back in main)</td></tr>
+</table></div>
+<p>The core doesn't wait for the <code>ret</code>'s load to learn where to fetch next. The front end keeps its own small stack of return addresses, the <a href="#/fe-indirect/ras">return address stack</a>, pushed on each predicted <code>call</code> and popped on each <code>ret</code>, so returns are predicted almost perfectly as long as calls and returns pair up. With control-flow enforcement (CET) on, the hardware also keeps a protected <strong>shadow stack</strong> of return addresses and faults if a <code>ret</code> pops a value that doesn't match. The <code>endbr64</code> at the top of each function in the listings is CET's marker for a valid indirect-branch target.</p>
+
+<h3 id="sec-args">Passing Arguments</h3>
+<p>The first six integer or pointer arguments travel in registers, in order: <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>rcx</code>, <code>r8</code>, and <code>r9</code>. Floating-point arguments use <code>xmm0</code> to <code>xmm7</code>, and the return value comes back in <code>rax</code>. Only arguments 7 and up touch the stack:</p>
+<ul>
+<li><strong>The caller stores them at the bottom of its own frame</strong>, right before the <code>call</code>, with argument 7 at the lowest address. P does it with two pushes in reverse order, <code>push r14</code> (argument 8, the address of <code>name</code>) then <code>push 0x7</code> (argument 7), so argument 7 ends up at <code>[rsp]</code>.</li>
+<li><strong>Every stack argument takes a full 8 B slot</strong>, even a <code>char</code>.</li>
+<li><strong>The callee finds them above its return address.</strong> On entry, argument 7 is at <code>[rsp+8]</code> and argument k at <code>[rsp + 8 + 8(k − 7)]</code>. Once the callee has run <code>push rbp</code> and <code>mov rbp, rsp</code>, they are at <code>[rbp+16]</code>, <code>[rbp+24]</code>, and so on. Q forwards its a7 and a8 to <code>W</code> with <code>push QWORD PTR [rbp+0x10]</code> and <code>push QWORD PTR [rbp+0x18]</code>.</li>
+<li><strong>The caller removes them</strong>, not the callee. P never pops its two arguments: its epilogue's <code>lea rsp, [rbp-0x20]</code> discards them along with its locals.</li>
+<li><strong>The argument build area.</strong> Instead of pushing, a compiler can reserve the outgoing-argument space once, in the prologue's <code>sub rsp</code>, and fill it with <code>mov [rsp], …</code> and <code>mov [rsp+8], …</code> before each call. CSAPP draws this as the argument build area at the bottom of the frame. GCC does it with <code>-maccumulate-outgoing-args</code>. Either way, the arguments sit at the bottom of the caller's frame when the <code>call</code> runs.</li>
+<li><strong>Variadic calls</strong> such as <code>printf</code> also set <code>al</code> to the number of vector registers that carry arguments, so the callee knows how many of <code>xmm0</code> to <code>xmm7</code> to save.</li>
+</ul>
+
+<h3 id="sec-callee">Callee-Saved Registers</h3>
+<p>All functions share one register file, so the ABI splits the registers into two groups. <strong>Callee-saved</strong> registers (<code>rbx</code>, <code>rbp</code>, and <code>r12</code> to <code>r15</code>, plus <code>rsp</code> itself) must hold the same values when a function returns as when it was called. A function that wants to use one must first save the caller's value and put it back before returning:</p>
+<ul>
+<li><strong>The prologue pushes only the ones the function uses.</strong> P uses <code>rbx</code>, <code>r12</code>, <code>r13</code>, and <code>r14</code> (and <code>rbp</code> as its frame pointer), so it pushes those five. Q uses only <code>r12</code> and <code>rbx</code>, so it pushes just those two. Neither saves <code>r15</code>.</li>
+<li><strong>The epilogue pops them in reverse order</strong>, because the stack is last in, first out: P pushes <code>r14</code>, <code>r13</code>, <code>r12</code>, <code>rbx</code> and pops <code>rbx</code>, <code>r12</code>, <code>r13</code>, <code>r14</code>.</li>
+<li><strong>The saved values are the caller's.</strong> Q's slots hold 1 and 5, which are P's <code>x</code> (in <code>r12</code>) and P's <code>t</code> = 1 × 2 + 3 = 5 (in <code>rbx</code>). P's slots hold whatever <code>main</code> and the C runtime left in those registers.</li>
+<li><strong>Why a function wants them:</strong> a value in a callee-saved register survives every call the function makes. P keeps <code>x</code> in <code>r12</code> and <code>t</code> in <code>rbx</code> across <code>call Q</code> with no extra loads or stores at the call itself.</li>
+<li><strong>The cost</strong> is one push and one pop per register per invocation, paid once however many calls the function makes.</li>
+</ul>
+
+<h3 id="sec-caller">Caller-Saved Registers and Spill Slots</h3>
+<p>Every other register is <strong>caller-saved</strong>: <code>rax</code>, <code>rcx</code>, <code>rdx</code>, <code>rsi</code>, <code>rdi</code>, <code>r8</code> to <code>r11</code>, and on Linux every vector register. A callee may overwrite them freely. If the caller has a value in one that it needs after a call, the caller has two choices:</p>
+<ol>
+<li>Move the value into a callee-saved register, which the caller must then save in its own prologue.</li>
+<li>Store it to a slot in its own frame before the call and load it back afterward, a <strong>spill</strong> and a <strong>fill</strong>.</li>
+</ol>
+<p>Q uses both. Its arguments arrive in caller-saved registers, and <code>fill(acc)</code> may destroy all of them, but Q still needs a1, a2, and a3 for the call to <code>W</code>:</p>
+<pre><code>Q:      push    rbp
+        mov     rbp, rsp
+        push    r12
+        mov     r12, rdi                   ; a1 into a callee-saved register
+        push    rbx
+        mov     rbx, rsi                   ; a2 into a callee-saved register
+        sub     rsp, 0x30
+        mov     QWORD PTR [rbp-0x38], rdx  ; spill a3 before the call
+        ...
+        call    fill
+        ...
+        mov     rdx, QWORD PTR [rbp-0x38]  ; fill a3 back, as W's argument 3</code></pre>
+<ul>
+<li><strong>There is no separate pushed region for caller-saved registers.</strong> A spill slot is an ordinary 8 B slot in the locals area, reserved by the prologue's <code>sub rsp</code>, at a fixed offset like <code>[rbp-0x38]</code>.</li>
+<li><strong>Values that die before the call aren't saved.</strong> Q never saves a4 to a6, because it doesn't use them again (it passes the constants 4, 5, and 6 to <code>W</code>).</li>
+<li><strong>Which choice the compiler makes</strong> depends on how many calls the value must survive. A callee-saved register costs a push and a pop once per invocation, while a spill slot costs a store and a load around every call. The register allocator weighs the two, as covered in <a href="#/comp-regalloc/spill">Spill and Fill</a>.</li>
+<li><strong>Vector code pays the most.</strong> Since all vector registers are caller-saved on Linux, a non-inlined call inside a vectorized loop spills every live vector register around it.</li>
+</ul>
+
+<h3 id="sec-locals">Locals on the Stack</h3>
+<p>Most locals never touch memory: <code>x</code>, <code>y</code>, and <code>t</code> in <code>P</code> live entirely in registers. A local gets a stack slot when:</p>
+<ul>
+<li><strong>Its address is taken.</strong> <code>get_name(name, &amp;n)</code> needs a memory address for <code>n</code>, so <code>n</code> lives at <code>[rbp-0x48]</code>.</li>
+<li><strong>It is an array or struct</strong> accessed through an address. <code>name[16]</code> lives at <code>[rbp-0x40]</code>, and Q's <code>acc[2]</code> at <code>[rbp-0x30]</code>.</li>
+<li><strong>There are more live values than registers</strong>, so some spill.</li>
+</ul>
+<p>The prologue reserves all of this with one <code>sub rsp</code>, and the code reaches each local at a fixed offset from <code>rbp</code> (or from <code>rsp</code> when there is no frame pointer). Two placement rules show up in the map:</p>
+<ul>
+<li><strong>An array of 16 B or more starts on a 16 B boundary</strong> (a System V rule). Both <code>name</code> and <code>acc</code> are 16 B, so each starts at a pink address, and the slot above each (<code>…e090</code> and <code>…e030</code>) goes unused.</li>
+<li><strong>Arrays sit directly below the canary, and scalars below the arrays</strong>, so an array overrun has to cross the canary before it reaches saved state. See <a href="#/c-stack/canary">The Stack Canary</a>.</li>
+</ul>
+<p>The epilogue frees the locals in one step. P and Q use <code>lea rsp, [rbp-0x20]</code> and <code>lea rsp, [rbp-0x10]</code>, which point <code>rsp</code> back at their last saved register, then pop. A local's address is meaningless after its function returns. The bytes stay until the next call overwrites them, which is why returning a pointer to a local sometimes appears to work.</p>
+
+<h3 id="sec-rbp">The Frame Pointer and the rbp Chain</h3>
+<p>The prologue's <code>push rbp</code> and <code>mov rbp, rsp</code> save the caller's <code>rbp</code> and point <code>rbp</code> at that saved slot. From then on <code>rbp</code> stays fixed while <code>rsp</code> moves with every push, so a slot keeps the same offset all through the function: Q's canary is always <code>[rbp-0x18]</code>, and its argument 7 always <code>[rbp+0x10]</code>.</p>
+<ul>
+<li><strong>The chain.</strong> Each saved <code>rbp</code> holds the address of the caller's saved <code>rbp</code>, which makes a linked list through every frame: <code>rbp</code> = <code>…e050</code> (Q), whose slot holds <code>…e0c0</code> (P), whose slot holds <code>…e0d0</code> (main). One slot above each saved <code>rbp</code> is that frame's return address. Debuggers and profilers (<code>perf record --call-graph fp</code>) walk this list to produce a backtrace, reading two loads per frame.</li>
+<li><strong>It is optional on x86-64.</strong> At <code>-O2</code>, GCC and Clang omit it (<code>-fomit-frame-pointer</code>), which frees <code>rbp</code> as a sixth callee-saved register and saves two instructions per call. Locals are then addressed off <code>rsp</code>, and unwinders read DWARF call-frame tables (<code>.eh_frame</code>) instead. The <a href="#/c-stack/recur">recursion example</a> below uses <code>rbp</code> as an ordinary register. Fedora 38 and Ubuntu 24.04 build their packages with frame pointers again, for cheap profiling.</li>
+<li><strong>It becomes necessary when the frame size varies.</strong> A variable-length array or <code>alloca</code> moves <code>rsp</code> by an amount known only at run time, so fixed offsets from <code>rsp</code> stop working. The compiler then keeps <code>rbp</code> for that function regardless of the flag.</li>
+<li><strong>The epilogue.</strong> <code>leave</code> is <code>mov rsp, rbp</code> then <code>pop rbp</code>. P and Q can't use it directly, because their callee-saved pushes sit between <code>rbp</code> and the locals. They point <code>rsp</code> at the last saved register with <code>lea</code>, pop the saved registers, and finish with <code>pop rbp</code>. Q's <code>pop rbp</code> puts <code>…e0c0</code> back, which is P's frame pointer.</li>
+</ul>
+
+<h3 id="sec-canary">The Stack Canary</h3>
+<p>A local array that is overrun upward writes over everything above it: other locals, the canary's slot, saved registers, and the return address, which is how classic stack-smashing attacks redirect <code>ret</code>. The stack protector detects that before the <code>ret</code> uses it. <code>-fstack-protector-strong</code> (on by default in Ubuntu's GCC, and used to build most distributions' packages) adds it to every function with a local array or a local whose address is taken, which is why both P and Q have one.</p>
+<pre><code>        mov     r13, QWORD PTR fs:0x28   ; load the guard value
+        mov     QWORD PTR [rbp-0x28], r13  ; store it below the saved registers
+        ...
+        mov     rdx, QWORD PTR [rbp-0x28]  ; before returning, reload it
+        sub     rdx, QWORD PTR fs:0x28   ; compare with the original
+        jne     .fail                    ; different: call __stack_chk_fail</code></pre>
+<ul>
+<li><strong>Where the guard comes from:</strong> <code>fs:0x28</code> is a slot in the thread control block, which the <code>fs</code> segment base points at. glibc fills it with a random value at program start, so both frames hold the same <code>0x291cb998ff466100</code>.</li>
+<li><strong>Its lowest byte is always zero.</strong> The canary is stored little-endian, so the first byte in memory is <code>0x00</code>. A string function such as <code>strcpy</code> stops at a zero byte, so an overflow through one can't write the correct canary back or read it out.</li>
+<li><strong>What happens on a mismatch:</strong> <code>__stack_chk_fail</code> prints <code>*** stack smashing detected ***</code> and aborts. It catches only overwrites that cross the canary, not reads, and not writes that skip past it through a computed index.</li>
+<li><strong>The cost</strong> is three loads, a store, a subtraction, and a branch per protected call, a few cycles, which is why the default protects only functions with arrays or address-taken locals.</li>
+</ul>
+
+<h3 id="sec-align">16-Byte Alignment at Every call</h3>
+<p>The rule: <strong><code>rsp</code> must be a multiple of 16 when a <code>call</code> executes.</strong> The <code>call</code> then pushes 8 B, so every function starts with <code>rsp</code> 8 B past a multiple of 16, and must restore the alignment itself before it calls anything. The map marks the multiples of 16 in pink. Here is the bookkeeping for P and Q:</p>
+<div class="tbl"><table>
+<tr><th>Point</th><th>rsp</th><th>rsp mod 16</th><th>Why</th></tr>
+<tr><td>Entry to P</td><td><code>…e0c8</code></td><td>8</td><td><code>main</code>'s <code>call</code> pushed 8 B</td></tr>
+<tr><td>After <code>push rbp</code></td><td><code>…e0c0</code></td><td>0</td><td>The push realigns it, so <code>rbp</code> is aligned too</td></tr>
+<tr><td>After 4 more pushes</td><td><code>…e0a0</code></td><td>0</td><td>4 × 8 B = 32 B</td></tr>
+<tr><td>After <code>sub rsp, 0x30</code> (at <code>call get_name</code>)</td><td><code>…e070</code></td><td>0</td><td>Locals need 40 B and are rounded up to 48 B, the slot at <code>…e070</code> is padding</td></tr>
+<tr><td>After 2 argument pushes (at <code>call Q</code>)</td><td><code>…e060</code></td><td>0</td><td>2 × 8 B = 16 B</td></tr>
+<tr><td>Entry to Q</td><td><code>…e058</code></td><td>8</td><td>P's <code>call</code> pushed 8 B</td></tr>
+<tr><td>After 3 pushes and <code>sub rsp, 0x30</code> (at <code>call fill</code>)</td><td><code>…e010</code></td><td>0</td><td>Locals need 40 B, rounded up to 48 B</td></tr>
+<tr><td>After <code>sub rsp, 8</code> and 3 argument pushes (at <code>call W</code>)</td><td><code>…dff0</code></td><td>0</td><td>An odd number of stack arguments needs an 8 B pad first</td></tr>
+</table></div>
+<ul>
+<li><strong>Why the rule exists:</strong> SSE's aligned loads and stores (<code>movaps</code>, <code>movdqa</code>) fault on an address that isn't a multiple of 16. Compilers use them to keep 16 B vectors in stack slots, and glibc's variadic prologues save <code>xmm0</code> to <code>xmm7</code> with them. With the rule in place, any function can align a slot by its offset alone, without checking <code>rsp</code> at run time.</li>
+<li><strong>What breaking it looks like:</strong> hand-written assembly that calls <code>printf</code> with <code>rsp</code> off by 8 crashes with a segmentation fault on a <code>movaps</code> inside the C library, far from the real bug.</li>
+<li><strong>Bigger alignments:</strong> a function that needs 32 B or 64 B alignment for AVX locals aligns <code>rsp</code> itself with <code>and rsp, -32</code>, and keeps <code>rbp</code> to find its arguments and restore <code>rsp</code>.</li>
+<li><strong>It costs almost nothing:</strong> the padding is folded into the prologue's <code>sub rsp</code>, or is one <code>sub rsp, 8</code> before an odd number of argument pushes.</li>
+</ul>
+
+<h3 id="sec-redzone">The Red Zone</h3>
+<p>System V reserves the <strong>128 B below <code>rsp</code></strong> as the red zone. Signal handlers and the kernel never write there, so a function may use it as scratch space without moving <code>rsp</code>. It pays off in leaf functions, which make no calls. Compiled without the stack protector, this function stores to the red zone with no prologue at all:</p>
+<pre><code>long scale(long a, long b, long c) {
+    volatile long t = a * b;
+    return t + c;
+}
+
+scale:  imul    rdi, rsi
+        mov     QWORD PTR [rsp-8], rdi     ; t lives in the red zone
+        mov     rax, QWORD PTR [rsp-8]
+        add     rax, rdx
+        ret</code></pre>
+<ul>
+<li><strong>Only a leaf can rely on it.</strong> Any <code>call</code> pushes its return address into the red zone, at <code>[rsp-8]</code>. In the map, <code>call W</code> is about to write <code>…dfe8</code>, inside Q's red zone, so Q can't keep anything there across the call.</li>
+<li><strong>Kernel code is built with <code>-mno-red-zone</code>.</strong> An interrupt taken in kernel mode pushes its frame onto the current stack, right below <code>rsp</code>, and would destroy anything stored there.</li>
+<li><strong>Windows x64 has no red zone.</strong> Anything below <code>rsp</code> may be overwritten at any time.</li>
+</ul>
+
+<h3 id="sec-recur">Recursion and Stack Depth</h3>
+<p>Recursion needs no special support. Every invocation gets its own frame, with its own return address, saved registers, and locals, so the outstanding calls can't interfere with each other. This tree-height function, compiled at <code>-O2</code> without a frame pointer, shows the pattern:</p>
+<pre><code>long height(const struct node *t) {
+    if (!t) return 0;
+    long l = height(t-&gt;left);
+    long r = height(t-&gt;right);
+    return 1 + (l &gt; r ? l : r);
+}
+
+height: test    rdi, rdi
+        je      .L5                        ; null: return without building a frame
+        push    rbp                        ; rbp is just a callee-saved register here
+        mov     rbp, rdi                   ; keep t across both calls
+        push    rbx
+        sub     rsp, 8                     ; realign rsp for the calls
+        mov     rdi, QWORD PTR [rdi]
+        call    height                     ; l = height(t-&gt;left)
+        mov     rdi, QWORD PTR [rbp+8]
+        mov     rbx, rax                   ; keep l across the second call
+        call    height                     ; r = height(t-&gt;right)
+        cmp     rbx, rax
+        cmovge  rax, rbx
+        add     rsp, 8
+        pop     rbx
+        pop     rbp
+        add     rax, 1
+        ret
+.L5:    xor     eax, eax
+        ret</code></pre>
+<ul>
+<li><strong>Each level costs 32 B:</strong> the 8 B return address, saved <code>rbp</code> and <code>rbx</code>, and 8 B of alignment padding.</li>
+<li><strong>Shrink-wrapping</strong> moved the prologue below the null test, so the calls that hit a null child (half of all calls in a full tree) never build a frame.</li>
+<li><strong>Depth, not node count, sets stack use.</strong> A balanced tree of 1,000,000 nodes is about 20 levels deep. A tree built by inserting sorted keys into a plain binary search tree is a 1,000,000-level chain, which needs 32,000,000 B, almost 4 times the 8 MiB default stack.</li>
+<li><strong>Overflow is a crash, not an error code.</strong> Below the stack's lowest mapped page is a guard gap, so running past the limit raises a segmentation fault. Frames larger than a page (4 KiB) are touched one page at a time (<code>-fstack-clash-protection</code>), so a huge frame can't jump over the guard gap into another mapping.</li>
+<li><strong>Tail calls can remove the growth.</strong> When the recursive call is the last thing a function does, <code>-O2</code> turns it into a jump that reuses the current frame. <code>height</code> can't use that, because it does work after both calls.</li>
+</ul>
+
+<h3 id="sec-win">Windows x64 Differences</h3>
+<p>The Microsoft x64 convention builds the same kind of frames with different rules:</p>
+<div class="tbl"><table>
+<tr><th>What</th><th>System V (Linux, macOS)</th><th>Windows x64</th></tr>
+<tr><td>Integer register arguments</td><td>6: <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>rcx</code>, <code>r8</code>, <code>r9</code></td><td>4: <code>rcx</code>, <code>rdx</code>, <code>r8</code>, <code>r9</code></td></tr>
+<tr><td>Space above the return address</td><td>Only real stack arguments</td><td>32 B of <strong>shadow space</strong> the caller always reserves, one 8 B home slot per register argument, so argument 5 is at <code>[rsp+0x28]</code> on entry</td></tr>
+<tr><td>Callee-saved registers</td><td><code>rbx</code>, <code>rbp</code>, <code>r12</code> to <code>r15</code></td><td>Those plus <code>rdi</code>, <code>rsi</code>, and <code>xmm6</code> to <code>xmm15</code></td></tr>
+<tr><td>Red zone</td><td>128 B</td><td>None</td></tr>
+<tr><td>Alignment at a <code>call</code></td><td>16 B</td><td>16 B</td></tr>
+<tr><td>Stack canary</td><td><code>fs:0x28</code>, checked before <code>ret</code></td><td><code>/GS</code> security cookie, XORed with <code>rsp</code> before it is stored</td></tr>
+<tr><td>Unwinding</td><td>DWARF <code>.eh_frame</code>, or the <code>rbp</code> chain</td><td><code>.pdata</code> and <code>.xdata</code> tables, which require prologues and epilogues in a fixed form</td></tr>
+<tr><td>Default main-thread stack</td><td>8 MiB (<code>ulimit -s</code>)</td><td>1 MiB, set in the executable's header</td></tr>
+</table></div>
+<p>The shadow space lets a callee spill its four register arguments next to any stack arguments, which keeps variadic functions and debuggers simple, at the cost of 32 B in every non-leaf frame. Because <code>xmm6</code> to <code>xmm15</code> are callee-saved, a Windows function that uses them pays to save them, while a Linux caller pays to spill vectors around its calls instead.</p>
+
+<p class="refs">References: Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd edition, sections 3.7 (procedures), 3.10.4 (stack protection), and 3.10.5 (variable-size frames) · System V Application Binary Interface, AMD64 Architecture Processor Supplement, sections 3.2 (function calling sequence) and 3.1.2 (array alignment) · Microsoft, "x64 calling convention" and "x64 stack usage" · GCC manual, <code>-fstack-protector-strong</code>, <code>-maccumulate-outgoing-args</code>, and <code>-fstack-clash-protection</code> · The listings are GCC 15.2 output on Ubuntu, and the stack values come from one run with address randomization off.</p>
+`,
+  practice: {
+    guided: [
+      {
+        q: `<p>A function in a cycle-level simulator is compiled by GCC for x86-64 Linux with a frame pointer. At what offsets from <code>rbp</code> do its canary and locals sit, how many padding bytes does its frame need, and where does its callee find the stack arguments?</p><p>Given:</p><ul><li>Function: <code>step</code>, whose prologue is <code>push rbp</code>, <code>mov rbp, rsp</code>, then pushes of 3 callee-saved registers (<code>r12</code>, <code>r13</code>, <code>rbx</code>), 8 B each</li><li>Directly below the saved registers, in this order:<ul><li>An 8 B canary</li><li>A local array <code>uint64_t ready[4]</code> (32 B), which must start on a 16 B boundary</li><li>An 8 B local <code>long cycle</code> whose address is taken</li></ul></li><li>Any padding goes between <code>cycle</code> and the outgoing arguments</li><li><code>step</code> calls <code>issue</code>, which takes 10 integer arguments, so arguments 7 to 10 go on the stack, 8 B each, pushed just before the <code>call</code></li><li><code>issue</code> also starts with <code>push rbp</code>, <code>mov rbp, rsp</code></li><li>ABI rule: <code>rsp</code> is a multiple of 16 B at every <code>call</code>, so it is 8 B past a multiple of 16 B on entry to a function</li></ul>`,
+        a: `<ol class="steps"><li><strong>Alignment of rbp.</strong> On entry <code>rsp</code> is 8 B past a multiple of 16 B. <code>push rbp</code> subtracts 8 B, and <code>mov rbp, rsp</code> copies the result, so <code>rbp</code> is a multiple of 16 B. Every offset below is relative to it.</li><li><strong>Saved registers.</strong> The 3 pushes fill the slots just below <code>rbp</code>.<div class="math chain"><span>\\(\\displaystyle S = 3\\ \\text{registers} \\times \\frac{8\\ \\text{B}}{1\\ \\text{register}} \\)</span><span>\\(\\displaystyle = 24\\ \\text{B} \\)</span></div>They sit at <code>[rbp-8]</code>, <code>[rbp-16]</code>, and <code>[rbp-24]</code>.</li><li><strong>Canary.</strong> The next 8 B below the saved registers.<div class="math chain"><span>\\(\\displaystyle o_{\\text{canary}} = -(24\\ \\text{B} + 8\\ \\text{B}) \\)</span><span>\\(\\displaystyle = \\mathbf{-32}\\ \\textbf{B} \\)</span></div></li><li><strong>The array.</strong> It ends right below the canary, so it covers the 32 B under <code>rbp-32</code>.<div class="math chain"><span>\\(\\displaystyle o_{\\text{ready}} = -32\\ \\text{B} - 32\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{-64}\\ \\textbf{B} \\)</span></div>64 B is a multiple of 16 B and <code>rbp</code> is aligned, so <code>ready</code> starts on a 16 B boundary with no gap.</li><li><strong>The scalar.</strong> <code>cycle</code> takes the next 8 B.<div class="math chain"><span>\\(\\displaystyle o_{\\text{cycle}} = -64\\ \\text{B} - 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{-72}\\ \\textbf{B} \\)</span></div></li><li><strong>Arguments without padding.</strong> Four stack arguments take 32 B. Without padding, <code>rsp</code> at the <code>call</code> would be:<div class="math chain"><span>\\(\\displaystyle d = 72\\ \\text{B} + 4\\ \\text{arguments} \\times \\frac{8\\ \\text{B}}{1\\ \\text{argument}} \\)</span><span>\\(\\displaystyle = 104\\ \\text{B} \\)</span></div>so <code>rsp</code> would be <code>rbp-104</code>. 104 B = 6 × 16 B + 8 B, so it would be 8 B off.</li><li><strong>Padding.</strong> The smallest addition that makes the distance a multiple of 16 B:<div class="math chain"><span>\\(\\displaystyle p = 7 \\times 16\\ \\text{B} - 104\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{8}\\ \\textbf{B} \\)</span></div>The pad sits at <code>[rbp-80]</code>, and <code>rsp</code> at the call is <code>rbp-112</code>. The prologue's allocation covers canary, array, scalar, and pad.<div class="math chain"><span>\\(\\displaystyle A = 8\\ \\text{B} + 32\\ \\text{B} + 8\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 56\\ \\text{B} \\)</span></div>That is <code>sub rsp, 56</code>, followed by the 4 pushes before the <code>call</code>.</li><li><strong>Arguments on entry to issue.</strong> The <code>call</code> pushes an 8 B return address at <code>[rsp]</code>, so argument 7 sits right above it, and argument 10 is 3 slots (10 − 7) higher.<div class="math chain"><span>\\(\\displaystyle o_7 = \\mathbf{+8}\\ \\textbf{B from rsp} \\)</span></div><div class="math chain"><span>\\(\\displaystyle o_{10} = 8\\ \\text{B} + 3\\ \\text{arguments} \\times \\frac{8\\ \\text{B}}{1\\ \\text{argument}} \\)</span><span>\\(\\displaystyle = \\mathbf{+32}\\ \\textbf{B from rsp} \\)</span></div></li><li><strong>After issue's own prologue.</strong> <code>push rbp</code> moves <code>rsp</code> down another 8 B before <code>rbp</code> copies it, so each offset grows by 8 B: argument 7 is at <strong><code>[rbp+16]</code></strong> and argument 10 at <strong><code>[rbp+40]</code></strong>.</li></ol>`
+      },
+      {
+        q: `<p>A simulator thread tracks in-flight loads in a plain binary search tree keyed by sequence number, then frees the tree with a recursive function after each simulated interval. Does the recursion fit in the thread's stack, and how deep does it get before it crashes if not?</p><p>Given:</p><ul><li>Loads tracked per interval: 120,000, inserted in increasing sequence-number order, with no rebalancing</li><li>Recursive frame of <code>free_tree</code>, per level:<ul><li>8 B return address</li><li>3 saved callee-saved registers, 8 B each</li><li>16 B of locals and padding</li></ul></li><li>Thread stack: 2 MiB, set with <code>pthread_attr_setstacksize</code> when the thread pool is created</li><li>Ignore the few hundred bytes the thread's start-up frames use</li></ul>`,
+        a: `<ol class="steps"><li><strong>Tree shape.</strong> Each new key is larger than every key already in the tree, so it always goes to the right child of the rightmost node. The tree is a chain, and its depth equals the number of nodes, 120,000 levels.</li><li><strong>Frame size.</strong> Add the parts of one level's frame.<div class="math chain"><span>\\(\\displaystyle F = 8\\ \\text{B} + 3\\ \\text{registers} \\times \\frac{8\\ \\text{B}}{1\\ \\text{register}} + 16\\ \\text{B} \\)</span><span>\\(\\displaystyle = 48\\ \\text{B} \\)</span></div>48 B is a multiple of 16 B, as every non-leaf frame must be once its return address is counted.</li><li><strong>Stack needed.</strong> Multiply by the depth.<div class="math chain"><span>\\(\\displaystyle N = 120{,}000\\ \\text{levels} \\times \\frac{48\\ \\text{B}}{1\\ \\text{level}} \\)</span><span>\\(\\displaystyle = 5{,}760{,}000\\ \\text{B} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{5.49}\\ \\textbf{MiB} \\)</span></div>That is more than the 2 MiB stack, so it doesn't fit.</li><li><strong>Depth at the crash.</strong> Divide the stack by the frame size.<div class="math chain"><span>\\(\\displaystyle D = 2\\ \\text{MiB} \\times \\frac{1{,}048{,}576\\ \\text{B}}{1\\ \\text{MiB}} \\times \\frac{1\\ \\text{level}}{48\\ \\text{B}} \\)</span><span>\\(\\displaystyle = 2{,}097{,}152\\ \\text{B} \\times \\frac{1\\ \\text{level}}{48\\ \\text{B}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{43{,}690}\\ \\textbf{levels} \\)</span></div>The thread takes a segmentation fault at about level 43,690, when the next frame lands in the guard page below the stack.</li><li><strong>The fix.</strong> Free the tree iteratively with an explicit work list, or recurse only into the smaller child and loop on the other, which bounds the depth at log<sub>2</sub> of the node count. A balanced tree of 120,000 nodes is about 17 levels deep, which needs under 1 KiB of stack. Raising the thread's stack size only moves the crash to a larger interval.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>A hand-written x86-64 assembly helper on Linux calls <code>printf("%f\\n", x)</code> and crashes with a segmentation fault on a <code>movaps</code> instruction inside glibc. The same helper works when the format has no <code>%f</code>. What is wrong, and how do you fix it?</p><p>Given:</p><ul><li>The helper:<pre><code>report:
+        lea     rdi, [rip+fmt]
+        mov     eax, 1          ; one vector register argument (x in xmm0)
+        call    printf
+        ret</code></pre></li><li><code>report</code> is called from C code compiled by GCC</li></ul>`,
+        a: `<ul><li><strong>The stack is misaligned at the call.</strong> <code>report</code> is entered with <code>rsp</code> 8 B past a multiple of 16, because its caller's <code>call</code> pushed 8 B. It calls <code>printf</code> without moving <code>rsp</code>, so <code>printf</code> is entered with <code>rsp</code> a multiple of 16, 8 B away from what the ABI promises.</li><li><strong>Why <code>movaps</code> faults:</strong> <code>printf</code> is variadic, and with <code>al</code> nonzero its prologue saves <code>xmm0</code> to <code>xmm7</code> to slots it believes are 16 B aligned, using <code>movaps</code>. <code>movaps</code> faults on any address that isn't a multiple of 16.</li><li><strong>Why it works without <code>%f</code>:</strong> with <code>eax</code> = 0, the prologue skips the vector saves, and the rest of that path happens not to use an aligned access. The bug is still there, waiting for another aligned instruction.</li><li><strong>The fix:</strong> realign before the call and undo it after, for example <code>sub rsp, 8</code> before the <code>call</code> and <code>add rsp, 8</code> before the <code>ret</code>. A <code>push</code> of a callee-saved register that the helper needs anyway does the same job.</li><li><strong>The general lesson:</strong> any function that calls another must leave <code>rsp</code> a multiple of 16 at the <code>call</code>, counting every push it has done since entry. Misalignment bugs surface far from their cause, inside library code.</li></ul>`
+      },
+      {
+        q: `<p>A simulator's configuration parser copies a key from the configuration file into a fixed-size buffer with <code>strcpy</code>. How long must the key be to change the canary, and to fully replace the return address? Why does the canary still catch the attack?</p><p>Given:</p><ul><li>GCC's frame layout for the parser, relative to <code>rbp</code>:<ul><li><code>char key[24]</code> starts at <code>rbp-0x30</code></li><li>The 8 B canary is at <code>rbp-0x8</code></li><li>The saved <code>rbp</code> is at <code>rbp</code></li><li>The 8 B return address is at <code>rbp+0x8</code></li></ul></li><li><code>strcpy</code> writes the key's characters followed by one terminating zero byte</li><li>The canary's lowest byte (its first byte in memory) is 0x00</li></ul>`,
+        a: `<ol class="steps"><li><strong>Distance to the canary.</strong> The copy starts at <code>key[0]</code> and moves up through memory.<div class="math chain"><span>\\(\\displaystyle d_c = \\texttt{0x30}\\ \\text{B} - \\texttt{0x8}\\ \\text{B} \\)</span><span>\\(\\displaystyle = 48\\ \\text{B} - 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 40\\ \\text{B} \\)</span></div>The 16 B between the end of <code>key</code> and the canary hold other locals and padding, which a key of 24 to 40 characters corrupts without anything noticing.</li><li><strong>The first key that changes the canary.</strong> A 40-character key writes its terminator into the canary's first byte, but that byte is already 0x00, so the value doesn't change. With 41 characters, the 41st lands on canary byte 0 and replaces its 0x00.<div class="math chain"><span>\\(\\displaystyle L_c = 40\\ \\text{characters} + 1\\ \\text{character} \\)</span><span>\\(\\displaystyle = \\mathbf{41}\\ \\textbf{characters} \\)</span></div></li><li><strong>Distance to the end of the return address.</strong> The return address covers <code>rbp+0x8</code> to <code>rbp+0xf</code>.<div class="math chain"><span>\\(\\displaystyle d_r = \\texttt{0x30}\\ \\text{B} + \\texttt{0x8}\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 48\\ \\text{B} + 8\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 64\\ \\text{B} \\)</span></div>The copy must write 64 B, and the terminator counts as one of them.<div class="math chain"><span>\\(\\displaystyle L_r = 64\\ \\text{B} - 1\\ \\text{B} \\)</span><span>\\(\\displaystyle = 63\\ \\text{B} \\times \\frac{1\\ \\text{character}}{1\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{63}\\ \\textbf{characters} \\)</span></div>The terminator becomes the return address's top byte. That is no obstacle, because the top two bytes of every x86-64 Linux user-space code address are zero anyway.</li><li><strong>Why the canary still catches it.</strong> To reach the return address, the copy must write all 8 canary bytes. To pass the check they must equal the real canary, whose first byte is 0x00. <code>strcpy</code> stops at the first zero byte in its source, so it can write that 0x00 only as the terminator, and then nothing past it. The canary ends up with the attacker's bytes, the epilogue's comparison fails, and <code>__stack_chk_fail</code> aborts before the <code>ret</code> runs.</li><li><strong>What it doesn't protect:</strong> the 16 B of other locals between <code>key</code> and the canary. An overflow of up to 40 characters silently corrupts them. The real fix is a bounded copy (<code>snprintf</code>, or checking the length before copying).</li></ol>`
+      },
+      {
+        q: `<p>Why does the x86-64 System V ABI split the general-purpose registers into callee-saved and caller-saved groups, instead of making every register one kind? What would each extreme cost, and why are all vector registers caller-saved on Linux?</p>`,
+        a: `<ul><li><strong>All callee-saved:</strong> every function that wants a scratch register must push and pop it, even a leaf that only needs one temporary for two instructions. Most calls in real programs are to short leaf functions, so they would all grow a prologue and an epilogue.</li><li><strong>All caller-saved:</strong> every value that must survive a call has to be spilled and reloaded around each call. A loop that calls a function per iteration would pay a store and a load per live value per iteration.</li><li><strong>The split lets each function pay only for what it uses.</strong> Leaf functions use the 9 caller-saved general-purpose registers for free. Functions that make calls put values that must survive in the 6 callee-saved ones, and pay one push and one pop per register per invocation, however many calls they make.</li><li><strong>Vector registers:</strong> they are wide (up to 64 B with AVX-512), so saving one costs far more than saving a general-purpose register, and most functions use none of them. Making them all caller-saved puts the cost only on code that holds vectors across a call, which is usually a sign the call should be inlined. Windows instead makes <code>xmm6</code> to <code>xmm15</code> callee-saved, which helps floating-point code that calls helpers but taxes every function that touches those registers.</li><li><strong>What it means for the core:</strong> the extra pushes and pops are cheap on modern cores, because the front end's stack engine applies the <code>rsp</code> updates itself, so a run of pushes and pops doesn't serialize on <code>rsp</code>, and the reloads usually hit through store-to-load forwarding. The larger cost of a call is the optimization lost across it.</li></ul>`
       }
     ]
   }

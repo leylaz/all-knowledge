@@ -1,5 +1,6 @@
 /* Animations: the GPU ones for the GPU Hierarchy in Motion region, plus the
-   C++ STL container visuals ("heap" and "deque" kinds). A body places one with
+   C++ STL container visuals ("heap" and "deque" kinds), and the call-stack
+   walk-through on The Call Stack and Stack Frames. A body places one with
    <div class="anim" data-anim="name"></div>, and initAnims() builds it.
    "steps" anims show one SVG frame per step with Prev and Next (moving
    pieces use SMIL <animate>, which restarts each time a frame is drawn).
@@ -169,7 +170,125 @@ function anLaneFrame() {
   return h;
 }
 
+/* ---------- The call stack, one step at a time (c-stack) ----------
+   main → P → Q from The Call Stack and Stack Frames, with GCC 15.2's real
+   addresses and values. Each step writes slots and moves rsp, rbp, and rip.
+   Slots below rsp are drawn faded: free, but still holding their old bytes.
+   Slot colors are the .stk classes and --stk-* tokens in index.html. */
+const CS_LIST = {
+  main: [[0x401215, "push rbp"], [0x401216, "mov rbp, rsp"], [0x401219, "mov esi, 0x2"], [0x40121e, "mov edi, 0x1"],
+    [0x401223, "call P"], [0x401228, "and eax, 0x7f"]],
+  P: [[0x4012c4, "push rbp"], [0x4012c5, "mov rbp, rsp"], [0x4012c8, "push r14"], [0x4012ca, "push r13"], [0x4012d0, "push r12"],
+    [0x4012d8, "push rbx"], [0x4012dc, "sub rsp, 0x30"], [0x4012e0, "mov r13, fs:0x28"], [0x4012e9, "mov [rbp-0x28], r13"],
+    [0x4012f0, "lea rsi, [rbp-0x48]"], [0x4012f4, "call get_name"], [0x4012fd, "push r14"], [0x401302, "push 0x7"],
+    [0x40131f, "call Q"], [0x401324, "add rbx, rax"]],
+  Q: [[0x401234, "push rbp"], [0x401235, "mov rbp, rsp"], [0x401238, "push r12"], [0x40123a, "mov r12, rdi"], [0x40123d, "push rbx"],
+    [0x40123e, "mov rbx, rsi"], [0x401241, "sub rsp, 0x30"], [0x401245, "mov [rbp-0x38], rdx"], [0x401252, "mov [rbp-0x18], rdi"],
+    [0x40125a, "call fill"], [0x40125f, "sub rsp, 0x8"], [0x401263, "push [rbp-0x30]"], [0x40126a, "push [rbp+0x18]"],
+    [0x401279, "push [rbp+0x10]"], [0x401287, "call W"], [0x40128c, "add rax, [rbp-0x28]"], [0x4012a5, "lea rsp, [rbp-0x10]"],
+    [0x4012a9, "pop rbx"], [0x4012aa, "pop r12"], [0x4012ac, "pop rbp"], [0x4012ad, "ret"]]
+};
+/* w: [address (low 16 bits), kind, label, value] written in this step. */
+const CS_STEPS = [
+  { label: "main calls P", fn: "main", hi: [0x401223], rip: 0x4012c0, rsp: 0xe0c8, rbp: 0xe0d0,
+    w: [[0xe0c8, "ret", "Return address into main", "0x401228"]],
+    cap: "main's rsp is …e0d0, a multiple of 16, when it executes call P with arguments 1 and 2 in rdi and rsi. The call pushes the return address 0x401228, the instruction after the call, and sets rip to P's first instruction. rsp is now …e0c8, 8 past a multiple of 16, as on entry to every function." },
+  { label: "P saves rbp", fn: "P", hi: [0x4012c4, 0x4012c5], rip: 0x4012c8, rsp: 0xe0c0, rbp: 0xe0c0,
+    w: [[0xe0c0, "rbp", "Saved rbp (main's)", "0x7fffffffe0d0"]],
+    cap: "push rbp stores main's frame pointer, and mov rbp, rsp points rbp at that slot. rbp stays put for all of P, so P reaches every slot at a fixed offset from it. The push also brought rsp back to a multiple of 16." },
+  { label: "P saves callee-saved registers", fn: "P", hi: [0x4012c8, 0x4012ca, 0x4012d0, 0x4012d8], rip: 0x4012dc, rsp: 0xe0a0, rbp: 0xe0c0,
+    w: [[0xe0b8, "callee", "Saved r14", "0x7ffff7ffd000"], [0xe0b0, "callee", "Saved r13", "0x1"],
+      [0xe0a8, "callee", "Saved r12", "0x7fffffffe208"], [0xe0a0, "callee", "Saved rbx", "0x0"]],
+    cap: "P will keep values in r14, r13, r12, and rbx across its calls, so it first saves the values its caller had there (whatever main and the C runtime left). P never uses r15, so it doesn't save it." },
+  { label: "P allocates locals and stores the canary", fn: "P", hi: [0x4012dc, 0x4012e0, 0x4012e9], rip: 0x4012ed, rsp: 0xe070, rbp: 0xe0c0,
+    w: [[0xe098, "canary", "Canary", "0x291cb998ff466100"], [0xe090, "pad", "Unused (name alignment)", ""],
+      [0xe088, "local", "name[8..15]", "?"], [0xe080, "local", "name[0..7]", "?"], [0xe078, "local", "n", "?"], [0xe070, "pad", "Padding", ""]],
+    cap: "sub rsp, 0x30 reserves 48 B at once: the canary, an unused slot so that name starts on a 16 B boundary, the 16 B array name, n, and 8 B of padding that rounds 40 B up to 48 B. The canary is copied from fs:0x28. The locals still hold old bytes, shown as ?." },
+  { label: "get_name fills name and n", fn: "P", hi: [0x4012f0, 0x4012f4], rip: 0x4012f9, rsp: 0xe070, rbp: 0xe0c0,
+    w: [[0xe080, "local", "name[0..7]", "\"leaf\""], [0xe078, "local", "n", "3"]],
+    cap: "P passes name and &n in rdi and rsi, with rsp at …e070, a multiple of 16. get_name's frame came and went below rsp, and it wrote \"leaf\" into name and 3 into n through the two pointers. That is why both need stack slots." },
+  { label: "P pushes arguments 8 and 7", fn: "P", hi: [0x4012fd, 0x401302], rip: 0x40131f, rsp: 0xe060, rbp: 0xe0c0,
+    w: [[0xe068, "arg", "Arg 8: (long)name", "0x7fffffffe080"], [0xe060, "arg", "Arg 7", "7"]],
+    cap: "Q takes 8 arguments. Arguments 1 to 6 (1, 2, 3, 4, 5, 6) go in rdi, rsi, rdx, rcx, r8, and r9. Arguments 7 and 8 go on the stack, pushed in reverse so that argument 7 is at the lowest address. rsp is …e060, a multiple of 16." },
+  { label: "P calls Q", fn: "P", hi: [0x40131f], rip: 0x401230, rsp: 0xe058, rbp: 0xe0c0,
+    w: [[0xe058, "ret", "Return address into P", "0x401324"]],
+    cap: "call Q pushes 0x401324 and jumps to 0x401230. On entry Q finds argument 7 at [rsp+8] and argument 8 at [rsp+16], and rsp is 8 past a multiple of 16 again." },
+  { label: "Q saves rbp", fn: "Q", hi: [0x401234, 0x401235], rip: 0x401238, rsp: 0xe050, rbp: 0xe050,
+    w: [[0xe050, "rbp", "Saved rbp (P's)", "0x7fffffffe0c0"]],
+    cap: "Q links its frame to P's: the new slot holds …e0c0, P's rbp, and rbp now points at the slot itself. From here on, a7 is at [rbp+16] and a8 at [rbp+24]." },
+  { label: "Q saves registers, spills a3, stores the canary", fn: "Q", hi: [0x401238, 0x40123a, 0x40123d, 0x40123e, 0x401241, 0x401245, 0x401252],
+    rip: 0x401256, rsp: 0xe010, rbp: 0xe050,
+    w: [[0xe048, "callee", "Saved r12 (P's x)", "0x1"], [0xe040, "callee", "Saved rbx (P's t)", "0x5"],
+      [0xe038, "canary", "Canary", "0x291cb998ff466100"], [0xe030, "pad", "Unused (acc alignment)", ""],
+      [0xe028, "local", "acc[1]", "?"], [0xe020, "local", "acc[0]", "?"], [0xe018, "spill", "Spilled a3 (rdx)", "3"], [0xe010, "pad", "Padding", ""]],
+    cap: "Q needs a1 and a2 after its calls, so it moves them into callee-saved r12 and rbx, after saving P's values there (x = 1, t = 5). It reserves 48 B, spills a3 from caller-saved rdx to [rbp-0x38] because fill may overwrite rdx, and stores the canary. a4 to a6 aren't used again, so they aren't saved." },
+  { label: "Q calls fill", fn: "Q", hi: [0x40125a], rip: 0x40125f, rsp: 0xe010, rbp: 0xe050,
+    w: [[0xe028, "local", "acc[1]", "20"], [0xe020, "local", "acc[0]", "10"], [0xe008, "ret", "Return address into Q", "0x40125f"]],
+    cap: "rsp is …e010, a multiple of 16. call fill pushed 0x40125f at …e008, then fill wrote 10 and 20 into acc and returned, popping it. The slot is free again, but the bytes are still there." },
+  { label: "Q pushes W's stack arguments", fn: "Q", hi: [0x40125f, 0x401263, 0x40126a, 0x401279], rip: 0x401287, rsp: 0xdff0, rbp: 0xe050,
+    w: [[0xe008, "pad", "Padding", "stale 0x40125f"], [0xe000, "arg", "Arg 9: acc[0]", "10"], [0xdff8, "arg", "Arg 8: a8", "0x7fffffffe080"],
+      [0xdff0, "arg", "Arg 7: a7", "7"]],
+    cap: "W takes 9 arguments, so 3 go on the stack. Three pushes would leave rsp 8 off, so Q first subtracts 8 (that slot keeps its stale 0x40125f). Then it pushes acc[0], a8, and a7, reading the last two from above its own return address. rsp is …dff0. This is the moment the map shows." },
+  { label: "Q calls W", fn: "Q", hi: [0x401287], rip: 0x401156, rsp: 0xdfe8, rbp: 0xe050,
+    w: [[0xdfe8, "ret", "Return address into Q", "0x40128c"]],
+    cap: "call W pushes 0x40128c just below Q's arguments, into the bytes that were Q's red zone a moment ago. W finds its argument 7 at [rsp+8], exactly as Q did." },
+  { label: "W and Q return", fn: "Q", hi: [0x40128c, 0x4012a5, 0x4012a9, 0x4012aa, 0x4012ac, 0x4012ad], rip: 0x401324, rsp: 0xe060, rbp: 0xe0c0,
+    w: [],
+    cap: "W returns by popping 0x40128c. Q checks its canary, points rsp at its saved registers with lea rsp, [rbp-0x10], and pops rbx, r12, and rbp, restoring P's 5, 1, and …e0c0. Its ret pops 0x401324 into rip. P's arguments 7 and 8 stay until P's own epilogue, and Q's frame is free but not erased." }
+];
+const CS_TOP = 0xe0c8, CS_BOT = 0xdfe8;
+
+function csFrame(k) {
+  const st = CS_STEPS[k], slots = {}, chg = new Set(st.w.map(w => w[0]));
+  CS_STEPS.slice(0, k + 1).forEach(s => s.w.forEach(([a, kind, label, val]) => { slots[a] = [kind, label, val]; }));
+  const hx = a => "…" + a.toString(16), RH = 15, X = 62, CW = 262, Y0 = 34;
+  const esc = t => t.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  let s = `<text x="${X}" y="14" style="font-size:10.5px;fill:var(--muted)">Addresses are 0x7fffffff____ · ↑ higher</text>`;
+  s += `<rect class="c k-older" x="${X}" y="18" width="${CW}" height="${RH}"/><text x="${X + 8}" y="${18 + RH - 4}" style="font-size:10.5px">⋮ main's frame</text>`;
+  const rowY = a => Y0 + (CS_TOP - a) / 8 * RH;
+  for (let a = CS_TOP; a >= CS_BOT; a -= 8) {
+    const y = rowY(a), sl = slots[a], dead = a < st.rsp;
+    s += `<text class="addr${a % 16 === 0 ? " al" : ""}" x="${X - 4}" y="${y + RH - 4}" style="font-size:9.5px">${hx(a)}</text>`;
+    s += `<g class="${dead ? "dead" : ""}${chg.has(a) ? " chg" : ""}">`;
+    if (sl) {
+      s += `<rect class="c k-${sl[0]}" x="${X}" y="${y}" width="${CW}" height="${RH}"/>` +
+        `<text x="${X + 8}" y="${y + RH - 4}" style="font-size:10.5px">${esc(sl[1])}</text>` +
+        (sl[2] ? `<text class="val" x="${X + CW - 6}" y="${y + RH - 4}" style="font-size:9.5px">${esc(sl[2])}</text>` : "");
+    } else s += `<rect class="c k-free" x="${X}" y="${y}" width="${CW}" height="${RH}"/>`;
+    s += `</g>`;
+  }
+  /* rsp and rbp markers. */
+  const mark = (a, t, dy) => `<text class="ptr" x="${X + CW + 6}" y="${rowY(a) + RH - 4 + dy}" style="font-size:10.5px">◀ ${t}</text>`;
+  if (st.rbp === st.rsp) s += mark(st.rsp, "rsp = rbp", 0);
+  else {
+    s += mark(st.rsp, "rsp", 0);
+    if (st.rbp <= CS_TOP) s += mark(st.rbp, "rbp", 0);
+    else s += `<text class="ptr" x="${X + CW + 6}" y="${18 + RH - 4}" style="font-size:10.5px">◀ rbp (main's)</text>`;
+  }
+  /* Registers and code. */
+  const PX = 432, al = st.rsp % 16 === 0;
+  s += `<rect class="panel" x="${PX}" y="4" width="244" height="62" rx="4"/>` +
+    `<text class="mono" x="${PX + 10}" y="22">rip = 0x${st.rip.toString(16)}</text>` +
+    `<text class="mono" x="${PX + 10}" y="38">rsp = 0x7fffffff${st.rsp.toString(16)}  ${al ? "(16 B aligned)" : "(8 B off)"}</text>` +
+    `<text class="mono" x="${PX + 10}" y="54">rbp = 0x7fffffff${st.rbp.toString(16)}</text>`;
+  const L = CS_LIST[st.fn], hi = new Set(st.hi);
+  s += `<text class="hd" x="${PX}" y="88">${st.fn}${st.fn === "main" ? "" : " (selected lines)"}</text>`;
+  L.forEach(([a, t], i) => {
+    const y = 96 + i * 16;
+    if (hi.has(a)) s += `<rect class="hl" x="${PX - 2}" y="${y}" width="246" height="15" rx="2"/>`;
+    s += `<text class="mono" x="${PX + 2}" y="${y + 11.5}" style="${hi.has(a) ? "font-weight:700" : "fill:var(--muted)"}">${a.toString(16)}  ${t}</text>`;
+  });
+  return `<g class="stk">${s}</g>`;
+}
+
 const ANIMS = {
+  "call-stack": {
+    kind: "steps",
+    title: "Walk-Through: Building P's and Q's Frames",
+    intro: "Real GCC 15.2 instructions and values, from main's call P to Q's return. Pink outlines mark the slots each step writes, and faded slots are below rsp.",
+    height: 480,
+    frames: CS_STEPS.map((f, i) => ({ label: f.label, cap: f.cap, svg: () => csFrame(i) }))
+  },
   "grid-to-lanes": {
     kind: "steps",
     title: "Walk-Through: A Launch Lands on an H100",

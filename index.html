@@ -21,6 +21,11 @@
   --accent-red: #E3699A; --accent-green: #5FD3C8;
   --ex-bg: #2A1424; --ex-rule: rgba(227, 105, 154, .35);
   --grid-a: #5C2440; --grid-a-line: #F4A9BF; --grid-b: #173F5A; --grid-b-line: #6FA8DC;
+  /* Stack frame slots (c-stack): fill, then outline. */
+  --stk-ret: #5C2440; --stk-ret-line: #F4A9BF; --stk-rbp: #173F5A; --stk-rbp-line: #6FA8DC;
+  --stk-callee: #33295A; --stk-callee-line: #B9A6F2; --stk-canary: #4A3A12; --stk-canary-line: #F2C66D;
+  --stk-local: #123642; --stk-local-line: #9DBAC2; --stk-spill: #0F4038; --stk-spill-line: #5FD3C8;
+  --stk-arg: #4A2A1A; --stk-arg-line: #F0A673;
   --n-aqua: #3FB8C4; --n-blue: #6FA8DC; --n-glow-aqua: rgba(63, 184, 196, .10); --n-glow-pink: rgba(227, 105, 154, .09);
   --sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --serif: "Literata", Georgia, "Times New Roman", serif;
@@ -39,6 +44,10 @@
   --accent-red: #C23A55; --accent-green: #3B7556; color-scheme: light;
   --ex-bg: #FFF1F4; --ex-rule: #F6CBD6;
   --grid-a: #FFDFE3; --grid-a-line: #B03F7C; --grid-b: #E4E1F7; --grid-b-line: #7E55A0;
+  --stk-ret: #FFDFE3; --stk-ret-line: #B03F7C; --stk-rbp: #D2E9F9; --stk-rbp-line: #2F6FA3;
+  --stk-callee: #DFDDFB; --stk-callee-line: #6A4FB0; --stk-canary: #F4F2DF; --stk-canary-line: #8A6D12;
+  --stk-local: #F6F3F8; --stk-local-line: #6B6964; --stk-spill: #EDF3EC; --stk-spill-line: #3B7556;
+  --stk-arg: #FBE8E3; --stk-arg-line: #B0573A;
   --p-blush: #FFDFE3; --p-heart: #FF6A7E; --p-lav: #DFDDFB; --p-lilac: #E7E7F7; --p-sky: #D2E9F9;
   --p-ice: #E6F5FF; --p-aqua: #DFF8FA; --p-sage: #EDF3EC; --p-mint: #A5D6A7; --p-peach: #FBE8E3;
   --p-cream: #F4F2DF; --p-orchid: #D1B7EC;
@@ -480,6 +489,39 @@ textarea.todo-text { display: block; resize: none; overflow: hidden; line-height
 .bfkey i { font-style: normal; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }
 
 /* Clickable diagrams */
+/* Stack frame map and walk-through (c-stack). */
+.stk { display: block; width: 100%; min-width: 600px; max-width: 760px; height: auto; font-family: var(--sans); }
+.stk text { fill: var(--ink); font-size: 12px; }
+.stk .mono, .stk .val, .stk .addr { font-family: var(--mono); font-size: 10.5px; }
+.stk .val { fill: var(--muted); text-anchor: end; }
+.stk .addr { text-anchor: end; fill: var(--muted); }
+.stk .addr.al { fill: var(--trace); font-weight: 700; }
+.stk .note { fill: var(--muted); font-size: 11px; }
+.stk .ptr { font-size: 11.5px; font-weight: 600; }
+.stk .hd { font-size: 12.5px; font-weight: 700; fill: var(--trace); }
+.stk .bnd { stroke: var(--trace); stroke-width: 1; stroke-dasharray: 4 3; opacity: .7; }
+.stk .brace { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.stk .chain { fill: none; stroke: var(--stk-rbp-line); stroke-width: 1.6; }
+.stk .panel { fill: var(--surface); stroke: var(--rule); stroke-width: 1.2; }
+.stk .hl { fill: var(--trace-soft); }
+.stk a { cursor: pointer; }
+.stk a text { pointer-events: none; }
+.stk a:hover .c, .stk a:focus .c { stroke-width: 2.6; }
+.stk a:hover .hd, .stk a:hover .ptr { text-decoration: underline; }
+.stk .c { stroke-width: 1.2; }
+.stk .k-ret { fill: var(--stk-ret); stroke: var(--stk-ret-line); }
+.stk .k-rbp { fill: var(--stk-rbp); stroke: var(--stk-rbp-line); }
+.stk .k-callee { fill: var(--stk-callee); stroke: var(--stk-callee-line); }
+.stk .k-canary { fill: var(--stk-canary); stroke: var(--stk-canary-line); }
+.stk .k-local { fill: var(--stk-local); stroke: var(--stk-local-line); }
+.stk .k-spill { fill: var(--stk-spill); stroke: var(--stk-spill-line); }
+.stk .k-arg { fill: var(--stk-arg); stroke: var(--stk-arg-line); }
+.stk .k-pad { fill: transparent; stroke: var(--muted); stroke-dasharray: 3 3; }
+.stk .k-older { fill: var(--paper); stroke: var(--rule); }
+.stk .k-red { fill: var(--pad-soft); stroke: var(--pad); stroke-dasharray: 6 4; }
+.stk .k-free { fill: transparent; stroke: var(--rule); }
+.stk .dead { opacity: .38; }
+.stk .chg .c { stroke: var(--trace); stroke-width: 2.6; }
 .fp-fig { margin: 0 0 28px; }
 .fp-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .fp { display: block; width: 100%; min-width: 680px; height: auto; font-family: var(--sans); }
@@ -787,7 +829,7 @@ window.MathJax = {
 <script src="sections/stalls-bottlenecks.js?v=d818ad9e"></script>
 <script src="sections/profiling-with-perf.js?v=3e6f882c"></script>
 <script src="sections/real-processors.js?v=bdcf0376"></script>
-<script src="sections/c-language.js?v=d4394a91"></script>
+<script src="sections/c-language.js?v=82ccd4ac"></script>
 <script src="sections/avx-simd.js?v=7513aa38"></script>
 <script src="sections/cpp-under-hood.js?v=4f952471"></script>
 <script src="sections/cpp-stl.js?v=2a454803"></script>
@@ -804,7 +846,7 @@ window.MathJax = {
 <script src="sections/processes-and-threads.js?v=7d16a4fd"></script>
 <script src="sections/os-memory-management.js?v=e358c1fa"></script>
 <script src="sections/files-and-io.js?v=341930b1"></script>
-<script src="sections/compilers.js?v=07f996ed"></script>
+<script src="sections/compilers.js?v=3f988f86"></script>
 <script src="sections/software-stack.js?v=9717919b"></script>
 <script src="sections/fabrication.js?v=307722ab"></script>
 <script src="sections/circuits.js?v=4ee1a398"></script>
@@ -830,7 +872,7 @@ window.MathJax = {
 <script src="js/glossary.js?v=59556a6a"></script>
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
-<script src="js/visual.js?v=8997322b"></script>
+<script src="js/visual.js?v=ccc8e0b6"></script>
 <script src="js/theme.js?v=1763bf15"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=95320a22"></script>

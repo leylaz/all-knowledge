@@ -668,6 +668,7 @@ for (i = 0; i &lt; n; i += 8) {
 <tr><td>[rbp-8]</td><td>The caller's rbx</td></tr>
 <tr><td>[rbp-32] to [rbp-9]</td><td>Locals and spill slots, with rsp pointing at rbp-32</td></tr>
 </table></div>
+<p>For two real frames with every slot labeled, and a step-by-step build of them, see <a href="#/c-stack/map">The Call Stack and Stack Frames</a>.</p>
 <p>The rules the prologue follows:</p>
 <ul>
 <li><strong>Who saves what:</strong> on System V x86-64, rbx, rbp, and r12 to r15 are callee-saved. Everything else (rax, rcx, rdx, rsi, rdi, r8 to r11, and all vector registers) is caller-saved. RISC-V's callee-saved set is s0 to s11.</li>
