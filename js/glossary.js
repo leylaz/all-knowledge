@@ -54,6 +54,8 @@ const GLOSSARY = {
   "trap frame": { def: "The user thread's registers, PC, and status, saved on the kernel stack at every kernel entry (struct pt_regs on Linux).", page: "exceptions/trap-frame" },
   "context switch": { def: "The kernel moving a core from one thread to another: it saves the old thread's kernel context and switches stacks, and for a different process, the page-table root too.", page: "context-switch" },
   "virtual runtime": { def: "A thread's running time scaled by 1,024 / its weight. The fair scheduler keeps every runnable thread's virtual runtime growing at the same rate.", page: "context-switch/scheduler" },
+  "data race": { def: "Two accesses to the same location from different threads, at least one a write and not both atomic, with neither happening before the other. Undefined behavior in C and C++.", page: "sync/why" },
+  "happens-before": { def: "The order the C11 memory model guarantees between two accesses: program order within a thread, plus edges from a release to the acquire that reads it, such as an unlock to the next lock.", page: "sync/mutex" },
   "spinlock": { def: "A lock whose waiters loop until it is free instead of sleeping. Cheap for short waits, wasteful for long ones.", page: "sync/spinlocks" },
   "compare-and-swap": { def: "An atomic instruction that writes a new value only if the location still holds an expected value, and reports what it found. Enough to build any lock and any lock-free structure (x86 lock cmpxchg, Arm CAS).", page: "sync/cas" },
   "test-and-set": { def: "An atomic instruction that sets a word to 1 and returns its old value, today an exchange of 1. A thread that gets 0 back has taken the lock.", page: "sync/spinlocks" },

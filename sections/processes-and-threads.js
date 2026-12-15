@@ -315,7 +315,8 @@ section({
   region: "task",
   title: "Locks and Synchronization",
   sections: [
-    { id: "why", label: "Why Threads Need Locks" },
+    { id: "why", label: "Data Races and Why Threads Need Locks" },
+    { id: "mutex", label: "What a Mutex Guarantees" },
     { id: "loads-stores", label: "A Lock from Loads and Stores" },
     { id: "fences", label: "What a Fence Does" },
     { id: "exchange", label: "Atomic Exchange" },
@@ -325,21 +326,59 @@ section({
     { id: "spinlocks", label: "Spinlocks and Coherence Traffic" },
     { id: "kernel-spinlocks", label: "Spinlocks in the Kernel" },
     { id: "futex", label: "Sleeping Locks and the Futex" },
+    { id: "mutex-atomics", label: "The Atomic Calls in the Mutex" },
+    { id: "futex-kernel", label: "Inside the Futex System Call" },
+    { id: "pthread-mutex", label: "From pthread_mutex_lock to the Futex" },
     { id: "read-mostly", label: "Read-Mostly Data: Seqlocks and RCU" },
     { id: "deadlock", label: "Deadlock" },
     { id: "inversion", label: "Priority Inversion" },
     { id: "perf", label: "Performance Trade-Offs" }
   ],
   body: `
-<p>Threads that share memory need a way to take turns on shared data. This page builds locks up from the hardware's atomic instructions: spinlocks and the coherence traffic they cause, how the kernel uses them, how user-space mutexes sleep through the futex system call, how read-mostly data avoids locks almost entirely, and the two classic ways locking goes wrong, deadlock and priority inversion. <a href="#/context-switch">Context Switching</a> covers what blocking costs, and <a href="#/c11-ordering">C11 Memory Ordering</a> covers the ordering rules that every lock below relies on, and <a href="#/c11-atomics">The C11 Atomics API</a> lists every atomic function the code here calls, with its arguments and legal memory orders. Main sources: Hennessy &amp; Patterson, Section 5.5, Herlihy and Shavit's <em>The Art of Multiprocessor Programming</em> (chapter 7), Mellor-Crummey and Scott's MCS lock paper, Ulrich Drepper's "Futexes Are Tricky," and Paul McKenney's <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em></p>
+<p>Threads that share memory need a way to take turns on shared data. This page starts with what goes wrong without a lock (data races) and what a mutex promises in return (mutual exclusion and a happens-before edge), then builds locks up from the hardware's atomic instructions: spinlocks and the coherence traffic they cause, how the kernel uses them, how user-space mutexes sleep through the futex system call, how read-mostly data avoids locks almost entirely, and the two classic ways locking goes wrong, deadlock and priority inversion. <a href="#/context-switch">Context Switching</a> covers what blocking costs, and <a href="#/c11-ordering">C11 Memory Ordering</a> covers the ordering rules that every lock below relies on, and <a href="#/c11-atomics">The C11 Atomics API</a> lists every atomic function the code here calls, with its arguments and legal memory orders. Main sources: Hennessy &amp; Patterson, Section 5.5, Herlihy and Shavit's <em>The Art of Multiprocessor Programming</em> (chapter 7), Mellor-Crummey and Scott's MCS lock paper, Ulrich Drepper's "Futexes Are Tricky," and Paul McKenney's <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em></p>
 
-<h3 id="sec-why">Why Threads Need Locks</h3>
-<p><code>counter++</code> on shared memory is three operations: a load, an add, and a store. If two threads both load 7, both store 8, and one increment is lost. Any sequence of operations that must appear indivisible to other threads is a <strong>critical section</strong>, and a lock guarantees that at most one thread is inside it at a time. A correct lock needs three properties:</p>
+<h3 id="sec-why">Data Races and Why Threads Need Locks</h3>
+<p><code>counter++</code> on shared memory is three operations: a load, an add, and a store. If two threads both load 7, both store 8, and one increment is lost. Two separate things go wrong in shared-memory code:</p>
+<ul>
+<li><strong>Atomicity:</strong> one thread's load, add, and store can interleave with another thread's, as in the lost increment.</li>
+<li><strong>Visibility and ordering:</strong> even with no interleaving, a thread can see another thread's writes late, or in a different order than they were written. The compiler keeps values in registers and reorders accesses, and the core holds retired stores in its store buffer before other cores can see them (the litmus tests on <a href="#/consistency/litmus">Memory Consistency Models in Hardware</a> show the outcomes).</li>
+</ul>
+<p>C11 turns the second problem into a rule. Two accesses <strong>conflict</strong> if they touch the same memory location and at least one of them writes. A program has a <strong>data race</strong> if two conflicting accesses in different threads are not both atomic and neither <em>happens before</em> the other (C17, section 5.1.2.4). A data race is undefined behavior, not just a wrong value. The compiler may assume that no other thread changes a non-atomic variable between synchronization points, so it is allowed to read the variable once and keep it in a register:</p>
+<pre><code>int done;                     /* plain int, set to 1 by another thread */
+
+while (!done)                 /* GCC -O2 loads done once, before the loop ... */
+    ;                         /* ... and then spins forever on that copy */</code></pre>
+<p><code>volatile</code> forces a load on every iteration but gives neither atomicity nor ordering, so it doesn't remove the race. An atomic variable (<code>atomic_int done</code>) does, but only for one access at a time. Any sequence of operations that must appear indivisible to other threads is a <strong>critical section</strong>, and a lock guarantees that at most one thread is inside it at a time. A correct lock needs three properties:</p>
 <ul>
 <li><strong>Mutual exclusion:</strong> at most one thread holds the lock.</li>
 <li><strong>Progress:</strong> if the lock is free and threads want it, one of them gets it.</li>
 <li><strong>Bounded waiting (fairness):</strong> a waiting thread is not passed over forever.</li>
 </ul>
+
+<h3 id="sec-mutex">What a Mutex Guarantees</h3>
+<p>A mutex (<code>pthread_mutex_t</code>, or C11's <code>mtx_t</code>) fixes both problems above with two guarantees. The second is the one people forget:</p>
+<ol>
+<li><strong>Mutual exclusion:</strong> at most one thread is between <code>lock</code> and <code>unlock</code> at a time, so two critical sections on the same mutex never interleave.</li>
+<li><strong>A happens-before edge:</strong> an unlock <em>synchronizes-with</em> the lock that next acquires the same mutex (C17, section 7.26.4, and POSIX's "Memory Synchronization" rules). Everything the previous owner did before its unlock happens before everything the next owner does after its lock. So the next owner sees every write the previous owner made, including writes to plain, non-atomic variables, and those accesses are not a data race.</li>
+</ol>
+<pre><code>pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+struct quote { int bid, ask; } q;           /* plain struct, guarded by m */
+
+/* thread 0 */                    /* thread 1 */
+pthread_mutex_lock(&amp;m);           pthread_mutex_lock(&amp;m);
+q.bid = 101;                      b = q.bid;
+q.ask = 102;                      a = q.ask;
+pthread_mutex_unlock(&amp;m);         pthread_mutex_unlock(&amp;m);</code></pre>
+<p>Whichever thread takes the lock first, thread 1 reads either the old pair or the new pair, never a mix. If thread 0 goes first, the edge runs from its unlock to thread 1's lock, so both of its stores are visible to thread 1's loads, even on a machine that reorders stores.</p>
+<p><strong>A mutex is also a memory barrier.</strong> In C11 terms, <code>lock</code> is an <em>acquire</em> operation and <code>unlock</code> a <em>release</em> (the pairing is on <a href="#/c11-ordering/synchronizes">C11 Memory Ordering</a>). The implementation makes that true with the orders on its atomic instructions, shown in <a href="#/sync/mutex-atomics">The Atomic Calls in the Mutex</a>. Each half is a one-way barrier, which binds the compiler and the hardware alike:</p>
+<ul>
+<li><strong><code>lock</code> (acquire):</strong> no load or store after <code>lock</code> may be moved before it. Otherwise a read of the guarded data could happen before the thread owns the lock.</li>
+<li><strong><code>unlock</code> (release):</strong> no load or store before <code>unlock</code> may be moved after it. Otherwise a write could become visible after the next owner has already read.</li>
+<li><strong>Accesses may move in, never out:</strong> an access before <code>lock</code> may sink into the critical section, and one after <code>unlock</code> may rise into it (the "roach motel" rule), since that only lengthens the critical section.</li>
+<li><strong>Not a full fence:</strong> because of the previous rule, a store before <code>lock</code> and a load after <code>unlock</code> can both move inside and then pass each other, so <code>lock</code> followed by <code>unlock</code> is weaker than a <code>seq_cst</code> fence in the language. The hardware is often stronger. On x86, glibc's lock is a <code>lock cmpxchg</code> and its unlock an <code>xchg</code>, and both are full fences. On Arm64 with LSE they are <code>casa</code> and <code>swpl</code>, which order one direction each. What a fence does in the core is in <a href="#/sync/fences">What a Fence Does</a>.</li>
+</ul>
+<p>A memory barrier orders one thread's accesses. It is not a <em>thread</em> barrier, which makes a group of threads wait for each other (<code>pthread_barrier_wait</code>, see <a href="#/barrier">Sense-Reversing Barriers</a>).</p>
+
 <h3 id="sec-loads-stores">A Lock from Loads and Stores</h3>
 <p>In principle a lock needs no special instruction. <strong>Peterson's algorithm</strong> (1981) gives two threads mutual exclusion with three shared variables, each of which is only ever loaded or stored:</p>
 <pre><code>atomic_int flag[2];   /* flag[i] == 1: thread i wants in */
@@ -517,7 +556,7 @@ void tas_lock(atomic_flag *l) {
 void tas_unlock(atomic_flag *l) {
     atomic_flag_clear_explicit(l, memory_order_release);
 }</code></pre>
-<p>GCC compiles the test-and-set to <code>mov eax, 1</code> and <code>xchg al, [lk]</code>, and the clear to a plain byte store. The acquire keeps the critical section's accesses from moving above the lock, and the release keeps them from moving below the unlock.</p>
+<p>GCC compiles the test-and-set to <code>mov eax, 1</code> and <code>xchg al, [lk]</code>, and the clear to a plain byte store. The acquire and the release are the lock's two one-way barriers from <a href="#/sync/mutex">What a Mutex Guarantees</a>.</p>
 <p>Each exchange is a write, so each one takes the line in the modified state and invalidates every other copy, even when it writes the 1 that was already there (see <a href="#/sync/locked-rmw">Inside a Locked Instruction</a>). With several waiters, the lock's line moves from core to core on every iteration, and the holder's release has to win the line back from them. <strong>Test-and-test-and-set</strong> fixes the steady state by spinning on a plain load:</p>
 <pre><code>void lock(atomic_int *l) {
     for (;;) {
@@ -584,30 +623,100 @@ void mcs_unlock(struct mcs_node *_Atomic *tail, struct mcs_node *me) {
 <h3 id="sec-futex">Sleeping Locks and the Futex</h3>
 <p>Spinning wastes the waiter's core, which is fine for waits shorter than a context switch and wasteful for anything longer. A <strong>sleeping lock</strong> (mutex) blocks the waiter instead, but asking the kernel on every lock and unlock would cost a system call even when no one else wants the lock, which is almost always. The <strong>futex</strong> ("fast user-space mutex," Linux 2.6) splits the work: the lock word lives in user memory and the uncontended path is a single atomic instruction, and the kernel is involved only when a thread must sleep or wake one. It offers two basic operations on a 32-bit word:</p>
 <ul>
-<li><strong><code>FUTEX_WAIT(addr, val)</code>:</strong> sleep, but only if <code>*addr</code> still equals <code>val</code>. The kernel re-reads the word under the lock of the hash bucket that the address maps to, so a waker that changes the word and then calls <code>FUTEX_WAKE</code> cannot slip in between the check and the sleep. Without that check, the unlock could happen just before the waiter went to sleep, and the waiter would sleep forever (a <strong>lost wakeup</strong>).</li>
+<li><strong><code>FUTEX_WAIT(addr, val)</code>:</strong> sleep, but only if <code>*addr</code> still equals <code>val</code>. The kernel does the check and the sleep atomically with respect to a wake, which is what prevents a <strong>lost wakeup</strong> (see <a href="#/sync/futex-kernel">Inside the Futex System Call</a>).</li>
 <li><strong><code>FUTEX_WAKE(addr, n)</code>:</strong> wake up to <code>n</code> threads sleeping on <code>addr</code>.</li>
 </ul>
-<p>Drepper's mutex encodes three states in the word: 0 for unlocked, 1 for locked with no waiters, and 2 for locked with possible waiters. Only state 2 makes the unlock call into the kernel:</p>
-<pre><code>void mutex_lock(atomic_int *m) {
+<p>Drepper's mutex encodes three states in the word: 0 for unlocked, 1 for locked with no waiters, and 2 for locked with possible waiters. Only state 2 makes the unlock call into the kernel. glibc has no wrapper for the futex system call, so the two helpers call it through <code>syscall</code>:</p>
+<pre><code>#include &lt;stdatomic.h&gt;
+#include &lt;linux/futex.h&gt;       /* FUTEX_WAIT_PRIVATE, FUTEX_WAKE_PRIVATE */
+#include &lt;sys/syscall.h&gt;       /* SYS_futex */
+#include &lt;unistd.h&gt;            /* syscall */
+
+static void futex_wait(atomic_int *m, int val) {   /* sleep if *m == val */
+    syscall(SYS_futex, m, FUTEX_WAIT_PRIVATE, val, NULL, NULL, 0);
+}
+
+static void futex_wake(atomic_int *m, int n) {     /* wake up to n sleepers */
+    syscall(SYS_futex, m, FUTEX_WAKE_PRIVATE, n, NULL, NULL, 0);
+}
+
+void mutex_lock(atomic_int *m) {
     int c = 0;
-    if (atomic_compare_exchange_strong(m, &amp;c, 1))
+    if (atomic_compare_exchange_strong_explicit(m, &amp;c, 1,
+            memory_order_acquire, memory_order_relaxed))
         return;                           /* fast path: 0 -&gt; 1, no system call */
     if (c != 2)
-        c = atomic_exchange(m, 2);        /* announce a waiter */
+        c = atomic_exchange_explicit(m, 2, memory_order_acquire);  /* announce a waiter */
     while (c != 0) {
         futex_wait(m, 2);                 /* sleep while the word is still 2 */
-        c = atomic_exchange(m, 2);
+        c = atomic_exchange_explicit(m, 2, memory_order_acquire);
     }
 }
 
 void mutex_unlock(atomic_int *m) {
-    if (atomic_fetch_sub(m, 1) != 1) {    /* it was 2: someone may be asleep */
-        atomic_store(m, 0);
+    if (atomic_fetch_sub_explicit(m, 1, memory_order_release) != 1) {
+        /* it was 2: someone may be asleep */
+        atomic_store_explicit(m, 0, memory_order_release);
         futex_wake(m, 1);
     }
 }</code></pre>
-<p>A thread that wakes sets the word back to 2, not 1, because it cannot know whether others are still asleep. The cost is an occasional wake call with no one to wake. glibc's <code>pthread_mutex_t</code>, condition variables, semaphores, and <code>pthread_join</code> are all built on futexes. The kernel keys a private futex (the default for process-local locks) by address space and virtual address, and a shared one by the backing page and offset, so two processes can share a lock in a <code>MAP_SHARED</code> region. Windows offers the same split through <code>WaitOnAddress</code> and <code>WakeByAddressSingle</code>, which its slim reader-writer locks use.</p>
+<p>A thread that wakes sets the word back to 2, not 1, because it cannot know whether others are still asleep. The cost is an occasional wake call with no one to wake. Two states would not be enough: with only 0 and 1, <code>unlock</code> could not tell whether anyone sleeps, and it would have to call <code>FUTEX_WAKE</code> on every unlock, which is the system call the futex exists to avoid. Windows offers the same split through <code>WaitOnAddress</code> and <code>WakeByAddressSingle</code>, which its slim reader-writer locks use.</p>
 <p>Most mutexes also spin briefly before sleeping. The kernel's own <code>mutex</code> spins as long as the owner is running on another CPU, since the owner is then likely to release soon, and sleeps as soon as the owner is not running. glibc offers the same idea as <code>PTHREAD_MUTEX_ADAPTIVE_NP</code>.</p>
+
+<h3 id="sec-mutex-atomics">The Atomic Calls in the Mutex</h3>
+<p>Every line of the mutex above that touches the word is a C11 atomic call. Their full signatures and the orders each accepts are on <a href="#/c11-atomics">The C11 Atomics API</a>. Here is what each call does in this mutex and why it has the arguments it has.</p>
+<ul>
+<li><strong><code>atomic_int</code></strong> is <code>_Atomic int</code>: an <code>int</code> (4 bytes, 4-byte aligned on x86-64 and Arm64) whose every access is an atomic operation. Plain <code>int</code> would make the threads' concurrent accesses a data race. Its representation is a plain 32-bit integer and it is lock-free (<code>ATOMIC_INT_LOCK_FREE</code> is 2), which is why the kernel can read the same word as a <code>u32</code> when <code>futex_wait</code> passes its address.</li>
+<li><strong><code>atomic_compare_exchange_strong_explicit(m, &amp;c, 1, memory_order_acquire, memory_order_relaxed)</code></strong> is the compare-and-swap from <a href="#/sync/cas">Compare-and-Swap</a>. The arguments, in order:
+<ol>
+<li><code>m</code>: the object to update.</li>
+<li><code>&amp;c</code>: the expected value, 0 here (unlocked). It is a pointer because it is in-out: on failure the call writes the word's current value into <code>c</code>, so the next line already knows whether the word was 1 or 2 without loading it again.</li>
+<li><code>1</code>: the desired value, stored only if the word still equals <code>c</code>.</li>
+<li><code>memory_order_acquire</code>: the success order. Taking the lock is the acquire half of the happens-before edge.</li>
+<li><code>memory_order_relaxed</code>: the failure order. A failed CAS stores nothing and takes no lock, so it needs no ordering. The lock is taken later by an acquire exchange.</li>
+</ol>
+It returns true if it stored. It uses the strong form because it is a single attempt, not a loop. A weak CAS could fail spuriously on an LL/SC machine with the word still 0, and the thread would then take the slow path, exchange in 2, get 0 back, and own the lock with the word at 2. That is still correct, but its unlock would make a <code>FUTEX_WAKE</code> call for nobody. On x86 it compiles to <code>lock cmpxchg</code>, on Arm64 with LSE to <code>casa</code>.</li>
+<li><strong><code>atomic_exchange_explicit(m, 2, memory_order_acquire)</code></strong> stores 2 unconditionally and returns the old value. One instruction both announces "there is a waiter" and tries to take the lock: if the old value was 0, the lock was free and this thread now owns it, which is why the order is acquire. An unconditional store is what the slow path wants, so there is no need for a CAS loop. It compiles to <code>xchg</code>, or <code>swpa</code> with LSE.</li>
+<li><strong><code>atomic_fetch_sub_explicit(m, 1, memory_order_release)</code></strong> subtracts 1 and returns the value <em>before</em> the subtraction. A result of 1 means the word was "locked, no waiters" and is now 0, so the unlock is done with no system call. A result of 2 means there may be sleepers, and the word is left at 1 for a moment, still locked. It is a release because on the fast path it is the store that frees the lock. It compiles to <code>lock xadd</code> (or <code>lock sub</code> when the result is unused), or <code>ldaddl</code> with LSE.</li>
+<li><strong><code>atomic_store_explicit(m, 0, memory_order_release)</code></strong> frees the lock on the slow path. It must be a release too: the next owner gets the lock by reading this 0, and the release is what makes the critical section's writes visible to it. A relaxed store here would break the edge, because a release sequence continues only through read-modify-writes, so the earlier <code>fetch_sub</code>'s release doesn't carry over to a plain store. On x86 it is a plain <code>mov</code>, on Arm64 <code>stlr</code>.</li>
+</ul>
+<p>The pattern is the general one: the operation that takes the lock is an acquire, the one that frees it is a release, and the attempts that take or free nothing are relaxed. That is the whole implementation of the barrier described in <a href="#/sync/mutex">What a Mutex Guarantees</a>.</p>
+
+<h3 id="sec-futex-kernel">Inside the Futex System Call</h3>
+<p>The system call is <code>long syscall(SYS_futex, uint32_t *uaddr, int futex_op, uint32_t val, const struct timespec *timeout, uint32_t *uaddr2, uint32_t val3)</code>. Only the first four arguments matter for wait and wake:</p>
+<ul>
+<li><strong><code>uaddr</code>:</strong> the address of the 32-bit word, which must be 4-byte aligned.</li>
+<li><strong><code>futex_op</code>:</strong> the operation, such as <code>FUTEX_WAIT</code> or <code>FUTEX_WAKE</code>. The <code>_PRIVATE</code> forms add <code>FUTEX_PRIVATE_FLAG</code>, which promises the word is not shared with another process, so the kernel can key it by address space and virtual address without looking up the backing page.</li>
+<li><strong><code>val</code>:</strong> for a wait, the value the word must still hold for the thread to sleep. For a wake, the most threads to wake.</li>
+<li><strong><code>timeout</code>:</strong> for a wait, a relative timeout, or <code>NULL</code> to wait forever. <code>pthread_mutex_timedlock</code> uses it.</li>
+</ul>
+<p><code>FUTEX_WAIT</code> runs these steps in the kernel:</p>
+<ol>
+<li><strong>Find the bucket:</strong> hash the futex key (address space and virtual address for a private futex, or backing page and offset for a shared one, which is how two processes share a lock in a <code>MAP_SHARED</code> region) into a global table of hash buckets. Each bucket holds a spinlock and a priority-sorted list of waiters.</li>
+<li><strong>Lock the bucket</strong> and read <code>*uaddr</code> from user memory.</li>
+<li><strong>Re-check the value:</strong> if the word no longer equals <code>val</code>, unlock the bucket and return <code>EAGAIN</code> at once. The mutex then simply loops and exchanges again.</li>
+<li><strong>Enqueue and sleep:</strong> otherwise, mark the thread as sleeping (interruptible), add it to the bucket's list, unlock the bucket, and call <code>schedule()</code>, which switches to another thread.</li>
+<li><strong>Return:</strong> 0 after a wake, <code>ETIMEDOUT</code> if the timeout expired, or <code>EINTR</code> if a signal arrived. Callers treat all three the same way and re-check the word, since a wake only says "try again."</li>
+</ol>
+<p>Step 3 is the whole trick. The check and the enqueue happen under the bucket lock, and <code>FUTEX_WAKE</code> takes the same lock, so a wake can't fall between "I saw 2" and "I am on the list." Without it, the owner could unlock and wake nobody just before the waiter went to sleep, and the waiter would never wake (the lost wakeup).</p>
+<p><code>FUTEX_WAKE</code> hashes to the same bucket, first checks a per-bucket waiter count without taking the lock (no waiters means return 0 at once), then locks the bucket, removes up to <code>val</code> waiters whose key matches, makes them runnable, and returns how many it woke. A woken thread is not handed the lock. It returns to user space and competes for the word with <code>exchange(2)</code> like anyone else, which is why a running thread can barge in ahead of it.</p>
+<p>The costs follow from those steps. The fast path makes no system call at all. A wait or wake costs a kernel entry and exit plus the bucket lock, and a thread that actually sleeps adds two context switches, a few microseconds in all with cold caches afterward (see <a href="#/context-switch">Context Switching</a>).</p>
+
+<h3 id="sec-pthread-mutex">From pthread_mutex_lock to the Futex</h3>
+<p>On Linux, C11's <code>mtx_t</code> and C++'s <code>std::mutex</code> (in libstdc++ and libc++) both wrap glibc's <code>pthread_mutex_t</code>, and a default <code>pthread_mutex_t</code> is the three-state futex mutex above with small changes:</p>
+<ul>
+<li><strong>Lock:</strong> <code>lll_lock</code> tries the same acquire CAS from 0 to 1. On failure, <code>__lll_lock_wait</code> exchanges in 2 with acquire, and while the old value is not 0, calls <code>FUTEX_WAIT</code> with 2.</li>
+<li><strong>Unlock:</strong> <code>lll_unlock</code> exchanges in 0 with release and calls <code>FUTEX_WAKE</code> for one thread if the old value was 2. One exchange replaces Drepper's <code>fetch_sub</code> and store, so the word goes straight to 0.</li>
+<li><strong>Owner and count:</strong> the <code>pthread_mutex_t</code> also records the owner's thread ID and a recursion count, which the default type doesn't use for locking but the other types do.</li>
+</ul>
+<p>The mutex type, set with <code>pthread_mutexattr_settype</code>, decides what misuse does:</p>
+<ul>
+<li><strong><code>PTHREAD_MUTEX_NORMAL</code> and the default:</strong> relocking a mutex the thread already holds deadlocks it on itself, and unlocking a mutex another thread holds is undefined behavior.</li>
+<li><strong><code>PTHREAD_MUTEX_ERRORCHECK</code>:</strong> checks the owner and returns <code>EDEADLK</code> on a relock and <code>EPERM</code> on an unlock by a non-owner.</li>
+<li><strong><code>PTHREAD_MUTEX_RECURSIVE</code>:</strong> lets the owner lock again and counts, releasing on the matching last unlock. Needing it usually means a function takes a lock its caller already holds.</li>
+<li><strong>Robust and priority-inheritance mutexes</strong> (<code>PTHREAD_MUTEX_ROBUST</code>, <code>PTHREAD_PRIO_INHERIT</code>) store the owner's thread ID in the futex word itself, so the kernel can tell when an owner dies or must be boosted (see <a href="#/sync/inversion">Priority Inversion</a>).</li>
+</ul>
+<p>The same futex word also implements condition variables, semaphores, <code>pthread_join</code>, and <code>pthread_once</code>.</p>
 
 <details class="ex"><summary>Worked example: what a handoff costs</summary>
 <p><strong>Question.</strong> 32 threads, each on its own core, loop forever doing 10 µs of private work and then a 400 ns critical section under one lock. Assume:</p>
@@ -686,10 +795,11 @@ lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
 <li><strong>Contended locks cost line transfers.</strong> Once threads compete, the instruction hardly matters and the time goes to moving the lock's line: tens of nanoseconds between cores of one socket and 100 to 200 ns across sockets. The data protected by the lock moves too, since each new owner misses on whatever the previous owner wrote. Keep read-mostly fields off the lock's line (see <a href="#/false-sharing">False Sharing and Cache-Line Isolation</a>).</li>
 <li><strong>Spin or sleep.</strong> Spinning wastes the waiter's core but hands off in nanoseconds, while sleeping frees the core but adds microseconds to every handoff. Spinning for as long as a block-and-wake would cost, then sleeping, never costs more than twice the best choice made in hindsight (Karlin, Li, Manasse, and Owicki, 1991). Adaptive mutexes apply a version of this rule.</li>
 <li><strong>Fair locks can be slow locks.</strong> FIFO handoff to a sleeping waiter turns every handoff into a wakeup (see the worked example), and ticket locks lose throughput badly when the holder's vCPU or thread is descheduled, since every later ticket must wait for it. Barging trades fairness for throughput.</li>
+<li><strong>Latency-critical paths avoid sleeping locks.</strong> A futex sleep adds microseconds of jitter and hands the scheduler a say in when the waiter runs again, which ruins the tail latency of something like an order path in a trading system. Such code pins its threads to dedicated cores, spins instead of sleeping, shards state so threads rarely share a lock, and passes data through lock-free single-producer, single-consumer queues. Mutexes stay on the cold paths.</li>
 <li><strong>Spinning inflates IPC.</strong> A spin loop retires loads and branches that hit in the L1 at a high IPC and does no work, so a contended run can show higher IPC and more instructions while finishing less. Measure multi-threaded workloads in work per second or time per operation, not IPC (Alameldeen and Wood, 2006).</li>
 <li><strong>For a simulator:</strong> syscall-emulation mode (gem5 SE) handles futex waits and wakes inside the simulator with little or none of the kernel's microseconds, so blocking looks almost free. User-level traces miss kernel lock contention altogether. If locks matter, use full-system simulation, and compare runs by completed work rather than instructions committed.</li>
 </ul>
-<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Section 5.5 (synchronization) · Herlihy and Shavit, <em>The Art of Multiprocessor Programming</em>, chapter 7 (spin locks and contention) · Peterson, "Myths About the Mutual Exclusion Problem," Information Processing Letters 1981 · Burns and Lynch, "Mutual Exclusion Using Indivisible Reads and Writes," Allerton 1980 · Gharachorloo, Gupta, and Hennessy, "Two Techniques to Enhance the Performance of Memory Consistency Models," ICPP 1991 · Herlihy, "Wait-Free Synchronization," ACM TOPLAS 1991 · Treiber, "Systems Programming: Coping with Parallelism," IBM RJ 5118, 1986 · Michael and Scott, "Simple, Fast, and Practical Non-Blocking and Blocking Concurrent Queue Algorithms," PODC 1996 · Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2 (<code>XCHG</code>, <code>CMPXCHG</code>, <code>LFENCE</code>, <code>MFENCE</code>) and Volume 3 ("Locked Atomic Operations") · Arm Architecture Reference Manual for A-profile (memory barriers) · IBM System/360 Principles of Operation (<code>TS</code>) · Anderson, "The Performance of Spin Lock Alternatives for Shared-Memory Multiprocessors," IEEE TPDS 1990 · Mellor-Crummey and Scott, "Algorithms for Scalable Synchronization on Shared-Memory Multiprocessors," ACM TOCS 1991 · Franke, Russell, and Kirkwood, "Fuss, Futexes and Furwocks," Ottawa Linux Symposium 2002 · Drepper, "Futexes Are Tricky," 2011 · McKenney, <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em> (RCU and seqlocks) · Coffman, Elphick, and Shoshani, "System Deadlocks," ACM Computing Surveys 1971 · Sha, Rajkumar, and Lehoczky, "Priority Inheritance Protocols," IEEE Transactions on Computers 1990 · Karlin, Li, Manasse, and Owicki, "Empirical Studies of Competitive Spinning for a Shared-Memory Multiprocessor," SOSP 1991 · Alameldeen and Wood, "IPC Considered Harmful for Multiprocessor Workloads," IEEE Micro 2006 · Linux kernel documentation, "Lock types and their rules" and "Runtime locking correctness validator" · Arpaci-Dusseau and Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em>, Chapters 28&ndash;32</p>`,
+<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Section 5.5 (synchronization) · Herlihy and Shavit, <em>The Art of Multiprocessor Programming</em>, chapter 7 (spin locks and contention) · Peterson, "Myths About the Mutual Exclusion Problem," Information Processing Letters 1981 · Burns and Lynch, "Mutual Exclusion Using Indivisible Reads and Writes," Allerton 1980 · Gharachorloo, Gupta, and Hennessy, "Two Techniques to Enhance the Performance of Memory Consistency Models," ICPP 1991 · Herlihy, "Wait-Free Synchronization," ACM TOPLAS 1991 · Treiber, "Systems Programming: Coping with Parallelism," IBM RJ 5118, 1986 · Michael and Scott, "Simple, Fast, and Practical Non-Blocking and Blocking Concurrent Queue Algorithms," PODC 1996 · Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2 (<code>XCHG</code>, <code>CMPXCHG</code>, <code>LFENCE</code>, <code>MFENCE</code>) and Volume 3 ("Locked Atomic Operations") · Arm Architecture Reference Manual for A-profile (memory barriers) · IBM System/360 Principles of Operation (<code>TS</code>) · Anderson, "The Performance of Spin Lock Alternatives for Shared-Memory Multiprocessors," IEEE TPDS 1990 · Mellor-Crummey and Scott, "Algorithms for Scalable Synchronization on Shared-Memory Multiprocessors," ACM TOCS 1991 · Franke, Russell, and Kirkwood, "Fuss, Futexes and Furwocks," Ottawa Linux Symposium 2002 · Drepper, "Futexes Are Tricky," 2011 · Linux man-pages, <code>futex(2)</code> and <code>pthread_mutexattr_settype(3)</code> · glibc source, <code>nptl/lowlevellock.c</code> and <code>sysdeps/nptl/lowlevellock.h</code> · ISO/IEC 9899:2018 (C17), Sections 5.1.2.4 (data races) and 7.26.4 (mutex functions) · POSIX.1-2017, Base Definitions, Section 4.12, "Memory Synchronization" · McKenney, <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em> (RCU and seqlocks) · Coffman, Elphick, and Shoshani, "System Deadlocks," ACM Computing Surveys 1971 · Sha, Rajkumar, and Lehoczky, "Priority Inheritance Protocols," IEEE Transactions on Computers 1990 · Karlin, Li, Manasse, and Owicki, "Empirical Studies of Competitive Spinning for a Shared-Memory Multiprocessor," SOSP 1991 · Alameldeen and Wood, "IPC Considered Harmful for Multiprocessor Workloads," IEEE Micro 2006 · Linux kernel documentation, "Lock types and their rules" and "Runtime locking correctness validator" · Arpaci-Dusseau and Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em>, Chapters 28&ndash;32</p>`,
   practice: {
     guided: [
       {
@@ -721,6 +831,10 @@ lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
       {
         q: `<p>A key-value server runs at 3.0 GHz with one thread per core. With 4 threads, it serves 2.0 million operations per second at an IPC of 1.1 per core. With 8 threads it serves only 1.6 million per second, yet its IPC per core rises to 1.6. Assume that with 4 threads the server's one global lock is almost never contended, and that the useful instructions per operation don't change. What fraction of the instructions at 8 threads do no useful work, and what happened? Which metric should the evaluation report instead?</p>`,
         a: `<ol><li><strong>4 threads:</strong> 4 &times; 3.0 &times; 10<sup>9</sup> &times; 1.1 = 13.2 &times; 10<sup>9</sup> instructions per second, divided by 2.0 &times; 10<sup>6</sup> operations, is <strong>6,600</strong> instructions per operation. With no contention, all of them are useful.</li><li><strong>8 threads:</strong> 8 &times; 3.0 &times; 10<sup>9</sup> &times; 1.6 = 38.4 &times; 10<sup>9</sup> instructions per second, divided by 1.6 &times; 10<sup>6</sup>, is <strong>24,000</strong> instructions per operation.</li><li>Wasted: (24,000 &minus; 6,600) / 24,000 = <strong>72.5%</strong> of the instructions.</li><li>The global lock is now contended, and waiters spin. A spin loop is a load that hits in the L1, a compare, and a branch that predicts well, so it retires at a high IPC while doing nothing, and it raises the average IPC even as throughput falls.</li><li>Report operations per second, or cycles per operation, which goes from 3.0 &times; 10<sup>9</sup> &times; 4 / 2.0 &times; 10<sup>6</sup> = 6,000 to 3.0 &times; 10<sup>9</sup> &times; 8 / 1.6 &times; 10<sup>6</sup> = 15,000 cycles of core time per operation. Alameldeen and Wood make this point for simulation studies: IPC is not a valid comparison when threads can spin. Fixes on the software side are a <code>pause</code> in the spin loop, a queue or sleeping lock, or splitting the global lock.</li></ol>`
+      },
+      {
+        q: `<p>Can a lock and unlock of a mutex stand in for a full fence? Decide whether <code>r0 = r1 = 0</code> is possible in each case below.</p><p>Given:</p><ul><li><code>atomic_int x, y</code> both start at 0, and every access to them is <code>memory_order_relaxed</code>.</li><li>Thread 0 runs <code>x = 1; lock(A); unlock(A); r0 = y;</code></li><li>Thread 1 runs <code>y = 1; lock(B); unlock(B); r1 = x;</code></li><li>Case 1: <code>A</code> and <code>B</code> are the same mutex.</li><li>Case 2: <code>A</code> and <code>B</code> are different mutexes.</li><li>The mutexes are glibc's default <code>pthread_mutex_t</code>, and the code runs on an x86-64 machine and on an Arm64 machine with LSE atomics.</li></ul>`,
+        a: `<ol><li><strong>Case 1 is impossible.</strong> One thread takes the mutex first, say thread 0. Its unlock synchronizes-with thread 1's lock, so <code>x = 1</code>, which comes before thread 0's unlock, happens before <code>r1 = x</code>, which comes after thread 1's lock. Thread 1 must read 1. If thread 1 goes first, thread 0 reads <code>y = 1</code> the same way. On any machine, one of the two loads sees 1.</li><li><strong>Case 2 is allowed by C11.</strong> Different mutexes create no edge between the threads. Within each thread, <code>x = 1</code> may sink below the acquire <code>lock</code> and <code>r0 = y</code> may rise above the release <code>unlock</code>, so the load can be performed before the store. That is the store-buffering pattern, and the language permits <code>r0 = r1 = 0</code>.</li><li><strong>On x86 it won't happen with glibc.</strong> The lock is a <code>lock cmpxchg</code> and the unlock an <code>xchg</code>, and each locked instruction drains the store buffer before the later load reads. The outcome is allowed but not produced, so code that relies on it works by accident on x86.</li><li><strong>On Arm64 it can happen.</strong> The lock is a <code>casa</code>, which only keeps later accesses below it, and the unlock a <code>swpl</code>, which only keeps earlier accesses above it. The <code>str</code> of <code>x</code> and the later <code>ldr</code> of <code>y</code> are not ordered by either, so each load can read 0 while the other core's store is still in its store buffer.</li><li><strong>The fix</strong> for code that needs the ordering without a shared lock is an <code>atomic_thread_fence(memory_order_seq_cst)</code> between the store and the load, or <code>seq_cst</code> accesses to <code>x</code> and <code>y</code>.</li></ol>`
       },
       {
         q: `<p>A colleague proposes a Treiber stack push without CAS, using a single exchange. Is the stack still lock-free?</p><pre><code>void push(struct node *n) {
