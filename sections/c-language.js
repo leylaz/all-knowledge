@@ -140,7 +140,7 @@ section({
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <ul>
 <li><a href="#/c-hood">C Under the Hood</a>: where each variable lives, how types and structs are laid out in bytes, pointers as addresses, the x86-64 calling convention, what <code>malloc</code> does, and how the optimizer uses undefined behavior.</li>
-<li><a href="#/c-stack">The Call Stack and Stack Frames</a>: a clickable map of two real stack frames, then each part in turn: <code>call</code>, <code>ret</code>, and <code>rip</code>, stack arguments, callee-saved and caller-saved registers, locals, the <code>rbp</code> chain, the canary, 16 B alignment, the red zone, recursion depth, and the Windows differences.</li>
+<li><a href="#/c-stack">The Call Stack and Stack Frames</a>: why a call needs a stack for its return address, a clickable map of two real stack frames, then each part in turn: <code>call</code>, <code>ret</code>, and <code>rip</code>, stack arguments, locals, callee-saved and caller-saved registers, recursion depth, the <code>rbp</code> chain, the canary, 16 B alignment, the red zone, and the Windows differences.</li>
 <li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, <code>typedef</code> versus <code>#define</code>, and what each standard from C89 to C23 added.</li>
 <li><a href="#/c-widths">C and C++ Integer Widths and Data Models</a>: why C and C++ set minimum sizes rather than exact ones, the storage and range orderings and the padding bits that separate them, data models (ILP32, LP64, LLP64, ILP64) and why Windows chose LLP64, measuring a width with <code>sizeof</code> and <code>numeric_limits</code>, exact, least, and fast types, what breaks between LP64 and LLP64, and pointer tagging with <code>uintptr_t</code>.</li>
 <li><a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>: why a narrow type needs zero or sign extension in a wider register, a <code>uint16_t</code> loop on AArch64 before and after the optimizer, and the AArch64 extension instructions.</li>
@@ -375,23 +375,57 @@ struct B { double v; int n; char tag; };   // sizeof = 16
   region: "clang",
   title: "The Call Stack and Stack Frames",
   sections: [
+    { id: "calls", label: "What a Function Call Needs" },
+    { id: "stack", label: "The Run-Time Stack" },
     { id: "map", label: "Two Frames on the Stack" },
     { id: "walk", label: "Building the Frames Step by Step" },
-    { id: "stack", label: "The Run-Time Stack" },
     { id: "ret", label: "Passing Control with call and ret" },
     { id: "args", label: "Passing Arguments" },
+    { id: "locals", label: "Locals on the Stack" },
     { id: "callee", label: "Callee-Saved Registers" },
     { id: "caller", label: "Caller-Saved Registers and Spill Slots" },
-    { id: "locals", label: "Locals on the Stack" },
+    { id: "recur", label: "Recursion and Stack Depth" },
     { id: "rbp", label: "The Frame Pointer and the rbp Chain" },
     { id: "canary", label: "The Stack Canary" },
     { id: "align", label: "16-Byte Alignment at Every call" },
     { id: "redzone", label: "The Red Zone" },
-    { id: "recur", label: "Recursion and Stack Depth" },
     { id: "win", label: "Windows x64 Differences" }
   ],
   body: `
-<p>Every C function call needs somewhere to keep the state that must outlive the jump into the callee: where to come back to, the caller's values in registers the callee will reuse, locals that need an address, and arguments that don't fit in registers. x86-64 keeps all of it on one stack, in a <strong>stack frame</strong> per active call. This page builds two real frames byte by byte, then explains each part. It follows the System V ABI that Linux and macOS use, with the Windows differences at the end.</p>
+<p>This page follows how a C function call works on x86-64, from why calls need a stack down to the bytes of two real frames. It follows the System V ABI that Linux and macOS use, with the Windows differences at the end.</p>
+
+<h3 id="sec-calls">What a Function Call Needs</h3>
+<p>A function packages some code behind an interface: arguments in, an optional return value out. Its point is that it can be called from many places in a program. Suppose <code>P</code> calls <code>Q</code>, and <code>Q</code> runs and returns to <code>P</code>. The machine has to provide three things:</p>
+<ul>
+<li><strong>Passing control.</strong> On entry, <code>rip</code> (the program counter) must be set to <code>Q</code>'s first instruction. On return, it must be set back to the instruction in <code>P</code> right after the call.</li>
+<li><strong>Passing data.</strong> <code>P</code> hands <code>Q</code> its arguments, and <code>Q</code> hands a return value back.</li>
+<li><strong>Allocating and freeing memory.</strong> <code>Q</code> may need space for its locals when it starts, and must free that space before it returns.</li>
+</ul>
+<p>The return is the subtle part of passing control. <code>Q</code>'s code is the same no matter who called it, so its last instruction can't name a fixed place to jump back to. A function like <code>printf</code> is called from thousands of call sites. So the return point has to be recorded at run time, at the moment of the call. The question is where to keep it:</p>
+<ul>
+<li><strong>Not in one fixed register.</strong> As soon as <code>Q</code> calls another function, that call would overwrite it. Arm and RISC-V do put the return address in a link register (<code>x30</code> and <code>ra</code>), but a function that makes calls must then save it to memory itself.</li>
+<li><strong>Not in one fixed memory slot per function.</strong> A recursive call would overwrite the slot while the outer call still needs it. Machines that stored the return address next to the callee's code, such as the PDP-8's <code>JMS</code>, couldn't run recursive functions without extra work.</li>
+<li><strong>On a stack.</strong> Calls nest: while <code>Q</code> runs, <code>P</code> is suspended, and <code>Q</code> must return before <code>P</code> can continue. The most recent call is always the first to return, which is last-in, first-out order. So the call pushes the return address and the return pops it, and every pending call, recursive ones included, has its own slot.</li>
+</ul>
+<p>Once the stack is there, it also holds the rest of the state that must outlive the jump into <code>Q</code>: the caller's values in registers <code>Q</code> will reuse, locals that need an address, and arguments that don't fit in registers. x86-64 keeps all of it in one <strong>stack frame</strong> per active call. The page builds these mechanisms in that order:</p>
+<ol>
+<li>The run-time stack itself, and a map of two real frames, built step by step.</li>
+<li>Passing control with <code>call</code> and <code>ret</code>.</li>
+<li>Passing data, the arguments.</li>
+<li>Allocating memory: locals on the stack, then the registers a call must preserve.</li>
+<li>Recursion, which needs nothing new.</li>
+<li>The x86-64 details beyond that: the frame pointer, the canary, 16 B alignment, the red zone, and Windows.</li>
+</ol>
+
+<h3 id="sec-stack">The Run-Time Stack</h3>
+<p>Each active call owns one frame on the stack. A call adds a frame at the top, and its return removes it, in the last-in, first-out order described above.</p>
+<ul>
+<li><strong><code>rsp</code> is the stack pointer.</strong> It holds the address of the lowest byte in use, the top of the stack. The stack grows toward lower addresses.</li>
+<li><strong><code>push src</code></strong> subtracts 8 from <code>rsp</code> and stores 8 B at the new <code>[rsp]</code>. <strong><code>pop dst</code></strong> loads <code>[rsp]</code> and adds 8.</li>
+<li><strong>Bulk allocation is one subtraction.</strong> <code>sub rsp, 0x30</code> reserves 48 B of locals in one instruction, and adding to <code>rsp</code> (or reloading it from <code>rbp</code>) frees them. Nothing is cleared either way. In the map below, Q's padding slot at <code>…e008</code> still holds <code>0x40125f</code>, the return address of Q's earlier call to <code>fill</code>.</li>
+<li><strong>Frames are only as big as needed.</strong> A leaf function (one that calls nothing) that keeps everything in registers needs no frame at all. Its only stack use is the return address its caller pushed.</li>
+<li><strong>Where the stack lives:</strong> the main thread's stack sits near the top of the user address space, and Linux grows it on demand, page fault by page fault, up to <code>ulimit -s</code> (8 MiB by default). Each extra thread gets its own fixed-size stack, which glibc sizes from the same limit by default.</li>
+</ul>
 
 <h3 id="sec-map">Two Frames on the Stack</h3>
 <p>The example: <code>main</code> calls <code>P(1, 2)</code>, <code>P</code> calls <code>Q</code> with 8 arguments, and <code>Q</code> calls <code>W</code> with 9. <code>Q</code> is marked <code>noinline</code> so that it keeps its own frame.</p>
@@ -429,16 +463,6 @@ ${stackMapSVG()}
 <p>Step through the real instructions from <code>main</code>'s <code>call P</code> to <code>Q</code>'s return. Each step shows the bytes it writes (outlined in pink), where <code>rsp</code> and <code>rbp</code> point, and the instruction <code>rip</code> is on. Faded slots are below <code>rsp</code>: free, but still holding whatever was written there last.</p>
 <div class="anim" data-anim="call-stack"></div>
 
-<h3 id="sec-stack">The Run-Time Stack</h3>
-<p>Calls nest: while <code>Q</code> runs, <code>P</code> is suspended, and <code>Q</code> must finish before <code>P</code> can continue. That is last-in, first-out order, so a stack fits it exactly. A call adds a frame, and the return removes it.</p>
-<ul>
-<li><strong><code>rsp</code> is the stack pointer.</strong> It holds the address of the lowest byte in use, the top of the stack. The stack grows toward lower addresses.</li>
-<li><strong><code>push src</code></strong> subtracts 8 from <code>rsp</code> and stores 8 B at the new <code>[rsp]</code>. <strong><code>pop dst</code></strong> loads <code>[rsp]</code> and adds 8.</li>
-<li><strong>Bulk allocation is one subtraction.</strong> <code>sub rsp, 0x30</code> reserves 48 B of locals in one instruction, and adding to <code>rsp</code> (or reloading it from <code>rbp</code>) frees them. Nothing is cleared either way: Q's padding slot at <code>…e008</code> still holds <code>0x40125f</code>, the return address of Q's earlier call to <code>fill</code>.</li>
-<li><strong>Frames are only as big as needed.</strong> A leaf function (one that calls nothing) that keeps everything in registers needs no frame at all. Its only stack use is the return address its caller pushed.</li>
-<li><strong>Where the stack lives:</strong> the main thread's stack sits near the top of the user address space, and Linux grows it on demand, page fault by page fault, up to <code>ulimit -s</code> (8 MiB by default). Each extra thread gets its own fixed-size stack, which glibc sizes from the same limit by default.</li>
-</ul>
-
 <h3 id="sec-ret">Passing Control with call and ret</h3>
 <p>The register <code>rip</code> (the instruction pointer, or program counter) holds the address of the next instruction to run. Calling a function only means setting <code>rip</code> to the function's first instruction, but the callee must also learn where to come back to. x86-64 handles that with two instructions:</p>
 <ul>
@@ -467,6 +491,20 @@ ${stackMapSVG()}
 <li><strong>The argument build area.</strong> Instead of pushing, a compiler can reserve the outgoing-argument space once, in the prologue's <code>sub rsp</code>, and fill it with <code>mov [rsp], …</code> and <code>mov [rsp+8], …</code> before each call. CSAPP draws this as the argument build area at the bottom of the frame. GCC does it with <code>-maccumulate-outgoing-args</code>. Either way, the arguments sit at the bottom of the caller's frame when the <code>call</code> runs.</li>
 <li><strong>Variadic calls</strong> such as <code>printf</code> also set <code>al</code> to the number of vector registers that carry arguments, so the callee knows how many of <code>xmm0</code> to <code>xmm7</code> to save.</li>
 </ul>
+
+<h3 id="sec-locals">Locals on the Stack</h3>
+<p>Most locals never touch memory: <code>x</code>, <code>y</code>, and <code>t</code> in <code>P</code> live entirely in registers. A local gets a stack slot when:</p>
+<ul>
+<li><strong>Its address is taken.</strong> <code>get_name(name, &amp;n)</code> needs a memory address for <code>n</code>, so <code>n</code> lives at <code>[rbp-0x48]</code>.</li>
+<li><strong>It is an array or struct</strong> accessed through an address. <code>name[16]</code> lives at <code>[rbp-0x40]</code>, and Q's <code>acc[2]</code> at <code>[rbp-0x30]</code>.</li>
+<li><strong>There are more live values than registers</strong>, so some spill.</li>
+</ul>
+<p>The prologue reserves all of this with one <code>sub rsp</code>, and the code reaches each local at a fixed offset from <code>rbp</code> (or from <code>rsp</code> when there is no frame pointer). Two placement rules show up in the map:</p>
+<ul>
+<li><strong>An array of 16 B or more starts on a 16 B boundary</strong> (a System V rule). Both <code>name</code> and <code>acc</code> are 16 B, so each starts at a pink address, and the slot above each (<code>…e090</code> and <code>…e030</code>) goes unused.</li>
+<li><strong>Arrays sit directly below the canary, and scalars below the arrays</strong>, so an array overrun has to cross the canary before it reaches saved state. See <a href="#/c-stack/canary">The Stack Canary</a>.</li>
+</ul>
+<p>The epilogue frees the locals in one step. P and Q use <code>lea rsp, [rbp-0x20]</code> and <code>lea rsp, [rbp-0x10]</code>, which point <code>rsp</code> back at their last saved register, then pop. A local's address is meaningless after its function returns. The bytes stay until the next call overwrites them, which is why returning a pointer to a local sometimes appears to work.</p>
 
 <h3 id="sec-callee">Callee-Saved Registers</h3>
 <p>All functions share one register file, so the ABI splits the registers into two groups. <strong>Callee-saved</strong> registers (<code>rbx</code>, <code>rbp</code>, and <code>r12</code> to <code>r15</code>, plus <code>rsp</code> itself) must hold the same values when a function returns as when it was called. A function that wants to use one must first save the caller's value and put it back before returning:</p>
@@ -504,25 +542,48 @@ ${stackMapSVG()}
 <li><strong>Vector code pays the most.</strong> Since all vector registers are caller-saved on Linux, a non-inlined call inside a vectorized loop spills every live vector register around it.</li>
 </ul>
 
-<h3 id="sec-locals">Locals on the Stack</h3>
-<p>Most locals never touch memory: <code>x</code>, <code>y</code>, and <code>t</code> in <code>P</code> live entirely in registers. A local gets a stack slot when:</p>
+<h3 id="sec-recur">Recursion and Stack Depth</h3>
+<p>Recursion needs no special support. Every invocation gets its own frame, with its own return address, saved registers, and locals, so the outstanding calls can't interfere with each other. This tree-height function, compiled at <code>-O2</code> without a <a href="#/c-stack/rbp">frame pointer</a>, shows the pattern:</p>
+<pre><code>long height(const struct node *t) {
+    if (!t) return 0;
+    long l = height(t-&gt;left);
+    long r = height(t-&gt;right);
+    return 1 + (l &gt; r ? l : r);
+}
+
+height: test    rdi, rdi
+        je      .L5                        ; null: return without building a frame
+        push    rbp                        ; rbp is just a callee-saved register here
+        mov     rbp, rdi                   ; keep t across both calls
+        push    rbx
+        sub     rsp, 8                     ; realign rsp for the calls
+        mov     rdi, QWORD PTR [rdi]
+        call    height                     ; l = height(t-&gt;left)
+        mov     rdi, QWORD PTR [rbp+8]
+        mov     rbx, rax                   ; keep l across the second call
+        call    height                     ; r = height(t-&gt;right)
+        cmp     rbx, rax
+        cmovge  rax, rbx
+        add     rsp, 8
+        pop     rbx
+        pop     rbp
+        add     rax, 1
+        ret
+.L5:    xor     eax, eax
+        ret</code></pre>
 <ul>
-<li><strong>Its address is taken.</strong> <code>get_name(name, &amp;n)</code> needs a memory address for <code>n</code>, so <code>n</code> lives at <code>[rbp-0x48]</code>.</li>
-<li><strong>It is an array or struct</strong> accessed through an address. <code>name[16]</code> lives at <code>[rbp-0x40]</code>, and Q's <code>acc[2]</code> at <code>[rbp-0x30]</code>.</li>
-<li><strong>There are more live values than registers</strong>, so some spill.</li>
+<li><strong>Each level costs 32 B:</strong> the 8 B return address, saved <code>rbp</code> and <code>rbx</code>, and 8 B of alignment padding.</li>
+<li><strong>Shrink-wrapping</strong> moved the prologue below the null test, so the calls that hit a null child (half of all calls in a full tree) never build a frame.</li>
+<li><strong>Depth, not node count, sets stack use.</strong> A balanced tree of 1,000,000 nodes is about 20 levels deep. A tree built by inserting sorted keys into a plain binary search tree is a 1,000,000-level chain, which needs 32,000,000 B, almost 4 times the 8 MiB default stack.</li>
+<li><strong>Overflow is a crash, not an error code.</strong> Below the stack's lowest mapped page is a guard gap, so running past the limit raises a segmentation fault. Frames larger than a page (4 KiB) are touched one page at a time (<code>-fstack-clash-protection</code>), so a huge frame can't jump over the guard gap into another mapping.</li>
+<li><strong>Tail calls can remove the growth.</strong> When the recursive call is the last thing a function does, <code>-O2</code> turns it into a jump that reuses the current frame. <code>height</code> can't use that, because it does work after both calls.</li>
 </ul>
-<p>The prologue reserves all of this with one <code>sub rsp</code>, and the code reaches each local at a fixed offset from <code>rbp</code> (or from <code>rsp</code> when there is no frame pointer). Two placement rules show up in the map:</p>
-<ul>
-<li><strong>An array of 16 B or more starts on a 16 B boundary</strong> (a System V rule). Both <code>name</code> and <code>acc</code> are 16 B, so each starts at a pink address, and the slot above each (<code>…e090</code> and <code>…e030</code>) goes unused.</li>
-<li><strong>Arrays sit directly below the canary, and scalars below the arrays</strong>, so an array overrun has to cross the canary before it reaches saved state. See <a href="#/c-stack/canary">The Stack Canary</a>.</li>
-</ul>
-<p>The epilogue frees the locals in one step. P and Q use <code>lea rsp, [rbp-0x20]</code> and <code>lea rsp, [rbp-0x10]</code>, which point <code>rsp</code> back at their last saved register, then pop. A local's address is meaningless after its function returns. The bytes stay until the next call overwrites them, which is why returning a pointer to a local sometimes appears to work.</p>
 
 <h3 id="sec-rbp">The Frame Pointer and the rbp Chain</h3>
 <p>The prologue's <code>push rbp</code> and <code>mov rbp, rsp</code> save the caller's <code>rbp</code> and point <code>rbp</code> at that saved slot. From then on <code>rbp</code> stays fixed while <code>rsp</code> moves with every push, so a slot keeps the same offset all through the function: Q's canary is always <code>[rbp-0x18]</code>, and its argument 7 always <code>[rbp+0x10]</code>.</p>
 <ul>
 <li><strong>The chain.</strong> Each saved <code>rbp</code> holds the address of the caller's saved <code>rbp</code>, which makes a linked list through every frame: <code>rbp</code> = <code>…e050</code> (Q), whose slot holds <code>…e0c0</code> (P), whose slot holds <code>…e0d0</code> (main). One slot above each saved <code>rbp</code> is that frame's return address. Debuggers and profilers (<code>perf record --call-graph fp</code>) walk this list to produce a backtrace, reading two loads per frame.</li>
-<li><strong>It is optional on x86-64.</strong> At <code>-O2</code>, GCC and Clang omit it (<code>-fomit-frame-pointer</code>), which frees <code>rbp</code> as a sixth callee-saved register and saves two instructions per call. Locals are then addressed off <code>rsp</code>, and unwinders read DWARF call-frame tables (<code>.eh_frame</code>) instead. The <a href="#/c-stack/recur">recursion example</a> below uses <code>rbp</code> as an ordinary register. Fedora 38 and Ubuntu 24.04 build their packages with frame pointers again, for cheap profiling.</li>
+<li><strong>It is optional on x86-64.</strong> At <code>-O2</code>, GCC and Clang omit it (<code>-fomit-frame-pointer</code>), which frees <code>rbp</code> as a sixth callee-saved register and saves two instructions per call. Locals are then addressed off <code>rsp</code>, and unwinders read DWARF call-frame tables (<code>.eh_frame</code>) instead. The <a href="#/c-stack/recur">recursion example</a> above uses <code>rbp</code> as an ordinary register. Fedora 38 and Ubuntu 24.04 build their packages with frame pointers again, for cheap profiling.</li>
 <li><strong>It becomes necessary when the frame size varies.</strong> A variable-length array or <code>alloca</code> moves <code>rsp</code> by an amount known only at run time, so fixed offsets from <code>rsp</code> stop working. The compiler then keeps <code>rbp</code> for that function regardless of the flag.</li>
 <li><strong>The epilogue.</strong> <code>leave</code> is <code>mov rsp, rbp</code> then <code>pop rbp</code>. P and Q can't use it directly, because their callee-saved pushes sit between <code>rbp</code> and the locals. They point <code>rsp</code> at the last saved register with <code>lea</code>, pop the saved registers, and finish with <code>pop rbp</code>. Q's <code>pop rbp</code> puts <code>…e0c0</code> back, which is P's frame pointer.</li>
 </ul>
@@ -578,43 +639,6 @@ scale:  imul    rdi, rsi
 <li><strong>Only a leaf can rely on it.</strong> Any <code>call</code> pushes its return address into the red zone, at <code>[rsp-8]</code>. In the map, <code>call W</code> is about to write <code>…dfe8</code>, inside Q's red zone, so Q can't keep anything there across the call.</li>
 <li><strong>Kernel code is built with <code>-mno-red-zone</code>.</strong> An interrupt taken in kernel mode pushes its frame onto the current stack, right below <code>rsp</code>, and would destroy anything stored there.</li>
 <li><strong>Windows x64 has no red zone.</strong> Anything below <code>rsp</code> may be overwritten at any time.</li>
-</ul>
-
-<h3 id="sec-recur">Recursion and Stack Depth</h3>
-<p>Recursion needs no special support. Every invocation gets its own frame, with its own return address, saved registers, and locals, so the outstanding calls can't interfere with each other. This tree-height function, compiled at <code>-O2</code> without a frame pointer, shows the pattern:</p>
-<pre><code>long height(const struct node *t) {
-    if (!t) return 0;
-    long l = height(t-&gt;left);
-    long r = height(t-&gt;right);
-    return 1 + (l &gt; r ? l : r);
-}
-
-height: test    rdi, rdi
-        je      .L5                        ; null: return without building a frame
-        push    rbp                        ; rbp is just a callee-saved register here
-        mov     rbp, rdi                   ; keep t across both calls
-        push    rbx
-        sub     rsp, 8                     ; realign rsp for the calls
-        mov     rdi, QWORD PTR [rdi]
-        call    height                     ; l = height(t-&gt;left)
-        mov     rdi, QWORD PTR [rbp+8]
-        mov     rbx, rax                   ; keep l across the second call
-        call    height                     ; r = height(t-&gt;right)
-        cmp     rbx, rax
-        cmovge  rax, rbx
-        add     rsp, 8
-        pop     rbx
-        pop     rbp
-        add     rax, 1
-        ret
-.L5:    xor     eax, eax
-        ret</code></pre>
-<ul>
-<li><strong>Each level costs 32 B:</strong> the 8 B return address, saved <code>rbp</code> and <code>rbx</code>, and 8 B of alignment padding.</li>
-<li><strong>Shrink-wrapping</strong> moved the prologue below the null test, so the calls that hit a null child (half of all calls in a full tree) never build a frame.</li>
-<li><strong>Depth, not node count, sets stack use.</strong> A balanced tree of 1,000,000 nodes is about 20 levels deep. A tree built by inserting sorted keys into a plain binary search tree is a 1,000,000-level chain, which needs 32,000,000 B, almost 4 times the 8 MiB default stack.</li>
-<li><strong>Overflow is a crash, not an error code.</strong> Below the stack's lowest mapped page is a guard gap, so running past the limit raises a segmentation fault. Frames larger than a page (4 KiB) are touched one page at a time (<code>-fstack-clash-protection</code>), so a huge frame can't jump over the guard gap into another mapping.</li>
-<li><strong>Tail calls can remove the growth.</strong> When the recursive call is the last thing a function does, <code>-O2</code> turns it into a jump that reuses the current frame. <code>height</code> can't use that, because it does work after both calls.</li>
 </ul>
 
 <h3 id="sec-win">Windows x64 Differences</h3>
