@@ -328,7 +328,17 @@ const SEC_FLAG_MOVES = {
   "renaming/rat-ports": "rat-design/rat-ports",
   "renaming/rat-circuit": "rat-circuit/circuit-terms",
   "renaming/rat-cost": "rename-cost/rat-cost",
-  "renaming/port-workarounds": "rename-cost/port-workarounds"
+  "renaming/port-workarounds": "rename-cost/port-workarounds",
+  "sync/spinlocks": "spinlocks-futex/spinlocks",
+  "sync/kernel-spinlocks": "spinlocks-futex/kernel-spinlocks",
+  "sync/futex": "spinlocks-futex/futex",
+  "sync/mutex-atomics": "spinlocks-futex/mutex-atomics",
+  "sync/futex-kernel": "spinlocks-futex/futex-kernel",
+  "sync/pthread-mutex": "spinlocks-futex/pthread-mutex",
+  "sync/read-mostly": "lock-hazards/read-mostly",
+  "sync/deadlock": "lock-hazards/deadlock",
+  "sync/inversion": "lock-hazards/inversion",
+  "sync/perf": "lock-hazards/perf"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
