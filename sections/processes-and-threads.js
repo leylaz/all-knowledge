@@ -5,18 +5,19 @@
 section({
   id: "task",
   name: "Processes and Threads",
-  cap: "fork, exec, exit and wait, signals, context switching, scheduling, preemption, spinlocks, futexes, seqlocks, RCU, deadlock, priority inversion",
+  cap: "fork, exec, exit and wait, signals, context switching, scheduling, preemption, fences, compare-and-swap, C11 atomics, spinlocks, futexes, seqlocks, RCU, deadlock, priority inversion",
   sections: [
     { id: "pages", label: "How the Pages Fit Together" }
   ],
   body: `
 <p>A <strong>process</strong> is a running program plus everything the kernel tracks for it: an address space, open files, credentials, and one or more <strong>threads</strong>. Each thread has its own registers and stack, and threads of one process share everything else. These pages follow a process through its life and look at how the kernel shares cores among threads and keeps them from corrupting shared data.</p>
-<p>All three depend on the kernel entry path in <a href="#/r/os">Kernel Entry</a>: creating a process is a system call, a switch usually starts with a timer interrupt or a blocking call, and a sleeping lock parks its waiters in the kernel.</p>
+<p>The first three depend on the kernel entry path in <a href="#/r/os">Kernel Entry</a>: creating a process is a system call, a switch usually starts with a timer interrupt or a blocking call, and a sleeping lock parks its waiters in the kernel.</p>
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <ul>
 <li><a href="#/process-syscalls">Process System Calls</a>: creating a process with <code>fork</code>, starting a program with <code>execve</code>, exiting and waiting, and signals.</li>
 <li><a href="#/context-switch">Context Switching</a>: when the scheduler takes a core from one thread and gives it to another, and what that costs directly and in cold caches and TLBs.</li>
-<li><a href="#/sync">Locks and Synchronization</a>: spinlocks, futexes, seqlocks, and RCU, plus the two ways locking goes wrong, deadlock and priority inversion.</li>
+<li><a href="#/sync">Locks and Synchronization</a>: building a lock from loads and stores, fences, exchange, compare-and-swap, and lock-free structures, then spinlocks, futexes, seqlocks, and RCU, plus the two ways locking goes wrong, deadlock and priority inversion.</li>
+<li><a href="#/c11-atomics">The C11 Atomics API</a>: every <code>&lt;stdatomic.h&gt;</code> operation with its arguments and legal memory orders, GCC's <code>__atomic</code> builtins, and the x86-64 and Arm64 instructions each call becomes.</li>
 </ul>`,
   practice: {
     guided: [
@@ -315,6 +316,12 @@ section({
   title: "Locks and Synchronization",
   sections: [
     { id: "why", label: "Why Threads Need Locks" },
+    { id: "loads-stores", label: "A Lock from Loads and Stores" },
+    { id: "fences", label: "What a Fence Does" },
+    { id: "exchange", label: "Atomic Exchange" },
+    { id: "locked-rmw", label: "Inside a Locked Instruction" },
+    { id: "cas", label: "Compare-and-Swap" },
+    { id: "lock-free", label: "Lock-Free Structures" },
     { id: "spinlocks", label: "Spinlocks and Coherence Traffic" },
     { id: "kernel-spinlocks", label: "Spinlocks in the Kernel" },
     { id: "futex", label: "Sleeping Locks and the Futex" },
@@ -324,7 +331,7 @@ section({
     { id: "perf", label: "Performance Trade-Offs" }
   ],
   body: `
-<p>Threads that share memory need a way to take turns on shared data. This page builds locks up from the hardware's atomic instructions: spinlocks and the coherence traffic they cause, how the kernel uses them, how user-space mutexes sleep through the futex system call, how read-mostly data avoids locks almost entirely, and the two classic ways locking goes wrong, deadlock and priority inversion. <a href="#/context-switch">Context Switching</a> covers what blocking costs, and <a href="#/c11-ordering">C11 Memory Ordering</a> covers the ordering rules that every lock below relies on. Main sources: Hennessy &amp; Patterson, Section 5.5, Herlihy and Shavit's <em>The Art of Multiprocessor Programming</em> (chapter 7), Mellor-Crummey and Scott's MCS lock paper, Ulrich Drepper's "Futexes Are Tricky," and Paul McKenney's <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em></p>
+<p>Threads that share memory need a way to take turns on shared data. This page builds locks up from the hardware's atomic instructions: spinlocks and the coherence traffic they cause, how the kernel uses them, how user-space mutexes sleep through the futex system call, how read-mostly data avoids locks almost entirely, and the two classic ways locking goes wrong, deadlock and priority inversion. <a href="#/context-switch">Context Switching</a> covers what blocking costs, and <a href="#/c11-ordering">C11 Memory Ordering</a> covers the ordering rules that every lock below relies on, and <a href="#/c11-atomics">The C11 Atomics API</a> lists every atomic function the code here calls, with its arguments and legal memory orders. Main sources: Hennessy &amp; Patterson, Section 5.5, Herlihy and Shavit's <em>The Art of Multiprocessor Programming</em> (chapter 7), Mellor-Crummey and Scott's MCS lock paper, Ulrich Drepper's "Futexes Are Tricky," and Paul McKenney's <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em></p>
 
 <h3 id="sec-why">Why Threads Need Locks</h3>
 <p><code>counter++</code> on shared memory is three operations: a load, an add, and a store. If two threads both load 7, both store 8, and one increment is lost. Any sequence of operations that must appear indivisible to other threads is a <strong>critical section</strong>, and a lock guarantees that at most one thread is inside it at a time. A correct lock needs three properties:</p>
@@ -333,16 +340,185 @@ section({
 <li><strong>Progress:</strong> if the lock is free and threads want it, one of them gets it.</li>
 <li><strong>Bounded waiting (fairness):</strong> a waiting thread is not passed over forever.</li>
 </ul>
-<p>Locks can be built from ordinary loads and stores (Peterson's algorithm), but only with a full store-to-load fence on any machine that reorders a store after a later load, as x86 and Arm both do (see <a href="#/consistency">Memory Consistency Models in Hardware</a>). Every real lock is built instead on an atomic read-modify-write instruction, which reads a location and writes it with no other core's write in between:</p>
+<h3 id="sec-loads-stores">A Lock from Loads and Stores</h3>
+<p>In principle a lock needs no special instruction. <strong>Peterson's algorithm</strong> (1981) gives two threads mutual exclusion with three shared variables, each of which is only ever loaded or stored:</p>
+<pre><code>atomic_int flag[2];   /* flag[i] == 1: thread i wants in */
+atomic_int turn;      /* which thread waits if both want in */
+
+void peterson_lock(int me) {
+    int other = 1 - me;
+    atomic_store(&amp;flag[me], 1);          /* I want in */
+    atomic_store(&amp;turn, other);          /* but you go first */
+    /* both stores must be visible to the other thread before the loads below read */
+    while (atomic_load(&amp;flag[other]) &amp;&amp; atomic_load(&amp;turn) == other)
+        ;                                 /* wait while you want in and have priority */
+}
+
+void peterson_unlock(int me) {
+    atomic_store(&amp;flag[me], 0);
+}</code></pre>
 <ul>
-<li><strong>x86-64:</strong> <code>xchg</code> with memory and any instruction with the <code>lock</code> prefix (<code>lock cmpxchg</code>, <code>lock xadd</code>). The core takes the line in the modified state and holds off snoops to it until the operation completes, and the instruction is a full fence: the store buffer drains first.</li>
+<li><strong>No contention:</strong> if the other thread doesn't want in, its flag is 0, and this thread walks straight in.</li>
+<li><strong>The tie-break:</strong> if both want in, both write <code>turn</code>, and it keeps whichever value was written last. The thread that wrote last gave priority away, so it waits, and the other enters.</li>
+<li><strong>Why both can't be inside:</strong> suppose both are, and thread 0 wrote <code>turn</code> last. Then <code>turn</code> is 1 when thread 0 checks it, so thread 0 got in only by reading <code>flag[1] == 0</code>. But thread 1 stored <code>flag[1] = 1</code> before it stored <code>turn</code>, which came before thread 0 stored <code>turn</code>, which came before thread 0 loaded <code>flag[1]</code>. So that load had to return 1, a contradiction.</li>
+</ul>
+<p>The proof uses one step that the hardware does not provide for free. It assumes that a thread's store is visible to the other thread before that thread's own later load reads memory. A store buffer breaks exactly that. On x86, each thread's <code>flag</code> store can still be in its store buffer when its load of the other thread's flag reads 0 from the cache, and then both threads enter. This is the store-buffering litmus test on <a href="#/consistency/litmus">Memory Consistency Models in Hardware</a>, and Arm and RISC-V allow it too. The fix is a <strong>full fence</strong> between the stores and the loads. The default (<code>seq_cst</code>) C atomics above ask for one: GCC on x86-64 compiles each <code>seq_cst</code> store to <code>xchg</code>, which drains the store buffer, and each load to a plain <code>mov</code>. With plain <code>int</code> variables the compiler could also hoist the loads out of the loop or reorder them, so the variables have to be atomics.</p>
+<p>Peterson's lock is used for teaching, not in production code:</p>
+<ul>
+<li>It works only for two threads. Lamport's bakery algorithm and the filter lock extend it to <em>n</em>, but Burns and Lynch (1980) proved that mutual exclusion for <em>n</em> threads from loads and stores needs at least <em>n</em> shared variables, so the lock grows with the thread count.</li>
+<li>It still needs a full fence, which on x86 is most of what an uncontended atomic instruction costs. So it saves nothing over an atomic instruction.</li>
+<li>It touches three variables on every acquire instead of one lock word.</li>
+</ul>
+
+<h3 id="sec-fences">What a Fence Does</h3>
+<p>A <strong>fence</strong> (memory barrier) is a rule about visibility. Every memory access of the kinds the fence covers that comes before it in program order must be <em>performed</em> before any access of those kinds after it. Performed means visible to every other core. A store is performed when it writes the coherent L1, not when it retires. A load is performed when its value can no longer change. A full fence (x86 <code>mfence</code>, Arm <code>DMB ISH</code>) covers all loads and stores on both sides. It says nothing about non-memory instructions.</p>
+<p>The architecture defines a fence by what other cores can observe, so it is not a rule about when instructions issue or retire. Two common pictures of a fence each get part of it wrong:</p>
+<ul>
+<li><strong>"It waits until all older instructions retire" is not enough.</strong> A retired store still sits in the store buffer, invisible to other cores, until it writes the L1. A full fence has to wait for the store buffer to drain. If the buffered stores miss in the cache, that can be hundreds of cycles after they retired.</li>
+<li><strong>"No younger instruction issues until it retires" asks for more than the rule needs.</strong> Only younger memory accesses are ordered. Arithmetic and branches may run ahead, and so may younger loads, as long as no other core can tell.</li>
+</ul>
+<p>An out-of-order core can implement a fence in one of two ways:</p>
+<ol>
+<li><strong>Stall:</strong> younger loads and stores don't access the cache until the fence completes. The fence completes when it is the oldest memory operation and the store buffer is empty.</li>
+<li><strong>Speculate:</strong> younger loads execute early and stay in the load queue, which watches for invalidations and evictions of their lines. If none arrives before the fence completes, no other core could have seen the difference, so the loads keep their values. If one does arrive, the load and everything after it is squashed and re-executed (a memory-ordering machine clear). This is the technique of Gharachorloo, Gupta, and Hennessy (1991), described on <a href="#/consistency/impl">Speculating Past the Model</a>. Younger instructions still can't retire past the fence until it completes, so a slow drain still fills the reorder buffer and stalls the core.</li>
+</ol>
+<p>The fences each ISA offers:</p>
+<ul>
+<li><strong>x86 <code>mfence</code>:</strong> a full fence. On Skylake, the microcode fix for erratum SKL079 also made it hold back younger non-memory instructions, the way <code>lfence</code> does, so it became slower than a locked instruction. Since Linux 4.15, <code>smp_mb()</code> on x86-64 has been <code>lock addl $0,-4(%rsp)</code>, and GCC 15 compiles <code>atomic_thread_fence(memory_order_seq_cst)</code> to <code>lock or qword [rsp], 0</code>. Any locked instruction is a full fence.</li>
+<li><strong>x86 <code>lfence</code>:</strong> this one does match the issue picture. Intel defines it to execute only after all older instructions have completed locally, and no younger instruction begins execution until it completes. It barely matters for memory ordering, since x86 never reorders loads with loads. Its real uses are stopping speculation, as in Spectre bounds-check fixes, and ordering <code>rdtsc</code>.</li>
+<li><strong>x86 <code>sfence</code>:</strong> orders stores against stores. Ordinary x86 stores are already in order, so it matters only for non-temporal stores (<code>movnt*</code>) and write-combining memory.</li>
+<li><strong>Arm <code>DMB</code>:</strong> <code>DMB ISH</code> orders all accesses among the cores, <code>DMB ISHLD</code> orders older loads against younger loads and stores, and <code>DMB ISHST</code> orders stores against stores.</li>
+<li><strong>Arm <code>DSB</code> and <code>ISB</code>:</strong> <code>DSB</code> waits until older accesses and cache and TLB maintenance have completed, and no younger instruction executes until then. It is needed after a TLB invalidation, not for locking. <code>ISB</code> flushes the pipeline so that younger instructions are fetched again, for example after a system register changes.</li>
+<li><strong>One-sided fences:</strong> Arm's <code>LDAR</code> (load-acquire) and <code>STLR</code> (store-release) order only one direction, which is all a lock needs. Acquiring the lock must come before the critical section, and the critical section must come before the release. They are cheaper than a <code>DMB</code>. C's <code>memory_order_acquire</code> and <code>memory_order_release</code> map onto them.</li>
+</ul>
+<p>Hand-written fences are rare. Lock functions and atomics with a memory order already include the fence they need. What fences cost is on <a href="#/consistency/cost">What Fences Cost</a>.</p>
+
+<h3 id="sec-exchange">Atomic Exchange</h3>
+<p>Every real lock is built on an atomic <strong>read-modify-write</strong> (RMW) instruction, which reads a location and writes it with no other core's write in between. The simplest one is <strong>atomic exchange</strong>, also called swap. It writes a new value to a memory location and returns the value the location held, in one indivisible step:</p>
+<pre><code>/* atomic_exchange(obj, desired), done as one indivisible step */
+int old = *obj;
+*obj = desired;
+return old;</code></pre>
+<p>It is called an exchange because the two values trade places. In <code>xchg eax, [rdi]</code>, the register gets the old memory value and memory gets the old register value. A thread that exchanges 1 into a free lock word and gets 0 back knows it was the one that took the lock. Every other thread's exchange happened either before its own, so this thread would have gotten 1, or after, so the other thread gets 1.</p>
+<ul>
+<li><strong>x86-64:</strong> <code>xchg</code> with a memory operand is always atomic. The Intel SDM says the processor's locking protocol applies "regardless of the presence or absence of the LOCK prefix." The other RMW instructions need the prefix: <code>lock cmpxchg</code>, <code>lock xadd</code>, <code>lock add</code>, <code>lock bts</code>. Every locked instruction, <code>xchg</code> included, is also a full fence.</li>
 <li><strong>Arm64:</strong> load-exclusive and store-exclusive (<code>LDXR</code> and <code>STXR</code>), where the store fails and the loop retries if another core wrote the line in between. Armv8.1 added the LSE atomics (<code>CAS</code>, <code>SWP</code>, <code>LDADD</code>), single instructions that some implementations can execute at the shared cache or interconnect instead of pulling the line into the core.</li>
 <li><strong>RISC-V:</strong> load-reserved and store-conditional (<code>LR</code> and <code>SC</code>) and the atomic memory operations (<code>AMOSWAP</code>, <code>AMOADD</code>) of the A extension.</li>
 </ul>
-<p>Compare-and-swap is enough to build any lock and any lock-free structure. Each primitive is cheap when the line is already in the core's L1 in the modified state. It becomes expensive when the line lives in another core's cache, and that is the subject of the rest of this page (the states are in <a href="#/mesi">Cache Coherence and MESI</a>).</p>
+
+<h3 id="sec-locked-rmw">Inside a Locked Instruction</h3>
+<p>Modern x86 cores (since the P6) execute <code>xchg</code> with memory as a <strong>cache lock</strong>, in four steps:</p>
+<ol>
+<li><strong>Drain:</strong> wait until every older store has left the store buffer. This is what makes every locked instruction a full fence.</li>
+<li><strong>Own the line:</strong> the load half needs the line in E or M. If the line is in this core's L1 in one of those states, it goes straight on. Otherwise it sends a read-for-ownership (RFO), which invalidates every other copy.</li>
+<li><strong>Lock the line:</strong> the core marks the line locked in its L1 and reads the old value.</li>
+<li><strong>Write and unlock:</strong> the store half writes the new value into the L1, and only then is the line unlocked.</li>
+</ol>
+<p><strong>Why the line ends in Modified.</strong> Under MESI, a core may write a line only while it holds it exclusively, in E or M. An S copy can't be written, because other caches hold copies that would go stale. So the RMW starts by owning the line, and it may own it clean, in E, for example a lock word no other core has read yet. But the store half writes it. A clean line must match memory and may be dropped without a writeback, and this one no longer matches, so it becomes M. The hardware doesn't check whether the value actually changed:</p>
+<ul>
+<li>Exchanging 1 into a lock that already holds 1 still takes ownership and leaves the line M.</li>
+<li><code>lock cmpxchg</code> writes even when the comparison fails. The SDM says the destination "receives a write cycle without regard to the result of the comparison," and on failure it writes back the old value.</li>
+</ul>
+<p>That is why a spinning test-and-set and a failed compare-and-swap both pull the line away from every other core.</p>
+<p><strong>Holding off snoops.</strong> Between the read in step 3 and the write in step 4, another core may send a snoop for the line: an RFO because it wants to write, or a read. A cache normally answers a snoop at once, giving up or downgrading its copy. If it did that here, the other core could write between this core's read and write, and the exchange would no longer be atomic. So while the line is locked, the core <em>holds off snoops</em> to it. It delays its answer, so the request waits or the interconnect retries it, until the store has written the L1. Then it answers, with the new value. To every other core, the read and the write happened at the same instant.</p>
+<ul>
+<li><strong>The hold is short:</strong> it covers the read-to-write window of one instruction, a few cycles, after the line is already owned. Other cores see a small delay, never a deadlock.</li>
+<li><strong>One line only:</strong> a locked access that spans two cache lines (a <strong>split lock</strong>) or touches uncacheable memory can't use the cache lock. The core falls back to a <strong>bus lock</strong>, which stalls every core's memory traffic for the duration. Since Linux 5.7, <code>split_lock_detect</code> can warn about or kill a process that does this.</li>
+</ul>
+<p>LL/SC works differently and never holds off snoops. The load-exclusive sets a reservation (Arm's exclusive monitor) on the line, snoops are answered normally, and if another core takes the line, the reservation is cleared and the store-exclusive fails. Atomicity costs a retry instead of a delay. Arm's LSE atomics can instead be sent to wherever the line lives ("far atomics"), which avoids moving a contended line at all.</p>
+
+<h3 id="sec-cas">Compare-and-Swap</h3>
+<p><strong>Compare-and-swap</strong> (CAS, called compare-exchange in C) writes a new value only if the location still holds the value the thread expects:</p>
+<pre><code>/* atomic_compare_exchange_strong(obj, expected, desired), as one indivisible step */
+if (*obj == *expected) {
+    *obj = desired;         /* still what we saw: install ours */
+    return true;
+}
+*expected = *obj;           /* someone changed it: report the current value */
+return false;</code></pre>
+<p>On x86, <code>lock cmpxchg [mem], reg</code> compares <code>eax</code> with memory. If they are equal it stores <code>reg</code>, otherwise it loads memory into <code>eax</code>, and the zero flag says which happened. Arm has the LSE <code>CAS</code>, or on Armv8.0 a loop of <code>LDAXR</code>, compare, and <code>STLXR</code>.</p>
+<p><strong>Why CAS is enough for anything.</strong> CAS makes a write conditional on nothing having changed since the thread looked. That gives one recipe for any atomic update of any shared state:</p>
+<ol>
+<li>Read the current value.</li>
+<li>Compute the new value privately, with any function at all.</li>
+<li>Install it with CAS, which succeeds only if the value is still the one read in step 1.</li>
+<li>If the CAS fails, start again from the value it returned.</li>
+</ol>
+<pre><code>int old = atomic_load(&amp;x);
+int new;
+do {
+    new = f(old);           /* any function of the old value */
+} while (!atomic_compare_exchange_weak(&amp;x, &amp;old, new));</code></pre>
+<p>For a structure bigger than a word, the shared word is a pointer. The thread builds a new node or copy privately and uses CAS to swing the pointer. A lock is the special case <code>CAS(lock, 0, 1)</code>.</p>
+<p>Herlihy (1991) made this precise with the <strong>consensus number</strong> of a primitive: the most threads for which it can solve consensus (every thread proposes a value and all must agree on one of them) wait-free, so no thread ever waits for another. He also proved that a primitive with consensus number <em>n</em> can implement every concurrent object wait-free for <em>n</em> threads.</p>
+<div class="tbl"><table>
+<tr><th>Primitive</th><th>Consensus number</th></tr>
+<tr><td>Loads and stores</td><td>1</td></tr>
+<tr><td>Test-and-set, exchange, fetch-and-add</td><td>2</td></tr>
+<tr><td>Compare-and-swap, LL/SC</td><td>&infin;</td></tr>
+</table></div>
+<p>So with CAS, every object has a wait-free implementation for any number of threads, and lock-free ones follow too. With exchange or fetch-and-add alone, some objects have no wait-free implementation once there are three or more threads. The intuition is that exchange writes unconditionally. It can overwrite a value another thread installed a moment ago, and the thread learns what it destroyed only afterward. CAS checks first. Any lock, on the other hand, needs only exchange, since mutual exclusion lets a waiting thread wait.</p>
+<p>Two details of using CAS:</p>
+<ul>
+<li><strong>Strong and weak:</strong> a weak CAS may fail even when the values match, which happens on LL/SC machines when the reservation is lost to an interrupt or an eviction. Inside a retry loop that costs nothing, so loops use the weak form. On x86 both forms compile to <code>lock cmpxchg</code>.</li>
+<li><strong>The ABA problem:</strong> CAS compares values, not history. Suppose a thread reads <code>top = A</code> with <code>A-&gt;next = B</code> and is delayed. Meanwhile other threads pop A, pop B, and push A back. The CAS from A to B then succeeds and installs B, which was already popped. The fixes are a version counter next to the pointer, updated with a double-width CAS (<code>cmpxchg16b</code>, Arm <code>CASP</code>), safe memory reclamation (hazard pointers, epochs, or <a href="#/sync/read-mostly">RCU</a>), or LL/SC, whose store fails after any intervening write, even one that restored the old value.</li>
+</ul>
+
+<h3 id="sec-lock-free">Lock-Free Structures</h3>
+<p>A data structure is <strong>lock-free</strong> if, while threads are operating on it, some thread always completes its operation in a finite number of its own steps, no matter how the others are delayed, descheduled, or killed. The definition is about progress, not about which instructions the code uses. A structure guarded by a spinlock is not lock-free, because if the holder is descheduled, no thread completes anything. Progress guarantees, from weakest to strongest:</p>
+<ul>
+<li><strong>Blocking:</strong> one stalled thread can stop all the others. Every lock is blocking.</li>
+<li><strong>Obstruction-free:</strong> a thread completes if it runs alone for long enough.</li>
+<li><strong>Lock-free:</strong> some thread always completes. One thread can still starve if others keep winning.</li>
+<li><strong>Wait-free:</strong> every thread completes in a bounded number of its own steps.</li>
+</ul>
+<p>The standard example is Treiber's stack (IBM, 1986), a linked list whose head is changed only by CAS:</p>
+<pre><code>struct node { struct node *next; int val; };
+_Atomic(struct node *) top;
+
+void push(struct node *n) {
+    struct node *old = atomic_load_explicit(&amp;top, memory_order_relaxed);
+    do {
+        n-&gt;next = old;                    /* link to the top we saw */
+    } while (!atomic_compare_exchange_weak_explicit(&amp;top, &amp;old, n,
+                 memory_order_release, memory_order_relaxed));
+}
+
+struct node *pop(void) {
+    struct node *old = atomic_load_explicit(&amp;top, memory_order_acquire);
+    while (old &amp;&amp; !atomic_compare_exchange_weak_explicit(&amp;top, &amp;old, old-&gt;next,
+                 memory_order_acquire, memory_order_acquire))
+        ;                                 /* old now holds the new top: retry */
+    return old;
+}</code></pre>
+<p>It is lock-free because a CAS on <code>top</code> fails only if another thread's CAS on <code>top</code> succeeded in between. Each failure means someone else finished an operation, so the structure as a whole always makes progress. No thread ever waits for a particular other thread.</p>
+<ul>
+<li><strong>What it buys:</strong> there is no holder to deschedule, so there is no lock-holder preemption, priority inversion, or deadlock, and the structure can be used from signal and interrupt handlers. Linux's <code>llist</code> (a lock-less list used for deferred work), DPDK's <code>rte_ring</code>, and the Michael and Scott queue (1996) behind Java's <code>ConcurrentLinkedQueue</code> are all lock-free.</li>
+<li><strong>What it doesn't buy:</strong> speed under contention. Every thread still does an RMW on one head line, so throughput is still bounded by line transfers, as with a lock, and failed CAS attempts add more transfers.</li>
+<li><strong>The hard part is freeing memory:</strong> <code>pop</code> reads <code>old-&gt;next</code>, and another thread may already have popped and freed <code>old</code>. That is a use-after-free as well as the ABA problem above. Real implementations free nodes only through hazard pointers, epochs, or RCU.</li>
+</ul>
 
 <h3 id="sec-spinlocks">Spinlocks and Coherence Traffic</h3>
-<p>A <strong>spinlock</strong> waits by looping until the lock is free. The simplest one, <strong>test-and-set</strong>, loops on an atomic exchange. Each exchange is a write, so each one takes the line in the modified state and invalidates every other copy. With several waiters, the lock's line moves from core to core on every iteration, and the holder's release has to win the line back from them. <strong>Test-and-test-and-set</strong> fixes the steady state by spinning on a plain load:</p>
+<p>A <strong>spinlock</strong> waits by looping until the lock is free. The simplest one loops on <strong>test-and-set</strong>, an RMW that sets a word to 1 and returns its old value. The name comes from the IBM System/360's <code>TS</code> instruction (1964), which tested a byte, setting the condition code from its leftmost bit, and set the whole byte to ones, in one indivisible storage access. Today it is an exchange of 1 (x86 <code>xchg</code>, Arm <code>SWP</code>, RISC-V <code>AMOSWAP</code>), and C exposes it as <code>atomic_flag_test_and_set</code>:</p>
+<pre><code>/* test_and_set(p), as one indivisible step */
+int old = *p;
+*p = 1;
+return old;                 /* 0: the lock was free, and now it is ours */</code></pre>
+<pre><code>#include &lt;stdatomic.h&gt;
+#include &lt;immintrin.h&gt;      /* _mm_pause */
+
+atomic_flag lk = ATOMIC_FLAG_INIT;   /* clear: unlocked */
+
+void tas_lock(atomic_flag *l) {
+    while (atomic_flag_test_and_set_explicit(l, memory_order_acquire))
+        _mm_pause();                  /* got 1 back: someone holds it */
+}
+
+void tas_unlock(atomic_flag *l) {
+    atomic_flag_clear_explicit(l, memory_order_release);
+}</code></pre>
+<p>GCC compiles the test-and-set to <code>mov eax, 1</code> and <code>xchg al, [lk]</code>, and the clear to a plain byte store. The acquire keeps the critical section's accesses from moving above the lock, and the release keeps them from moving below the unlock.</p>
+<p>Each exchange is a write, so each one takes the line in the modified state and invalidates every other copy, even when it writes the 1 that was already there (see <a href="#/sync/locked-rmw">Inside a Locked Instruction</a>). With several waiters, the lock's line moves from core to core on every iteration, and the holder's release has to win the line back from them. <strong>Test-and-test-and-set</strong> fixes the steady state by spinning on a plain load:</p>
 <pre><code>void lock(atomic_int *l) {
     for (;;) {
         if (!atomic_exchange_explicit(l, 1, memory_order_acquire))
@@ -513,7 +689,7 @@ lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
 <li><strong>Spinning inflates IPC.</strong> A spin loop retires loads and branches that hit in the L1 at a high IPC and does no work, so a contended run can show higher IPC and more instructions while finishing less. Measure multi-threaded workloads in work per second or time per operation, not IPC (Alameldeen and Wood, 2006).</li>
 <li><strong>For a simulator:</strong> syscall-emulation mode (gem5 SE) handles futex waits and wakes inside the simulator with little or none of the kernel's microseconds, so blocking looks almost free. User-level traces miss kernel lock contention altogether. If locks matter, use full-system simulation, and compare runs by completed work rather than instructions committed.</li>
 </ul>
-<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Section 5.5 (synchronization) · Herlihy and Shavit, <em>The Art of Multiprocessor Programming</em>, chapter 7 (spin locks and contention) · Anderson, "The Performance of Spin Lock Alternatives for Shared-Memory Multiprocessors," IEEE TPDS 1990 · Mellor-Crummey and Scott, "Algorithms for Scalable Synchronization on Shared-Memory Multiprocessors," ACM TOCS 1991 · Franke, Russell, and Kirkwood, "Fuss, Futexes and Furwocks," Ottawa Linux Symposium 2002 · Drepper, "Futexes Are Tricky," 2011 · McKenney, <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em> (RCU and seqlocks) · Coffman, Elphick, and Shoshani, "System Deadlocks," ACM Computing Surveys 1971 · Sha, Rajkumar, and Lehoczky, "Priority Inheritance Protocols," IEEE Transactions on Computers 1990 · Karlin, Li, Manasse, and Owicki, "Empirical Studies of Competitive Spinning for a Shared-Memory Multiprocessor," SOSP 1991 · Alameldeen and Wood, "IPC Considered Harmful for Multiprocessor Workloads," IEEE Micro 2006 · Linux kernel documentation, "Lock types and their rules" and "Runtime locking correctness validator" · Arpaci-Dusseau and Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em>, Chapters 28&ndash;32</p>`,
+<p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Section 5.5 (synchronization) · Herlihy and Shavit, <em>The Art of Multiprocessor Programming</em>, chapter 7 (spin locks and contention) · Peterson, "Myths About the Mutual Exclusion Problem," Information Processing Letters 1981 · Burns and Lynch, "Mutual Exclusion Using Indivisible Reads and Writes," Allerton 1980 · Gharachorloo, Gupta, and Hennessy, "Two Techniques to Enhance the Performance of Memory Consistency Models," ICPP 1991 · Herlihy, "Wait-Free Synchronization," ACM TOPLAS 1991 · Treiber, "Systems Programming: Coping with Parallelism," IBM RJ 5118, 1986 · Michael and Scott, "Simple, Fast, and Practical Non-Blocking and Blocking Concurrent Queue Algorithms," PODC 1996 · Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2 (<code>XCHG</code>, <code>CMPXCHG</code>, <code>LFENCE</code>, <code>MFENCE</code>) and Volume 3 ("Locked Atomic Operations") · Arm Architecture Reference Manual for A-profile (memory barriers) · IBM System/360 Principles of Operation (<code>TS</code>) · Anderson, "The Performance of Spin Lock Alternatives for Shared-Memory Multiprocessors," IEEE TPDS 1990 · Mellor-Crummey and Scott, "Algorithms for Scalable Synchronization on Shared-Memory Multiprocessors," ACM TOCS 1991 · Franke, Russell, and Kirkwood, "Fuss, Futexes and Furwocks," Ottawa Linux Symposium 2002 · Drepper, "Futexes Are Tricky," 2011 · McKenney, <em>Is Parallel Programming Hard, And, If So, What Can You Do About It?</em> (RCU and seqlocks) · Coffman, Elphick, and Shoshani, "System Deadlocks," ACM Computing Surveys 1971 · Sha, Rajkumar, and Lehoczky, "Priority Inheritance Protocols," IEEE Transactions on Computers 1990 · Karlin, Li, Manasse, and Owicki, "Empirical Studies of Competitive Spinning for a Shared-Memory Multiprocessor," SOSP 1991 · Alameldeen and Wood, "IPC Considered Harmful for Multiprocessor Workloads," IEEE Micro 2006 · Linux kernel documentation, "Lock types and their rules" and "Runtime locking correctness validator" · Arpaci-Dusseau and Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em>, Chapters 28&ndash;32</p>`,
   practice: {
     guided: [
       {
@@ -523,6 +699,10 @@ lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
       {
         q: `<p>On a server, putting a waiting thread to sleep and waking it again costs 3.2 µs of CPU time in all (two context switches and the futex calls). Lock waits in a service have two kinds: 70% of waits last 0.5 µs, and 30% last 40 µs. Count only the waiting thread's CPU time, and treat a wait as ending the instant the lock is released. Compare the expected CPU time per wait for:</p><ol><li>Always spinning.</li><li>Always sleeping immediately.</li><li>Spinning for up to 3.2 µs, then sleeping.</li><li>An oracle that knows each wait's length in advance.</li></ol><p>How far is the third strategy from the oracle, and what is its worst case?</p>`,
         a: `<ol><li><strong>Always spin:</strong> 0.7 &times; 0.5 + 0.3 &times; 40 = 0.35 + 12 = <strong>12.35 µs</strong>.</li><li><strong>Always sleep:</strong> every wait costs the block and wake, <strong>3.2 µs</strong>, even the short ones.</li><li><strong>Spin, then sleep:</strong> a short wait ends after 0.5 µs of spinning. A long wait spins the full 3.2 µs and then sleeps for another 3.2 µs, 6.4 µs in all. Expected = 0.7 &times; 0.5 + 0.3 &times; 6.4 = 0.35 + 1.92 = <strong>2.27 µs</strong>.</li><li><strong>Oracle:</strong> spin on short waits (0.5 µs) and sleep at once on long ones (3.2 µs). Expected = 0.35 + 0.3 &times; 3.2 = 0.35 + 0.96 = <strong>1.31 µs</strong>.</li><li>The third strategy costs 2.27 / 1.31 &asymp; <strong>1.73 times</strong> the oracle here. Its worst case is a wait just longer than 3.2 µs: it spends 3.2 µs spinning and 3.2 µs sleeping, 6.4 µs, where the oracle would spend 3.2 µs, a ratio of <strong>2</strong>. No strategy that can't see the future does better than 2 in the worst case.</li></ol>`
+      },
+      {
+        q: `<p>Find an execution of Peterson's lock without a fence on x86 in which both threads enter the critical section.</p><p>Given:</p><ul><li>Thread 0 runs on core 0 and thread 1 on core 1 of an x86-64 machine.</li><li>The lock is the <code>peterson_lock</code> on this page, but every store and load is relaxed (a plain <code>mov</code>), and there is no fence.</li><li>At the start, <code>flag[0] = flag[1] = 0</code> and <code>turn = 0</code>, all in both cores' caches.</li><li>Each core has a FIFO store buffer. A load first checks its own core's store buffer, then reads the cache.</li><li>Both threads call <code>peterson_lock</code> at about the same time.</li></ul><p>Then say what one fence per thread changes.</p>`,
+        a: `<ol class="steps"><li><strong>Both cores buffer their stores.</strong> Thread 0 stores <code>flag[0] = 1</code> and <code>turn = 1</code>, and both sit in core 0's store buffer. Thread 1 stores <code>flag[1] = 1</code> and <code>turn = 0</code>, and both sit in core 1's store buffer. Retiring a store puts it in the buffer, so nothing waits.</li><li><strong>Thread 0 loads <code>flag[1]</code>.</strong> Core 0's buffer has no store to <code>flag[1]</code>, so the load reads the cache and gets 0. The <code>&amp;&amp;</code> short-circuits, <code>turn</code> is never read, and thread 0 enters.</li><li><strong>Thread 1 loads <code>flag[0]</code>.</strong> Core 0's store to <code>flag[0]</code> is still in core 0's buffer, so core 1's cache still holds 0. Thread 1 enters as well.</li><li><strong>Both are inside.</strong> The buffers drain later, and <code>turn</code> ends up holding whichever store reached the cache last, but no thread reads it again. Each thread read the other's flag before the other's store was visible, which is the store-buffering outcome TSO allows.</li><li><strong>With a full fence after the <code>turn</code> store</strong> (<code>mfence</code>, or a <code>seq_cst</code> store compiled to <code>xchg</code>), each thread's flag store is visible before it loads the other's flag. Whichever thread loads second must see the other's flag at 1, so it checks <code>turn</code>. <code>turn</code> holds the value written last, and only one thread can be the one that wrote last, so only that thread waits.</li></ol>`
       }
     ],
     interview: [
@@ -541,6 +721,232 @@ lock(&amp;acct_b);  /* waits */     lock(&amp;acct_a);  /* waits */</code></pre>
       {
         q: `<p>A key-value server runs at 3.0 GHz with one thread per core. With 4 threads, it serves 2.0 million operations per second at an IPC of 1.1 per core. With 8 threads it serves only 1.6 million per second, yet its IPC per core rises to 1.6. Assume that with 4 threads the server's one global lock is almost never contended, and that the useful instructions per operation don't change. What fraction of the instructions at 8 threads do no useful work, and what happened? Which metric should the evaluation report instead?</p>`,
         a: `<ol><li><strong>4 threads:</strong> 4 &times; 3.0 &times; 10<sup>9</sup> &times; 1.1 = 13.2 &times; 10<sup>9</sup> instructions per second, divided by 2.0 &times; 10<sup>6</sup> operations, is <strong>6,600</strong> instructions per operation. With no contention, all of them are useful.</li><li><strong>8 threads:</strong> 8 &times; 3.0 &times; 10<sup>9</sup> &times; 1.6 = 38.4 &times; 10<sup>9</sup> instructions per second, divided by 1.6 &times; 10<sup>6</sup>, is <strong>24,000</strong> instructions per operation.</li><li>Wasted: (24,000 &minus; 6,600) / 24,000 = <strong>72.5%</strong> of the instructions.</li><li>The global lock is now contended, and waiters spin. A spin loop is a load that hits in the L1, a compare, and a branch that predicts well, so it retires at a high IPC while doing nothing, and it raises the average IPC even as throughput falls.</li><li>Report operations per second, or cycles per operation, which goes from 3.0 &times; 10<sup>9</sup> &times; 4 / 2.0 &times; 10<sup>6</sup> = 6,000 to 3.0 &times; 10<sup>9</sup> &times; 8 / 1.6 &times; 10<sup>6</sup> = 15,000 cycles of core time per operation. Alameldeen and Wood make this point for simulation studies: IPC is not a valid comparison when threads can spin. Fixes on the software side are a <code>pause</code> in the spin loop, a queue or sleeping lock, or splitting the global lock.</li></ol>`
+      },
+      {
+        q: `<p>A colleague proposes a Treiber stack push without CAS, using a single exchange. Is the stack still lock-free?</p><pre><code>void push(struct node *n) {
+    struct node *old = atomic_exchange(&amp;top, n);
+    n-&gt;next = old;
+}</code></pre><p>Given:</p><ul><li><code>pop</code> is unchanged from this page and still uses CAS.</li><li>Nodes are never freed, so memory reclamation and ABA are not the issue.</li><li>Any thread can be descheduled between any two of its instructions.</li></ul><p>Then explain what this says about exchange versus CAS.</p>`,
+        a: `<ol><li><strong>Concurrent pushes are fine.</strong> Each exchange returns the previous top and installs its node, so two pushers chain correctly: if pusher 1 swaps in <code>n1</code> over <code>A</code> and pusher 2 swaps in <code>n2</code> over <code>n1</code>, they then set <code>n2-&gt;next = n1</code> and <code>n1-&gt;next = A</code>. Each push is one exchange plus one store, so push alone is even wait-free.</li><li><strong>Pop sees a half-built node.</strong> Between the exchange and <code>n-&gt;next = old</code>, <code>top</code> points to <code>n</code>, whose <code>next</code> field is not set yet. A <code>pop</code> in that window reads garbage from <code>n-&gt;next</code> and CASes it into <code>top</code>, which loses every node below <code>n</code> or installs a wild pointer.</li><li><strong>The only fix is to wait.</strong> The pusher can set <code>n-&gt;next</code> to a reserved "not yet linked" value before the exchange, and <code>pop</code> can spin until it changes. But if the pusher is descheduled between its two instructions, every popper spins until it runs again. One stalled thread blocks all the others, so the stack is no longer lock-free.</li><li><strong>Why CAS avoids this.</strong> With CAS, the pusher sets <code>n-&gt;next</code> first and publishes <code>n</code> only if <code>top</code> is still the value it linked to. The node is complete before any other thread can see it. Exchange publishes unconditionally, so the pusher has to publish first and finish linking afterward. This is the consensus-number gap on this page in practice: exchange can build a lock, but not every lock-free structure.</li></ol>`
+      }
+    ]
+  }
+},
+
+{
+  id: "c11-atomics",
+  region: "task",
+  title: "The C11 Atomics API",
+  sections: [
+    { id: "types", label: "Atomic Types and Initialization" },
+    { id: "orders", label: "Memory Orders" },
+    { id: "load-store", label: "Load and Store" },
+    { id: "exchange", label: "Exchange and Compare-Exchange" },
+    { id: "fetch", label: "Fetch-and-Modify" },
+    { id: "flag", label: "The Atomic Flag" },
+    { id: "fences", label: "Fences" },
+    { id: "lock-free", label: "Lock-Free Queries" },
+    { id: "gcc", label: "GCC Builtins" },
+    { id: "codegen", label: "What Each Call Compiles To" },
+    { id: "refcount", label: "Putting It Together: A Reference Count" }
+  ],
+  body: `
+<p>This page lists every operation in C's <code>&lt;stdatomic.h&gt;</code>, with its arguments, its return value, and the memory orders it accepts, followed by GCC's builtins and the instructions each call becomes on x86-64 and Arm64. The ideas behind the operations are on <a href="#/sync">Locks and Synchronization</a> (exchange, compare-and-swap, test-and-set, fences) and <a href="#/c11-ordering">C11 Memory Ordering</a> (what acquire and release guarantee). Linux's man-pages project has no pages for <code>&lt;stdatomic.h&gt;</code>, so the sources are the C standard (C17, section 7.17), the GCC manual, and GCC 15's output, checked by compiling each call.</p>
+<p>The signatures use the standard's notation:</p>
+<ul>
+<li><code>A</code> is an atomic type, such as <code>atomic_int</code> or <code>_Atomic(struct node *)</code>.</li>
+<li><code>C</code> is the matching non-atomic type, such as <code>int</code>.</li>
+<li><code>M</code> is the type of an arithmetic operand: <code>C</code> for integers, <code>ptrdiff_t</code> for pointers.</li>
+</ul>
+<p>Each operation is a generic function (a macro in practice) that works on any atomic type. Every operation has a plain form, which uses <code>memory_order_seq_cst</code>, and an <code>_explicit</code> form that takes the order as its last argument (two orders for compare-exchange).</p>
+
+<h3 id="sec-types">Atomic Types and Initialization</h3>
+<ul>
+<li><strong><code>_Atomic(T)</code> or <code>_Atomic T</code>:</strong> makes any type atomic, including pointers and small structs. <code>&lt;stdatomic.h&gt;</code> names the common ones: <code>atomic_bool</code>, <code>atomic_char</code>, <code>atomic_int</code>, <code>atomic_uint</code>, <code>atomic_long</code>, <code>atomic_llong</code>, <code>atomic_size_t</code>, <code>atomic_intptr_t</code>, <code>atomic_uintptr_t</code>, and the rest of the integer types.</li>
+<li><strong>Plain operators are atomic too:</strong> on an <code>_Atomic</code> variable, <code>x++</code>, <code>x += 5</code>, <code>x = 3</code>, and reading <code>x</code> are all <code>seq_cst</code> atomic operations. Writing the calls out makes the order visible.</li>
+<li><strong><code>void atomic_init(volatile A *obj, C value)</code>:</strong> sets the initial value of an atomic object that was not initialized where it was declared, for example one inside <code>malloc</code>ed memory. It is <em>not</em> atomic, so it must happen before any other thread can see the object.</li>
+<li><strong>Declaration:</strong> <code>atomic_int n = 0;</code> initializes directly. The old <code>ATOMIC_VAR_INIT(value)</code> macro was deprecated in C17 and removed in C23.</li>
+<li><strong>Size and alignment:</strong> an atomic type may be larger or more aligned than its plain type (a 16-byte struct may get 16-byte alignment so it can use <code>cmpxchg16b</code>), so don't assume <code>sizeof(_Atomic T) == sizeof(T)</code>.</li>
+</ul>
+
+<h3 id="sec-orders">Memory Orders</h3>
+<p><code>memory_order</code> is an enumeration with six values. Each operation accepts only some of them, and passing one it doesn't accept is undefined behavior. GCC warns with <code>-Winvalid-memory-model</code> when it can see the order at compile time.</p>
+<div class="tbl"><table>
+<tr><th>Order</th><th>What it guarantees</th><th>Allowed on</th></tr>
+<tr><td><code>memory_order_relaxed</code></td><td>Atomicity only. No ordering of other accesses around it.</td><td>Every operation</td></tr>
+<tr><td><code>memory_order_consume</code></td><td>Acquire, but only for accesses that depend on the loaded value. Every compiler implements it as acquire.</td><td>Loads, RMWs, fences</td></tr>
+<tr><td><code>memory_order_acquire</code></td><td>Later accesses in this thread can't move before it.</td><td>Loads, RMWs, fences</td></tr>
+<tr><td><code>memory_order_release</code></td><td>Earlier accesses in this thread can't move after it.</td><td>Stores, RMWs, fences</td></tr>
+<tr><td><code>memory_order_acq_rel</code></td><td>Both acquire and release.</td><td>RMWs, fences</td></tr>
+<tr><td><code>memory_order_seq_cst</code></td><td>Acquire and release as fits the operation, plus one total order over all <code>seq_cst</code> operations that every thread agrees on. The default.</td><td>Every operation</td></tr>
+</table></div>
+<p>RMWs here are exchange, compare-exchange, the fetch operations, and <code>atomic_flag_test_and_set</code>. <code>atomic_flag_clear</code> is a store and follows the store rule.</p>
+
+<h3 id="sec-load-store">Load and Store</h3>
+<pre><code>C    atomic_load(const volatile A *obj);
+C    atomic_load_explicit(const volatile A *obj, memory_order order);
+
+void atomic_store(volatile A *obj, C desired);
+void atomic_store_explicit(volatile A *obj, C desired, memory_order order);</code></pre>
+<ul>
+<li><strong><code>atomic_load</code>:</strong> returns the value of <code>*obj</code>. The order may be <code>relaxed</code>, <code>consume</code>, <code>acquire</code>, or <code>seq_cst</code>, never <code>release</code> or <code>acq_rel</code>.</li>
+<li><strong><code>atomic_store</code>:</strong> replaces <code>*obj</code> with <code>desired</code>. The order may be <code>relaxed</code>, <code>release</code>, or <code>seq_cst</code>, never <code>consume</code>, <code>acquire</code>, or <code>acq_rel</code>.</li>
+<li>A load can't release because it publishes nothing, and a store can't acquire because it observes nothing.</li>
+</ul>
+
+<h3 id="sec-exchange">Exchange and Compare-Exchange</h3>
+<pre><code>C     atomic_exchange(volatile A *obj, C desired);
+C     atomic_exchange_explicit(volatile A *obj, C desired, memory_order order);
+
+_Bool atomic_compare_exchange_strong(volatile A *obj, C *expected, C desired);
+_Bool atomic_compare_exchange_strong_explicit(volatile A *obj, C *expected, C desired,
+                                              memory_order success, memory_order failure);
+_Bool atomic_compare_exchange_weak(volatile A *obj, C *expected, C desired);
+_Bool atomic_compare_exchange_weak_explicit(volatile A *obj, C *expected, C desired,
+                                            memory_order success, memory_order failure);</code></pre>
+<ul>
+<li><strong><code>atomic_exchange</code>:</strong> stores <code>desired</code> into <code>*obj</code> and returns the value it replaced, in one step. Any order is allowed.</li>
+<li><strong><code>atomic_compare_exchange_*</code>:</strong> if <code>*obj</code> equals <code>*expected</code>, stores <code>desired</code> and returns true. Otherwise it copies the current value of <code>*obj</code> into <code>*expected</code> and returns false. <code>expected</code> is a pointer for that reason: after a failure, it already holds the value to retry from.</li>
+<li><strong>Equality is bitwise:</strong> the comparison works on the object's bytes, as <code>memcmp</code> would, so padding bytes in a struct and the two encodings of a floating-point zero can make "equal" values compare unequal.</li>
+<li><strong><code>success</code>:</strong> the order of the read-modify-write when the store happens. Any order is allowed.</li>
+<li><strong><code>failure</code>:</strong> the order of the plain load when the comparison fails. It may not be <code>release</code> or <code>acq_rel</code>, since nothing is stored, and C17 also requires it to be no stronger than <code>success</code>.</li>
+<li><strong>Strong and weak:</strong> the weak form may fail even when the values are equal (a spurious failure, on LL/SC machines when the reservation is lost). Use weak inside a retry loop, and strong when a single attempt decides something. On x86 both are <code>lock cmpxchg</code>.</li>
+</ul>
+
+<h3 id="sec-fetch">Fetch-and-Modify</h3>
+<pre><code>C atomic_fetch_add(volatile A *obj, M operand);
+C atomic_fetch_sub(volatile A *obj, M operand);
+C atomic_fetch_or (volatile A *obj, M operand);
+C atomic_fetch_xor(volatile A *obj, M operand);
+C atomic_fetch_and(volatile A *obj, M operand);
+/* each also has an _explicit form: (volatile A *obj, M operand, memory_order order) */</code></pre>
+<ul>
+<li><strong>What they do:</strong> apply the operation to <code>*obj</code> and return the value <em>before</em> the change. C has no form that returns the new value, so compute it from the old one (<code>atomic_fetch_add(&amp;n, 1) + 1</code>). Any order is allowed.</li>
+<li><strong>Types:</strong> integer types, and pointers for add and sub only. None of them apply to <code>atomic_bool</code>.</li>
+<li><strong>Overflow:</strong> signed integers wrap around in two's complement, with no undefined behavior, unlike ordinary signed arithmetic.</li>
+<li><strong>The pointer trap:</strong> on an atomic pointer, GCC adds bytes, not elements. Its <code>&lt;stdatomic.h&gt;</code> maps <code>atomic_fetch_add</code> to <code>__atomic_fetch_add</code>, which treats the pointer as an integer, so adding 1 to an <code>_Atomic(int *)</code> advances it by 1 byte. Portable code keeps an atomic index instead of doing atomic pointer arithmetic.</li>
+<li><strong>Missing operations:</strong> C has no atomic multiply, min, or max. Build them with a compare-exchange loop.</li>
+</ul>
+
+<h3 id="sec-flag">The Atomic Flag</h3>
+<pre><code>atomic_flag f = ATOMIC_FLAG_INIT;      /* the only portable initializer: clear */
+
+_Bool atomic_flag_test_and_set(volatile atomic_flag *obj);
+_Bool atomic_flag_test_and_set_explicit(volatile atomic_flag *obj, memory_order order);
+void  atomic_flag_clear(volatile atomic_flag *obj);
+void  atomic_flag_clear_explicit(volatile atomic_flag *obj, memory_order order);</code></pre>
+<ul>
+<li><strong><code>atomic_flag</code>:</strong> a boolean with only these two operations. It is the one type that is guaranteed lock-free on every implementation, so it is what the other types fall back on when the hardware lacks a wide enough atomic.</li>
+<li><strong><code>atomic_flag_test_and_set</code>:</strong> sets the flag and returns whether it was already set. Any order is allowed. The test-and-set spinlock is on <a href="#/sync/spinlocks">Spinlocks and Coherence Traffic</a>.</li>
+<li><strong><code>atomic_flag_clear</code>:</strong> clears the flag. It is a store, so the order may not be <code>consume</code>, <code>acquire</code>, or <code>acq_rel</code>.</li>
+<li>C has no way to read the flag without setting it (C++20 added <code>test()</code>), so use an <code>atomic_bool</code> when a waiter needs to spin on a plain load, as test-and-test-and-set does.</li>
+</ul>
+
+<h3 id="sec-fences">Fences</h3>
+<pre><code>void atomic_thread_fence(memory_order order);
+void atomic_signal_fence(memory_order order);
+C    kill_dependency(C y);</code></pre>
+<ul>
+<li><strong><code>atomic_thread_fence</code>:</strong> a standalone fence that orders this thread's atomic accesses around it. A release fence followed by a relaxed store acts like a release store, and a relaxed load followed by an acquire fence acts like an acquire load. That lets one fence cover several relaxed accesses, or acquire only on the path that needs it. With <code>relaxed</code> it does nothing.</li>
+<li><strong><code>atomic_signal_fence</code>:</strong> the same ordering, but only against a signal handler running on the same thread. It stops the compiler from reordering and emits no instruction.</li>
+<li><strong><code>kill_dependency</code>:</strong> returns <code>y</code> and ends the dependency chain that <code>memory_order_consume</code> would track. Since compilers treat consume as acquire, it has no effect in practice.</li>
+</ul>
+<p>Hardware fences, and why a fence is not an issue or retirement rule, are on <a href="#/sync/fences">What a Fence Does</a>.</p>
+
+<h3 id="sec-lock-free">Lock-Free Queries</h3>
+<ul>
+<li><strong><code>_Bool atomic_is_lock_free(const volatile A *obj)</code>:</strong> true if operations on <code>*obj</code> use atomic instructions rather than a hidden lock. Wide types (a 16-byte struct, for example) may be implemented with a lock inside libatomic, and such an object is not safe to use from a signal handler or across processes.</li>
+<li><strong>The <code>ATOMIC_*_LOCK_FREE</code> macros:</strong> <code>ATOMIC_BOOL_LOCK_FREE</code>, <code>ATOMIC_CHAR_LOCK_FREE</code>, <code>ATOMIC_SHORT_LOCK_FREE</code>, <code>ATOMIC_INT_LOCK_FREE</code>, <code>ATOMIC_LONG_LOCK_FREE</code>, <code>ATOMIC_LLONG_LOCK_FREE</code>, <code>ATOMIC_POINTER_LOCK_FREE</code>, and the <code>CHAR16_T</code>, <code>CHAR32_T</code>, and <code>WCHAR_T</code> forms. Each one is 0 (never lock-free), 1 (sometimes, depending on the object), or 2 (always). On x86-64 and Arm64 they are all 2.</li>
+</ul>
+
+<h3 id="sec-gcc">GCC Builtins</h3>
+<p>GCC and Clang provide <code>__atomic</code> builtins that work on ordinary, non-<code>_Atomic</code> variables. Linux and many C libraries use them, since the kernel doesn't use <code>_Atomic</code>. The orders are the integer constants <code>__ATOMIC_RELAXED</code>, <code>__ATOMIC_CONSUME</code>, <code>__ATOMIC_ACQUIRE</code>, <code>__ATOMIC_RELEASE</code>, <code>__ATOMIC_ACQ_REL</code>, and <code>__ATOMIC_SEQ_CST</code>, with the same rules as above.</p>
+<pre><code>type __atomic_load_n(type *ptr, int memorder);
+void __atomic_store_n(type *ptr, type val, int memorder);
+type __atomic_exchange_n(type *ptr, type val, int memorder);
+bool __atomic_compare_exchange_n(type *ptr, type *expected, type desired, bool weak,
+                                 int success_memorder, int failure_memorder);
+type __atomic_fetch_add(type *ptr, type val, int memorder);   /* also sub, and, xor, or, nand */
+type __atomic_add_fetch(type *ptr, type val, int memorder);   /* returns the new value */
+bool __atomic_test_and_set(void *ptr, int memorder);
+void __atomic_clear(bool *ptr, int memorder);
+void __atomic_thread_fence(int memorder);
+void __atomic_signal_fence(int memorder);
+bool __atomic_always_lock_free(size_t size, void *ptr);       /* compile-time answer */
+bool __atomic_is_lock_free(size_t size, void *ptr);</code></pre>
+<ul>
+<li><strong><code>_n</code> forms</strong> take and return values. The forms without <code>_n</code> (<code>__atomic_load</code>, <code>__atomic_store</code>, <code>__atomic_exchange</code>, <code>__atomic_compare_exchange</code>) pass values through pointers, so they work on types of any size.</li>
+<li><strong>Compare-exchange</strong> takes <code>weak</code> as an argument instead of having two names.</li>
+<li><strong>Both directions of fetch:</strong> <code>__atomic_fetch_OP</code> returns the old value and <code>__atomic_OP_fetch</code> returns the new one, and there is a <code>nand</code> that C lacks.</li>
+<li><strong>The older <code>__sync</code> builtins</strong> (<code>__sync_fetch_and_add</code>, <code>__sync_val_compare_and_swap</code>, <code>__sync_bool_compare_and_swap</code>, <code>__sync_synchronize</code>) take no order and are full barriers, with two exceptions. <code>__sync_lock_test_and_set(ptr, value)</code> is only an acquire barrier, and on some targets the only value it can store is the constant 1. <code>__sync_lock_release(ptr)</code> is a release store of 0. New code should use <code>__atomic</code>.</li>
+</ul>
+
+<h3 id="sec-codegen">What Each Call Compiles To</h3>
+<p>The x86-64 column is GCC 15 at <code>-O2</code>, checked by compiling each call. The Arm64 columns follow the standard C11 mappings, without LSE (Armv8.0, <code>-march=armv8-a</code>) and with it (Armv8.1 and later, or <code>-moutline-atomics</code>, which picks at run time).</p>
+<div class="tbl"><table>
+<tr><th>Call</th><th>x86-64</th><th>Arm64 v8.0</th><th>Arm64 with LSE</th></tr>
+<tr><td>load, <code>relaxed</code></td><td><code>mov</code></td><td><code>ldr</code></td><td><code>ldr</code></td></tr>
+<tr><td>load, <code>acquire</code> or <code>seq_cst</code></td><td><code>mov</code></td><td><code>ldar</code></td><td><code>ldar</code> (<code>ldapr</code> for acquire with RCpc)</td></tr>
+<tr><td>store, <code>relaxed</code></td><td><code>mov</code></td><td><code>str</code></td><td><code>str</code></td></tr>
+<tr><td>store, <code>release</code></td><td><code>mov</code></td><td><code>stlr</code></td><td><code>stlr</code></td></tr>
+<tr><td>store, <code>seq_cst</code></td><td><code>xchg</code></td><td><code>stlr</code></td><td><code>stlr</code></td></tr>
+<tr><td>exchange, <code>seq_cst</code></td><td><code>xchg</code></td><td><code>ldaxr</code> / <code>stlxr</code> loop</td><td><code>swpal</code></td></tr>
+<tr><td>compare-exchange, <code>seq_cst</code></td><td><code>lock cmpxchg</code></td><td><code>ldaxr</code> / <code>cmp</code> / <code>stlxr</code> loop</td><td><code>casal</code></td></tr>
+<tr><td>fetch_add, result used</td><td><code>lock xadd</code></td><td><code>ldaxr</code> / <code>add</code> / <code>stlxr</code> loop</td><td><code>ldaddal</code></td></tr>
+<tr><td>fetch_add, result unused</td><td><code>lock add</code></td><td><code>ldaxr</code> / <code>add</code> / <code>stlxr</code> loop</td><td><code>ldaddal</code></td></tr>
+<tr><td>fetch_or, result used</td><td><code>lock cmpxchg</code> loop</td><td><code>ldaxr</code> / <code>orr</code> / <code>stlxr</code> loop</td><td><code>ldsetal</code></td></tr>
+<tr><td>fetch_or of one bit, only that bit tested</td><td><code>lock bts</code></td><td><code>ldaxr</code> / <code>orr</code> / <code>stlxr</code> loop</td><td><code>ldsetal</code></td></tr>
+<tr><td>flag test-and-set</td><td><code>xchg</code> (byte)</td><td><code>ldaxrb</code> / <code>stlxrb</code> loop</td><td><code>swpalb</code></td></tr>
+<tr><td>fence, <code>acquire</code></td><td>nothing (compiler barrier only)</td><td><code>dmb ishld</code></td><td><code>dmb ishld</code></td></tr>
+<tr><td>fence, <code>release</code> or <code>acq_rel</code></td><td>nothing (compiler barrier only)</td><td><code>dmb ish</code></td><td><code>dmb ish</code></td></tr>
+<tr><td>fence, <code>seq_cst</code></td><td><code>lock or qword [rsp], 0</code> (older GCC: <code>mfence</code>)</td><td><code>dmb ish</code></td><td><code>dmb ish</code></td></tr>
+<tr><td>signal fence, any order</td><td>nothing</td><td>nothing</td><td>nothing</td></tr>
+</table></div>
+<ul>
+<li><strong>x86 loads and stores are free:</strong> TSO already gives every load acquire and every store release, so only <code>seq_cst</code> stores and fences cost anything. That is also why code with missing orders often works on x86 and breaks on Arm.</li>
+<li><strong>Why x86 fetch_or loops:</strong> <code>lock xadd</code> returns the old value for add, but there is no <code>lock</code> instruction that returns the old value for OR, AND, or XOR. When the result is used, the compiler falls back to a <code>lock cmpxchg</code> loop. When only one bit of it is tested, <code>lock bts</code> returns that bit in the carry flag.</li>
+<li><strong>Arm <code>seq_cst</code> needs no <code>dmb</code>:</strong> <code>ldar</code> may not pass an earlier <code>stlr</code>, so <code>seq_cst</code> loads and stores are just <code>ldar</code> and <code>stlr</code>. The LSE suffixes encode the order: none for relaxed, <code>a</code> for acquire, <code>l</code> for release, <code>al</code> for both.</li>
+</ul>
+
+<h3 id="sec-refcount">Putting It Together: A Reference Count</h3>
+<p>A shared object freed when its last user lets go shows how to pick the weakest order that is still correct for each call:</p>
+<pre><code>struct obj { atomic_int refs; /* ... payload ... */ };
+
+void obj_get(struct obj *o) {
+    atomic_fetch_add_explicit(&amp;o-&gt;refs, 1, memory_order_relaxed);
+}
+
+void obj_put(struct obj *o) {
+    if (atomic_fetch_sub_explicit(&amp;o-&gt;refs, 1, memory_order_release) == 1) {
+        atomic_thread_fence(memory_order_acquire);
+        free(o);
+    }
+}</code></pre>
+<ul>
+<li><strong>Increment, relaxed:</strong> a thread can take a new reference only through a reference it already holds, so the count can't reach 0 during the increment, and the increment publishes nothing. It needs atomicity and nothing else.</li>
+<li><strong>Decrement, release:</strong> each thread's last writes to the object must be complete before its decrement can be seen, or the thread that frees the object could free it while a write is still pending.</li>
+<li><strong>Acquire fence, only on the last decrement:</strong> the thread that saw the count reach 0 must see every other thread's writes before it frees. Putting the acquire in a fence on that one path saves the acquire on every other decrement. This is the pattern in the Boost.Atomic documentation.</li>
+</ul>
+<p class="refs">References: ISO/IEC 9899:2018 (C17), Section 7.17, "Atomics &lt;stdatomic.h&gt;" · GCC manual, "Built-in Functions for Memory Model Aware Atomic Operations" and "Legacy __sync Built-in Functions for Atomic Memory Access" · Sewell et al., "C/C++11 mappings to processors" (Cambridge) · Arm Architecture Reference Manual for A-profile (LSE atomics, <code>LDAR</code>, <code>STLR</code>, <code>DMB</code>) · Intel 64 and IA-32 Architectures Software Developer's Manual, Volume 2 (<code>XCHG</code>, <code>CMPXCHG</code>, <code>XADD</code>, <code>BTS</code>) · Boost.Atomic documentation, "Usage examples: reference counting"</p>`,
+  practice: {
+    guided: [
+      {
+        q: `<p>Which of these calls are invalid, and why?</p><p>Given:</p><ul><li><code>atomic_int x</code>, <code>int e</code>, and <code>atomic_flag f</code> are declared.</li><li>The calls:<ol><li><code>atomic_load_explicit(&amp;x, memory_order_release)</code></li><li><code>atomic_store_explicit(&amp;x, 4, memory_order_acquire)</code></li><li><code>atomic_exchange_explicit(&amp;x, 4, memory_order_acq_rel)</code></li><li><code>atomic_compare_exchange_strong_explicit(&amp;x, &amp;e, 4, memory_order_acquire, memory_order_release)</code></li><li><code>atomic_compare_exchange_weak_explicit(&amp;x, &amp;e, 4, memory_order_release, memory_order_relaxed)</code></li><li><code>atomic_flag_clear_explicit(&amp;f, memory_order_acquire)</code></li><li><code>atomic_thread_fence(memory_order_acq_rel)</code></li></ol></li></ul>`,
+        a: `<ol class="steps"><li><strong>Call 1 is invalid.</strong> A load observes but publishes nothing, so it can't be a release. Use <code>acquire</code>.</li><li><strong>Call 2 is invalid.</strong> A store publishes but observes nothing, so it can't be an acquire. Use <code>release</code>.</li><li><strong>Call 3 is valid.</strong> Exchange is a read-modify-write, so every order is allowed, and <code>acq_rel</code> is the usual choice when the old value is used and the new one publishes data.</li><li><strong>Call 4 is invalid.</strong> The failure order applies to a plain load (nothing is stored when the comparison fails), so it may not be <code>release</code> or <code>acq_rel</code>. <code>memory_order_acquire, memory_order_acquire</code> is the likely intent.</li><li><strong>Call 5 is valid.</strong> A release on success with a relaxed failure is the standard order for a push that publishes a node. On failure the loop only retries, so it needs no ordering.</li><li><strong>Call 6 is invalid.</strong> <code>atomic_flag_clear</code> is a store. Unlocking a test-and-set lock uses <code>release</code>.</li><li><strong>Call 7 is valid.</strong> Fences accept every order. <code>acq_rel</code> makes it both an acquire fence and a release fence, but it is still not a <code>seq_cst</code> fence and doesn't order an earlier store against a later load.</li></ol>`
+      },
+      {
+        q: `<p>Choose the weakest correct memory order for each atomic access in a single-producer, single-consumer ring buffer.</p><p>Given:</p><ul><li>The ring holds 1,024 slots of 64-byte messages, as in a queue between one network-receive thread and one worker thread.</li><li><code>atomic_size_t head</code> (next slot to read) is written only by the consumer, and <code>atomic_size_t tail</code> (next slot to write) only by the producer. Both start at 0 and only increase.</li><li>The producer, to enqueue: load <code>tail</code>, load <code>head</code>, and if <code>tail - head</code> is 1,024 slots, report full. Otherwise copy the message into <code>slot[tail % 1024]</code> with ordinary stores, then store <code>tail + 1</code> to <code>tail</code>.</li><li>The consumer, to dequeue: load <code>head</code>, load <code>tail</code>, and if they are equal, report empty. Otherwise copy the message out of <code>slot[head % 1024]</code> with ordinary loads, then store <code>head + 1</code> to <code>head</code>.</li></ul>`,
+        a: `<ol class="steps"><li><strong>Each side's own index: relaxed load.</strong> The producer is the only writer of <code>tail</code>, so it always reads its own latest value, and no other thread's data depends on that read. The same holds for the consumer's load of <code>head</code>.</li><li><strong>Producer's store to <code>tail</code>: release.</strong> It publishes the slot. The message's ordinary stores must be visible before the consumer can see the new <code>tail</code>.</li><li><strong>Consumer's load of <code>tail</code>: acquire.</strong> It pairs with the release in step 2. Once the consumer sees the new <code>tail</code>, its later loads of the slot are guaranteed to see the message.</li><li><strong>Consumer's store to <code>head</code>: release.</strong> It hands the slot back. The consumer's reads of the message must be complete before the producer can see that the slot is free, or the producer could overwrite the message while it is still being read.</li><li><strong>Producer's load of <code>head</code>: acquire.</strong> It pairs with step 4, so the producer's later stores into a freed slot come after the consumer finished reading it.</li><li><strong>No seq_cst anywhere.</strong> Each index has one writer and one reader, and every dependency runs through a release-acquire pair. On x86 all of this compiles to plain <code>mov</code> instructions. On Arm64 it compiles to <code>ldr</code>, <code>ldar</code> (or <code>ldapr</code>), and <code>stlr</code>.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>Explain when <code>atomic_compare_exchange_weak</code> and <code>atomic_compare_exchange_strong</code> differ in what they compile to and in how they behave, and when you need the strong form.</p><p>Given:</p><ul><li>Three targets: x86-64, Arm64 at Armv8.0 (no LSE), and Arm64 with LSE (for example Neoverse V2).</li><li>Two uses: a lock-free counter update in a retry loop, and a one-shot "claim this slot" CAS whose failure means another thread owns the slot.</li></ul>`,
+        a: `<ol><li><strong>x86-64:</strong> both are <code>lock cmpxchg</code>, which never fails spuriously. They compile and behave the same.</li><li><strong>Armv8.0:</strong> the weak form is one <code>ldaxr</code>, compare, <code>stlxr</code> attempt. The <code>stlxr</code> can fail even when the values matched, if the reservation was lost to an interrupt, a context switch, or an eviction of the line, or because the monitor tracks a larger granule than the variable. The strong form wraps that attempt in a loop that retries until the store-exclusive succeeds or the comparison really fails.</li><li><strong>Arm64 with LSE:</strong> both are a single <code>casal</code>, which never fails spuriously. They are the same again.</li><li><strong>Retry loop:</strong> use weak. A spurious failure just costs one more pass, and the strong form's inner loop inside an outer loop only makes the code bigger.</li><li><strong>One-shot claim:</strong> use strong. There a failure means "someone else owns the slot," and a spurious failure would wrongly give up a free slot. With weak, it would have to be wrapped in a loop that re-checks the value, which is exactly what strong does.</li><li><strong>The same holds on any LL/SC machine</strong> (RISC-V <code>LR</code>/<code>SC</code>, POWER <code>lwarx</code>/<code>stwcx.</code>), which is why the weak form exists at all.</li></ol>`
+      },
+      {
+        q: `<p>A thread pool keeps a 32-bit mask of idle workers in an <code>atomic_uint</code>. Explain the x86-64 code GCC 15 emits for each of the three claim functions below, and which one to use.</p><p>Given:</p><ul><li>Variant 1: <code>old = atomic_fetch_or(&amp;mask, 1u &lt;&lt; k); return old;</code></li><li>Variant 2: <code>return atomic_fetch_or(&amp;mask, 1u &lt;&lt; k) &amp; (1u &lt;&lt; k);</code></li><li>Variant 3: <code>atomic_fetch_or(&amp;mask, 1u &lt;&lt; k);</code> with the result unused.</li><li>The caller only needs to know whether bit <code>k</code> was already set.</li><li>64 threads on a 2-socket server update the mask often.</li></ul>`,
+        a: `<ol><li><strong>Variant 1 becomes a <code>lock cmpxchg</code> loop.</strong> x86 has no locked instruction that ORs memory and returns the old value. <code>lock xadd</code> exists only for add. So GCC loads the mask, ORs it in a register, and tries <code>lock cmpxchg</code>, retrying if the mask changed in between.</li><li><strong>Variant 2 becomes one <code>lock bts</code>.</strong> When only bit <code>k</code> of the old value is used, GCC recognizes the pattern and emits <code>lock bts [mask], k</code>, which sets the bit and returns its old value in the carry flag. It never fails and never retries.</li><li><strong>Variant 3 becomes <code>lock or</code>.</strong> With the result unused, the compiler can use the plain locked OR. But the caller then can't tell whether bit <code>k</code> was already set, so variant 3 doesn't meet the requirement.</li><li><strong>Why it matters with 64 threads:</strong> every locked instruction needs the line in M state, and moving it between sockets costs 100 to 200 ns. The <code>lock cmpxchg</code> loop needs a load and then a CAS, and if another thread updates the mask between them, it loses the line and pays again. Under heavy contention the retries multiply the transfers. <code>lock bts</code> takes the line once per claim.</li><li><strong>Use variant 2.</strong> It returns exactly what the caller needs, compiles to one instruction that always succeeds, and on Arm64 with LSE becomes one <code>ldsetal</code> either way.</li></ol>`
       }
     ]
   }
