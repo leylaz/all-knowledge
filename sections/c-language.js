@@ -140,7 +140,8 @@ section({
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <ul>
 <li><a href="#/c-hood">C Under the Hood</a>: where each variable lives, how types and structs are laid out in bytes, pointers as addresses, the x86-64 calling convention, what <code>malloc</code> does, and how the optimizer uses undefined behavior.</li>
-<li><a href="#/c-stack">The Call Stack and Stack Frames</a>: why a call needs a stack for its return address, a clickable map of two real stack frames, then each part in turn: <code>call</code>, <code>ret</code>, and <code>rip</code>, stack arguments, locals, callee-saved and caller-saved registers, recursion depth, the <code>rbp</code> chain, the canary, 16 B alignment, the red zone, and the Windows differences.</li>
+<li><a href="#/c-arrays">Arrays and Address Arithmetic</a>: how an array is laid out, pointer arithmetic and the types it produces, row-major nested arrays and the instructions that index them, arrays of pointers, how the compiler turns fixed- and variable-size matrix loops into pointer stepping, and why nothing checks bounds.</li>
+<li><a href="#/c-stack">The Call Stack and Stack Frames</a>: why a call needs a stack for its return address, a clickable map of two real stack frames, then each part in turn: <code>call</code>, <code>ret</code>, and <code>rip</code>, stack arguments, locals, callee-saved and caller-saved registers, recursion depth, the <code>rbp</code> chain, buffer overflows and the canary, 16 B alignment, the red zone, and the Windows differences.</li>
 <li><a href="#/c-syntax">Syntax and Semantics</a>: reading declarations, integer promotions and conversions, precedence and sequencing traps, qualifiers, aggregates, the preprocessor, <code>typedef</code> versus <code>#define</code>, and what each standard from C89 to C23 added.</li>
 <li><a href="#/c-widths">C and C++ Integer Widths and Data Models</a>: why C and C++ set minimum sizes rather than exact ones, the storage and range orderings and the padding bits that separate them, data models (ILP32, LP64, LLP64, ILP64) and why Windows chose LLP64, measuring a width with <code>sizeof</code> and <code>numeric_limits</code>, exact, least, and fast types, what breaks between LP64 and LLP64, and pointer tagging with <code>uintptr_t</code>.</li>
 <li><a href="#/c-extend">Narrow Integer Types in 64-Bit Registers</a>: why a narrow type needs zero or sign extension in a wider register, a <code>uint16_t</code> loop on AArch64 before and after the optimizer, and the AArch64 extension instructions.</li>
@@ -282,6 +283,7 @@ struct B { double v; int n; char tag; };   // sizeof = 16
 <li><strong>Function pointers</strong> compile to an indirect <code>call rax</code>, which the branch target buffer must predict. A simulator that dispatches each simulated instruction through a table of function pointers has one indirect branch per simulated instruction, and its targets are as predictable as the simulated program's opcode sequence.</li>
 <li><strong>Pointer arithmetic is only defined inside one array</strong> (plus one past the end). Comparing pointers into different objects with <code>&lt;</code>, or forming an address far outside the object, is undefined, even though the hardware would compute something.</li>
 </ul>
+<p>The full mapping from arrays and pointer expressions to address arithmetic, including what the optimizer does to matrix loops, is on <a href="#/c-arrays">Arrays and Address Arithmetic</a>.</p>
 
 <h3 id="sec-abi">Calls and the x86-64 ABI</h3>
 <p>The System V AMD64 ABI (Linux, macOS, BSD) decides where arguments and results go:</p>
@@ -371,6 +373,252 @@ struct B { double v; int n; char tag; };   // sizeof = 16
 },
 
 {
+  id: "c-arrays",
+  region: "clang",
+  title: "Arrays and Address Arithmetic",
+  sections: [
+    { id: "layout", label: "One Contiguous Block" },
+    { id: "ptr", label: "Pointer Arithmetic and Its Types" },
+    { id: "nested", label: "Nested Arrays in Row-Major Order" },
+    { id: "ptrs", label: "Two-Dimensional Arrays Versus Arrays of Pointers" },
+    { id: "fixed", label: "Fixed Dimensions: Indexing Becomes Pointer Stepping" },
+    { id: "vla", label: "Variable Dimensions: A Multiply per Row" },
+    { id: "bounds", label: "No Bounds Checks" }
+  ],
+  body: `
+<p>A C array is the simplest aggregate there is: a run of equal-size elements and a name for where it starts. Every index and every pointer step compiles to an address computation, and an optimizing compiler rewrites those computations so freely that the assembly often looks nothing like the loop that produced it. This page follows that mapping on x86-64. All assembly is GCC 15 output at <code>-O2</code> in Intel syntax (<code>gcc -O2 -S -masm=intel</code>) unless it says otherwise. How the index's integer type changes the arithmetic is covered separately in <a href="#/c-index">size_t, Index Types, and Loop Codegen</a>.</p>
+
+<h3 id="sec-layout">One Contiguous Block</h3>
+<p>A declaration <code>T A[N]</code> does two things. It reserves one contiguous block of N × L bytes, where L is <code>sizeof(T)</code>, and it makes <code>A</code> name the block's start address, written x<sub>A</sub> below. Element <code>i</code> sits at x<sub>A</sub> + L × i, for <code>i</code> from 0 to N − 1. Nothing else is stored: no length, no header, and no bounds. Some arrays from a cache model:</p>
+<div class="tbl"><table>
+<tr><th>Declaration</th><th>Element Size</th><th>Total Size</th><th>Address of Element i</th></tr>
+<tr><td><code>uint8_t lru[64]</code></td><td>1 B</td><td>64 B</td><td>x + i</td></tr>
+<tr><td><code>uint16_t tag[512]</code></td><td>2 B</td><td>1,024 B</td><td>x + 2i</td></tr>
+<tr><td><code>float lat[48]</code></td><td>4 B</td><td>192 B</td><td>x + 4i</td></tr>
+<tr><td><code>struct line *way[16]</code></td><td>8 B (a pointer)</td><td>128 B</td><td>x + 8i</td></tr>
+<tr><td><code>struct { uint64_t tag; uint32_t age; } e[16]</code></td><td>16 B (4 B of tail padding)</td><td>256 B</td><td>x + 16i</td></tr>
+</table></div>
+<p>x86-64 addressing modes compute base + index × scale + displacement inside the load or store itself, and the allowed scales, 1, 2, 4, and 8, are exactly the sizes of the primitive types. So <code>a[i]</code> on an array of any primitive type is a single instruction, as in <a href="#/c-hood/pointers">Pointers and Arrays as Addresses</a>. An element of another size costs one or two extra instructions to scale the index first:</p>
+<ul>
+<li><strong>A power of two above 8 B</strong>, such as the 16 B struct above: a shift by 4, then scale 1.</li>
+<li><strong>A small multiple of a scale</strong>, such as 12 B: <code>lea rax, [rsi+rsi*2]</code> computes 3i, and the load scales that by 4. Nested arrays below use exactly this.</li>
+<li><strong>Anything else</strong> gets an <code>imul</code> by the element size.</li>
+</ul>
+<p>AArch64 has the same idea with a tighter rule: <code>ldr x0, [x1, x2, lsl #3]</code> may shift the index only by the log<sub>2</sub> of the access size, so an 8 B load can scale by 8 and nothing else.</p>
+
+<h3 id="sec-ptr">Pointer Arithmetic and Its Types</h3>
+<p>C scales pointer arithmetic by the pointed-to type. If <code>p</code> has type <code>T *</code> and value x<sub>p</sub>, then <code>p + i</code> has value x<sub>p</sub> + L × i. <code>&amp;</code> takes an object's address, <code>*</code> reads or writes through one, and <code>A[i]</code> is defined as <code>*(A + i)</code>, so subscripts work the same on arrays and on pointers. Here <code>int *E</code> is in <code>rdi</code> and <code>long i</code> in <code>rsi</code>, with each expression compiled as the return value of its own function:</p>
+<div class="tbl"><table>
+<tr><th>Expression</th><th>Type</th><th>Value</th><th>GCC Output</th></tr>
+<tr><td><code>E</code></td><td><code>int *</code></td><td>x<sub>E</sub></td><td><code>mov rax, rdi</code></td></tr>
+<tr><td><code>E[0]</code></td><td><code>int</code></td><td>M[x<sub>E</sub>]</td><td><code>mov eax, DWORD PTR [rdi]</code></td></tr>
+<tr><td><code>E[i]</code></td><td><code>int</code></td><td>M[x<sub>E</sub> + 4i]</td><td><code>mov eax, DWORD PTR [rdi+rsi*4]</code></td></tr>
+<tr><td><code>&amp;E[2]</code></td><td><code>int *</code></td><td>x<sub>E</sub> + 8</td><td><code>lea rax, [rdi+8]</code></td></tr>
+<tr><td><code>E + i - 1</code></td><td><code>int *</code></td><td>x<sub>E</sub> + 4i − 4</td><td><code>lea rax, [rdi+rsi*4-4]</code></td></tr>
+<tr><td><code>*(E + i - 3)</code></td><td><code>int</code></td><td>M[x<sub>E</sub> + 4i − 12]</td><td><code>mov eax, DWORD PTR [rdi+rsi*4-12]</code></td></tr>
+<tr><td><code>&amp;E[i] - E</code></td><td><code>ptrdiff_t</code> (<code>long</code>)</td><td>i</td><td><code>lea rax, [rsi*4]</code>, then <code>sar rax, 2</code></td></tr>
+</table></div>
+<ul>
+<li><strong>The type picks the operand size.</strong> Expressions of type <code>int</code> are 4 B loads into <code>eax</code>. Expressions of pointer type are 8 B values in <code>rax</code>.</li>
+<li><strong><code>lea</code> is address arithmetic without the memory access.</strong> It runs the addressing-mode adder and keeps the address, so every pointer-valued row is one <code>lea</code>, and the same displacement folding (−4, −12) shows up in the loads.</li>
+<li><strong>Subtracting two pointers gives an element count</strong>, not a byte count: the byte difference divided by L, of type <code>ptrdiff_t</code>. GCC forms the byte difference 4i and shifts it back down rather than folding the pair away. The result is i either way.</li>
+<li><strong>Subtraction and comparison are only defined within one array</strong> (plus the address one past its end). See <a href="#/c-hood/pointers">Pointers and Arrays as Addresses</a>.</li>
+</ul>
+
+<h3 id="sec-nested">Nested Arrays in Row-Major Order</h3>
+<p>C has no separate two-dimensional array type. <code>int occ[4][3]</code> is an array of 4 elements, each of which is an array of 3 <code>int</code>s, exactly as if written <code>typedef int row_t[3]; row_t occ[4];</code>. Each row is 12 B, the whole array is 48 B, and because the outer array's elements are rows, row 0 comes first, then row 1, and so on. That is <strong>row-major order</strong>:</p>
+<div class="tbl"><svg viewBox="0 0 680 128" role="img" aria-label="The 12 elements of int occ[4][3] in memory, left to right: occ[0][0], occ[0][1], occ[0][2] (row 0, byte offsets 0 to 8), then row 1 at offsets 12 to 20, row 2 at 24 to 32, and row 3 at 36 to 44. Each row is 12 bytes." style="max-width:680px">
+<g style="stroke:var(--trace);stroke-width:1.2">
+<rect x="20" y="44" width="52" height="34" style="fill:var(--trace-soft)"/><rect x="72" y="44" width="52" height="34" style="fill:var(--trace-soft)"/><rect x="124" y="44" width="52" height="34" style="fill:var(--trace-soft)"/>
+<rect x="176" y="44" width="52" height="34" style="fill:var(--surface)"/><rect x="228" y="44" width="52" height="34" style="fill:var(--surface)"/><rect x="280" y="44" width="52" height="34" style="fill:var(--surface)"/>
+<rect x="332" y="44" width="52" height="34" style="fill:var(--trace-soft)"/><rect x="384" y="44" width="52" height="34" style="fill:var(--trace-soft)"/><rect x="436" y="44" width="52" height="34" style="fill:var(--trace-soft)"/>
+<rect x="488" y="44" width="52" height="34" style="fill:var(--surface)"/><rect x="540" y="44" width="52" height="34" style="fill:var(--surface)"/><rect x="592" y="44" width="52" height="34" style="fill:var(--surface)"/>
+</g>
+<g style="fill:none;stroke:var(--muted);stroke-width:1.2">
+<path d="M22,34 v-6 h152 v6"/><path d="M178,34 v-6 h152 v6"/><path d="M334,34 v-6 h152 v6"/><path d="M490,34 v-6 h152 v6"/>
+</g>
+<g style="fill:var(--ink);font-size:12px;text-anchor:middle">
+<text x="98" y="20">row 0: occ[0]</text><text x="254" y="20">row 1: occ[1]</text><text x="410" y="20">row 2: occ[2]</text><text x="566" y="20">row 3: occ[3]</text>
+</g>
+<g style="fill:var(--ink);font-family:var(--mono);font-size:12px;text-anchor:middle">
+<text x="46" y="66">[0][0]</text><text x="98" y="66">[0][1]</text><text x="150" y="66">[0][2]</text>
+<text x="202" y="66">[1][0]</text><text x="254" y="66">[1][1]</text><text x="306" y="66">[1][2]</text>
+<text x="358" y="66">[2][0]</text><text x="410" y="66">[2][1]</text><text x="462" y="66">[2][2]</text>
+<text x="514" y="66">[3][0]</text><text x="566" y="66">[3][1]</text><text x="618" y="66">[3][2]</text>
+</g>
+<g style="fill:var(--muted);font-family:var(--mono);font-size:11px;text-anchor:middle">
+<text x="46" y="96">+0</text><text x="98" y="96">+4</text><text x="150" y="96">+8</text>
+<text x="202" y="96">+12</text><text x="254" y="96">+16</text><text x="306" y="96">+20</text>
+<text x="358" y="96">+24</text><text x="410" y="96">+28</text><text x="462" y="96">+32</text>
+<text x="514" y="96">+36</text><text x="566" y="96">+40</text><text x="618" y="96">+44</text>
+</g>
+<text x="20" y="120" style="fill:var(--muted);font-size:11px">byte offset from occ, increasing to the right</text>
+</svg></div>
+<p>In general, for <code>T D[R][C]</code> with element size L, element <code>D[i][j]</code> sits at x<sub>D</sub> + L × (C × i + j): skip i whole rows of C elements, then j elements into the row. GCC computes it for <code>occ</code> with two <code>lea</code>s and a scaled load, and no multiply:</p>
+<pre><code>int get(int A[][3], long i, long j) { return A[i][j]; }
+        lea     rax, [rsi+rsi*2]          ; 3i
+        lea     rax, [rdi+rax*4]          ; x_A + 12i, the start of row i
+        mov     eax, DWORD PTR [rax+rdx*4] ; M[x_A + 12i + 4j]</code></pre>
+<ul>
+<li><strong>The row count never appears.</strong> R is needed to size the array but never to address it, which is why a parameter may leave the first dimension empty (<code>int A[][3]</code>) and must spell out every other one.</li>
+<li><strong>The row length is baked into the code.</strong> The 3 lives in the <code>lea</code>s, so changing C means recompiling every function that indexes the array.</li>
+<li><strong>The inner index should be the last one.</strong> Stepping <code>j</code> moves L bytes, and stepping <code>i</code> moves C × L bytes. A loop that walks a column of a large matrix touches a new cache line on every access (see <a href="#/cache-patterns/strided">Strided Access</a>).</li>
+</ul>
+
+<h3 id="sec-ptrs">Two-Dimensional Arrays Versus Arrays of Pointers</h3>
+<p>The same <code>m[i][j]</code> syntax on an <code>int **m</code> means something else: <code>m[i]</code> is a pointer loaded from memory, and <code>[j]</code> indexes whatever it points at.</p>
+<pre><code>int get(int **m, long i, long j) { return m[i][j]; }
+        mov     rax, QWORD PTR [rdi+rsi*8] ; load the row pointer m[i]
+        mov     eax, DWORD PTR [rax+rdx*4] ; then the element, through it</code></pre>
+<ul>
+<li><strong>Two dependent loads instead of arithmetic.</strong> The second load's address comes out of the first, so the latencies add. On an L1D hit that is 2 × 5 cycles on Golden Cove, against 5 cycles plus two 1-cycle <code>lea</code>s for the real 2D array, and a miss on the row pointer stalls the element load behind it.</li>
+<li><strong>Rows sit wherever <code>malloc</code> put them</strong>, so the end of one row says nothing about where the next starts, and no prefetcher can stride across rows.</li>
+<li><strong>The upside is ragged rows</strong>: each row can have its own length, and rows can be swapped by swapping pointers.</li>
+</ul>
+<p>For a matrix whose size is known only at run time, a pointer to a variable-length row gives one allocation and the real 2D indexing: <code>int (*m)[n] = malloc(sizeof(int[rows][n]));</code> then <code>m[i][j]</code>.</p>
+
+<h3 id="sec-fixed">Fixed Dimensions: Indexing Becomes Pointer Stepping</h3>
+<p>Inside loops, the compiler rarely evaluates the row-major formula at all. Take element (i, k) of a product of two 16 × 16 <code>int</code> matrices, the inner product of row i of A with column k of B:</p>
+<pre><code>#define N 16
+typedef int fix_matrix[N][N];
+
+int fix_prod_ele(fix_matrix A, fix_matrix B, long i, long k) {
+    int result = 0;
+    for (long j = 0; j &lt; N; j++)
+        result += A[i][j] * B[j][k];
+    return result;
+}</code></pre>
+<pre><code>        lea     rax, [rsi+rcx*4]          ; Bptr = x_B + 4k = &amp;B[0][k]
+        sal     rdx, 6                    ; 64i
+        xor     ecx, ecx                  ; result = 0
+        add     rdi, rdx                  ; Aptr = x_A + 64i = &amp;A[i][0]
+        lea     rsi, [rax+1024]           ; Bend = Bptr + 1024 = &amp;B[N][k]
+.L7:
+        mov     edx, DWORD PTR [rdi]      ; *Aptr
+        imul    edx, DWORD PTR [rax]      ; times *Bptr
+        add     rax, 64                   ; Bptr += N, one row down
+        add     rdi, 4                    ; Aptr++, one column right
+        add     ecx, edx                  ; result += product
+        cmp     rax, rsi
+        jne     .L7</code></pre>
+<p>Recast into C, the compiler wrote this:</p>
+<pre><code>int *Aptr = &amp;A[i][0];      /* walks along row i of A */
+int *Bptr = &amp;B[0][k];      /* walks down column k of B */
+int *Bend = &amp;B[N][k];      /* where Bptr stops */
+int result = 0;
+do {
+    result += *Aptr * *Bptr;
+    Aptr++;
+    Bptr += N;
+} while (Bptr != Bend);</code></pre>
+<ul>
+<li><strong>The index <code>j</code> is gone.</strong> Each array reference became a pointer that advances by a constant: 4 B along a row, 64 B (N × 4 B) down a column. This is strength reduction, and the multiply in L × (C × i + j) survives only once, as the <code>sal rdx, 6</code> before the loop.</li>
+<li><strong>The loop test compares pointers.</strong> Bend is Bptr plus 16 rows of 64 B, so <code>cmp rax, rsi</code> replaces <code>j &lt; 16</code> and no counter is kept.</li>
+<li><strong>No entry test.</strong> N is the constant 16, so the compiler knows the body runs at least once and emits a <code>do</code>-<code>while</code>.</li>
+<li><strong>Column access costs a line per element.</strong> The 64 B stride down B is exactly one cache line, so the 16 iterations touch 16 lines of B and one line of A.</li>
+</ul>
+<p>The same rewrite applies to any fixed stride. Setting the diagonal, <code>for (long i = 0; i &lt; N; i++) A[i][i] = val;</code>, steps (N + 1) × 4 B = 68 B per element and stops at 16 × 68 B = 1,088 B. GCC also unrolls it by 2:</p>
+<pre><code>        lea     rax, [rdi+1088]           ; end = &amp;A[N][N]
+.L10:
+        mov     DWORD PTR [rdi], esi      ; A[i][i] = val
+        add     rdi, 136                  ; two diagonal steps of 68 B
+        mov     DWORD PTR [rdi-68], esi   ; A[i+1][i+1] = val
+        cmp     rdi, rax
+        jne     .L10</code></pre>
+
+<h3 id="sec-vla">Variable Dimensions: A Multiply per Row</h3>
+<p>C99 added variable-length arrays, whose dimensions are evaluated at run time. As a parameter, the size must come first so the declaration can use it:</p>
+<pre><code>int var_ele(long n, int A[n][n], long i, long j) { return A[i][j]; }
+        imul    rdi, rdx                  ; n·i
+        sal     rcx, 2                    ; 4j
+        lea     rax, [rcx+rdi*4]          ; 4(n·i + j)
+        mov     eax, DWORD PTR [rsi+rax]  ; M[x_A + 4(n·i + j)]</code></pre>
+<p>The formula is the same as for fixed dimensions, but the row length is now a register, so the compiler can't decompose it into <code>lea</code>s and needs a real <code>imul</code>, with 3 cycles of latency on current Intel and AMD cores against 1 cycle for each <code>lea</code>. In a loop, that multiply moves out of the loop:</p>
+<pre><code>int var_prod_ele(long n, int A[n][n], int B[n][n], long i, long k) {
+    int result = 0;
+    for (long j = 0; j &lt; n; j++)
+        result += A[i][j] * B[j][k];
+    return result;
+}</code></pre>
+<pre><code>        test    rdi, rdi
+        jle     .L17                      ; n ≤ 0: return 0
+        imul    rcx, rdi                  ; n·i, once
+        lea     r9, [rdi*4]               ; 4n, the column stride in bytes
+        xor     eax, eax                  ; j = 0
+        lea     r10, [rsi+rcx*4]          ; Arow = &amp;A[i][0]
+        lea     rcx, [rdx+r8*4]           ; Bptr = &amp;B[0][k]
+        xor     esi, esi                  ; result = 0
+.L16:
+        mov     edx, DWORD PTR [r10+rax*4] ; Arow[j]
+        imul    edx, DWORD PTR [rcx]      ; times *Bptr
+        add     rax, 1                    ; j++
+        add     rcx, r9                   ; Bptr += n
+        add     esi, edx
+        cmp     rdi, rax                  ; j against n
+        jne     .L16</code></pre>
+<ul>
+<li><strong>Two forms of n.</strong> The loop keeps n for the trip count and 4n for the byte stride. In C, <code>Bptr += n</code> hides the scaling, so the second value doesn't show in the source.</li>
+<li><strong>A different style, not a different cost.</strong> GCC kept the counter <code>j</code> and indexes <code>Arow[j]</code> here, where the fixed case used pointer comparison. Both loops issue the same 7 instructions per multiply-add, and the extra multiply is paid once per call.</li>
+<li><strong>An entry test appears</strong>, because n could be zero or negative.</li>
+<li><strong>Standard status.</strong> C11 made VLAs optional, and C23 makes variably modified types (VLA parameters and pointers to VLAs, as above) mandatory again while a VLA object on the stack stays optional. MSVC supports neither.</li>
+</ul>
+
+<h3 id="sec-bounds">No Bounds Checks</h3>
+<p>None of the code on this page compares an index with the array's length, because the array carries no length to compare with. An out-of-range index just computes an address in whatever lies next to the array: another global, another row of the same matrix, or, for a local array, the saved registers and return address in the stack frame. That last case is the classic buffer overflow, covered in <a href="#/c-stack/overflow">Buffer Overflows</a> on the call stack page. The checks exist only as tools:</p>
+<ul>
+<li><strong><code>-fsanitize=address</code></strong> surrounds objects with poisoned red zones and checks every access, at roughly a 2× slowdown.</li>
+<li><strong><code>-fsanitize=bounds</code></strong> (part of UBSan) checks indices into arrays whose size the compiler can see.</li>
+<li><strong><code>-D_FORTIFY_SOURCE=2</code></strong> makes <code>memcpy</code>, <code>strcpy</code>, <code>sprintf</code>, and friends check the destination size when the compiler knows it.</li>
+</ul>
+
+<p class="refs">References: Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd edition, section 3.8 (array allocation and access) · ISO/IEC 9899:2024 (C23), sections 6.5.2.1 (array subscripting), 6.5.6 (additive operators), and 6.7.7.3 (array declarators) · Intel, <em>Intel 64 and IA-32 Architectures Software Developer's Manual</em>, Vol. 1, section 3.7.5 (specifying an offset) · Agner Fog, <em>Instruction Tables</em> · GCC 15.2 output at <code>-O2</code></p>
+`,
+  practice: {
+    guided: [
+      {
+        q: `<p>A cache simulator keeps the tags of a 2 MiB, 16-way L2 with 64 B lines in a global 2D array. How big is the array, at what address is the tag for set 1500, way 9, and how does GCC compute that address?</p><p>Given:</p><ul><li>Declaration: <code>uint64_t tags[2048][16];</code> (2048 sets, 16 ways, one 8 B tag per way)</li><li>The array starts at address <code>0x4c5040</code></li><li>Function: <code>uint64_t get_tag(long s, long w) { return tags[s][w]; }</code>, with <code>s</code> in <code>rdi</code> and <code>w</code> in <code>rsi</code></li><li>GCC 15 at <code>-O2</code> compiles it to:<pre><code>        sal     rdi, 4
+        lea     rax, tags[rip]
+        add     rdi, rsi
+        mov     rax, QWORD PTR [rax+rdi*8]</code></pre></li></ul>`,
+        a: `<ol class="steps"><li><strong>Row size.</strong> A row holds one set's 16 tags.<div class="math chain"><span>\\(\\displaystyle R = 16\\ \\text{tags} \\times \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\)</span><span>\\(\\displaystyle = 128\\ \\text{B} \\)</span></div></li><li><strong>Array size.</strong> 2048 rows of that size, one after another.<div class="math chain"><span>\\(\\displaystyle S = 2048\\ \\text{sets} \\times \\frac{128\\ \\text{B}}{1\\ \\text{set}} \\)</span><span>\\(\\displaystyle = 262{,}144\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{256}\\ \\textbf{KiB} \\)</span></div></li><li><strong>Offset of tags[1500][9].</strong> Row-major order skips 1500 whole rows of 16 tags, then 9 tags into the row, and every tag is 8 B.<div class="math chain"><span>\\(\\displaystyle o = \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\times \\left(1500\\ \\text{sets} \\times \\frac{16\\ \\text{tags}}{1\\ \\text{set}} + 9\\ \\text{tags}\\right) \\)</span><span>\\(\\displaystyle = \\frac{8\\ \\text{B}}{1\\ \\text{tag}} \\times 24{,}009\\ \\text{tags} \\)</span><span>\\(\\displaystyle = 192{,}072\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\texttt{0x2ee48}\\ \\text{B} \\)</span></div></li><li><strong>Address.</strong> Add the offset to the start.<div class="math chain"><span>\\(\\displaystyle a = \\texttt{0x4c5040} + \\texttt{0x2ee48} \\)</span><span>\\(\\displaystyle = \\mathbf{\\texttt{0x4f3e88}} \\)</span></div></li><li><strong>How GCC computes it.</strong> It uses the element-count form of the formula, 16s + w, and lets the load scale that by 8 B. <code>sal rdi, 4</code> makes 16s, <code>add rdi, rsi</code> adds w, and <code>[rax+rdi*8]</code> multiplies by the tag size while adding the base. The 128 B row size never appears as a constant: it is the product of the shift (16) and the scale (8), so there is no multiply instruction at all.</li></ol>`
+      },
+      {
+        q: `<p>A branch predictor model keeps 16-bit counters in an array and passes a pointer to it around. For each expression below, give its type, a formula for its value, and the instruction GCC uses for it.</p><p>Given:</p><ul><li><code>uint16_t *P</code> holds address x<sub>P</sub> and is in <code>rdi</code></li><li><code>long i</code> is in <code>rsi</code></li><li>Each expression is the return value of its own function, so the result goes in <code>rax</code> (or <code>eax</code> for a 2 B value, zero-extended)</li><li>Expressions:<ul><li><code>&amp;P[i + 3]</code></li><li><code>P[2 * i + 1]</code></li><li><code>(P + i) - (P + 2)</code></li></ul></li></ul>`,
+        a: `<ol class="steps"><li><strong>&amp;P[i + 3].</strong> Taking the address of an element gives a pointer, <code>uint16_t *</code>. It is i + 3 elements past x<sub>P</sub>, at 2 B per element.<div class="math chain"><span>\\(\\displaystyle v_1 = x_P + \\frac{2\\ \\text{B}}{1\\ \\text{element}} \\times (i + 3)\\ \\text{elements} \\)</span><span>\\(\\displaystyle = x_P + 2i + 6\\ \\text{B} \\)</span></div>A pointer result needs no memory access, so it is one <code>lea rax, [rdi+rsi*2+6]</code>: scale 2 for the element size, displacement 6 for the constant.</li><li><strong>P[2 * i + 1].</strong> A subscript reads an element, so the type is <code>uint16_t</code>. Its address is 2i + 1 elements in.<div class="math chain"><span>\\(\\displaystyle a_2 = x_P + \\frac{2\\ \\text{B}}{1\\ \\text{element}} \\times (2i + 1)\\ \\text{elements} \\)</span><span>\\(\\displaystyle = x_P + 4i + 2\\ \\text{B} \\)</span></div>The value is M[x<sub>P</sub> + 4i + 2]. The 2 in 2i folds into the scale, which becomes 4, so the load is <code>movzx eax, WORD PTR [rdi+rsi*4+2]</code>. It reads 2 B and zero-extends them, because <code>uint16_t</code> is unsigned.</li><li><strong>(P + i) − (P + 2).</strong> Subtracting two pointers into one array gives an element count of type <code>ptrdiff_t</code> (<code>long</code> on x86-64), the byte difference divided by the element size.<div class="math chain"><span>\\(\\displaystyle \\Delta = (x_P + 2i\\ \\text{B}) - (x_P + 4\\ \\text{B}) \\)</span><span>\\(\\displaystyle = (2i - 4)\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle v_3 = (2i - 4)\\ \\text{B} \\times \\frac{1\\ \\text{element}}{2\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{i - 2}\\ \\textbf{elements} \\)</span></div>GCC computes it in that order: <code>lea rax, [rsi+rsi-4]</code> makes the byte difference 2i − 4, and <code>sar rax</code> divides by 2. The base x<sub>P</sub> cancels, so <code>rdi</code> is never read.</li></ol>`
+      }
+    ],
+    interview: [
+      {
+        q: `<p>You are reading GCC output for a scheduler model without its header. Two global arrays are declared with the same two constants in opposite orders. What are the two dimensions?</p><p>Given:</p><ul><li>Source:<pre><code>uint64_t busy[R][C];
+uint64_t seen[C][R];
+uint64_t pair_sum(long i, long j) { return busy[i][j] + seen[j][i]; }</code></pre></li><li><code>i</code> is in <code>rdi</code> and <code>j</code> in <code>rsi</code></li><li>GCC 15 at <code>-O2</code>:<pre><code>        lea     rax, [rdi+rdi*2]
+        lea     rdx, [rdi+rsi*8]
+        lea     rcx, [rsi+rax*4]
+        lea     rax, seen[rip]
+        mov     rax, QWORD PTR [rax+rdx*8]
+        lea     rdx, busy[rip]
+        add     rax, QWORD PTR [rdx+rcx*8]</code></pre></li><li><code>uint64_t</code> elements are 8 B</li></ul>`,
+        a: `<ol class="steps"><li><strong>What each access must compute.</strong> With 8 B elements, row-major order puts <code>busy[i][j]</code> at x<sub>busy</sub> + 8(C·i + j) and <code>seen[j][i]</code> at x<sub>seen</sub> + 8(R·j + i). Both loads use scale 8, so each index register holds the element count in parentheses.</li><li><strong>The busy load.</strong> It uses <code>rcx</code>. Trace it back: <code>rax</code> = i + 2i, and <code>rcx</code> = j + 4·<code>rax</code>.<div class="math chain"><span>\\(\\displaystyle \\texttt{rcx} = j + 4 \\times 3i \\)</span><span>\\(\\displaystyle = 12i + j \\)</span></div>Matching C·i + j gives <strong>C = 12</strong>.</li><li><strong>The seen load.</strong> It uses <code>rdx</code> = i + 8j. Matching R·j + i gives <strong>R = 8</strong>.</li><li><strong>Check.</strong> Each array then holds 96 elements.<div class="math chain"><span>\\(\\displaystyle S = 8 \\times 12\\ \\text{elements} \\times \\frac{8\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = 768\\ \\text{B} \\)</span></div>That matches the <code>.zero 768</code> GCC emits for each array in <code>.bss</code>. A model of 8 cores by 12 issue ports (Golden Cove's count) fits.</li><li><strong>Why no multiply.</strong> 12 = 3 × 4 is one <code>lea</code> for 3 and a scale of 4, and 8 is a scale by itself. A row length of 13 would have needed an <code>imul</code> or a longer <code>lea</code> chain.</li></ol>`
+      },
+      {
+        q: `<p>A square matrix in a model has an unknown element type and size, and the only code you have is GCC's loop that fills its diagonal. What are the dimension M and the element size, and why are there two stores per iteration?</p><p>Given:</p><ul><li>Source: <code>void set_diag(T A[M][M], T v) { for (long i = 0; i &lt; M; i++) A[i][i] = v; }</code>, where <code>T</code> is an integer type and M a constant</li><li><code>A</code> is in <code>rdi</code> and <code>v</code> in <code>rsi</code></li><li>GCC 15 at <code>-O2</code>:<pre><code>        lea     rax, [rdi+33280]
+.L4:
+        mov     QWORD PTR [rdi], rsi
+        add     rdi, 1040
+        mov     QWORD PTR [rdi-520], rsi
+        cmp     rdi, rax
+        jne     .L4</code></pre></li></ul>`,
+        a: `<ol class="steps"><li><strong>Address of a diagonal element.</strong> With element size L, row-major order puts <code>A[i][i]</code> at x<sub>A</sub> + L(M·i + i) = x<sub>A</sub> + L(M + 1)·i. Consecutive diagonal elements are a constant L(M + 1) bytes apart.</li><li><strong>The stride.</strong> The loop advances 1040 B per iteration and stores at the new address minus 520 B as well as at the old one, so it writes two diagonal elements 520 B apart per iteration. The stride is L(M + 1) = 520 B.</li><li><strong>The end.</strong> The loop stops when the pointer reaches x<sub>A</sub> + 33,280 B, which is M strides past the start (the address of the element after the last).<div class="math chain"><span>\\(\\displaystyle M = 33{,}280\\ \\text{B} \\times \\frac{1\\ \\text{element}}{520\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{64}\\ \\textbf{elements} \\)</span></div></li><li><strong>Element size.</strong> Solve the stride for L.<div class="math chain"><span>\\(\\displaystyle L = \\frac{520\\ \\text{B}}{(64 + 1)\\ \\text{elements}} \\)</span><span>\\(\\displaystyle = \\mathbf{8}\\ \\textbf{B} \\)</span></div>The <code>QWORD PTR</code> stores agree: <code>T</code> is a 64-bit integer, so the source was <code>uint64_t A[64][64]</code> or the signed version.</li><li><strong>Two stores per iteration.</strong> GCC unrolled the loop by 2. M = 64 is even, so the 32 iterations cover the diagonal exactly and no leftover iteration is needed. The pointer advances once per pair, and the second store reaches back 520 B with a negative displacement instead of using a second pointer.</li></ol>`
+      },
+      {
+        q: `<p>A model accumulates per-column statistics from a 2D array of doubles by walking down column 0 and then down column 1. How many L1D misses do the two walks take, and how many after padding each row?</p><p>Given:</p><ul><li>Array: <code>double stats[512][512]</code>, 8 B per element, starting on a 4 KiB boundary</li><li>Walk: <code>for r in 0..511: read stats[r][0]</code>, then the same for column 1</li><li>L1D: Golden Cove, 48 KiB, 12-way set associative, 64 B lines, LRU replacement</li><li>No prefetching and no other memory traffic</li><li>The set index comes from address bits inside the 4 KiB page offset, so virtual and physical addresses give the same set</li><li>Padded version: <code>double stats[512][520]</code>, using only the first 512 columns</li></ul>`,
+        a: `<ol class="steps"><li><strong>Number of sets.</strong><div class="math chain"><span>\\(\\displaystyle S = 49{,}152\\ \\text{B} \\times \\frac{1\\ \\text{line}}{64\\ \\text{B}} \\times \\frac{1\\ \\text{set}}{12\\ \\text{lines}} \\)</span><span>\\(\\displaystyle = 64\\ \\text{sets} \\)</span></div>The set index is the line number modulo 64, so addresses 64 lines (4096 B) apart share a set.</li><li><strong>Stride down a column.</strong> Row-major order puts consecutive rows one full row apart.<div class="math chain"><span>\\(\\displaystyle d = 512\\ \\text{elements} \\times \\frac{8\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = 4096\\ \\text{B} \\)</span><span>\\(\\displaystyle = 64\\ \\text{lines} \\)</span></div>Every element of the column maps to the same set, so the walk competes for only 12 ways.</li><li><strong>Column 0.</strong> All 512 lines are new: 512 compulsory misses. When it ends, the set holds the lines of rows 500 to 511.</li><li><strong>Column 1.</strong> <code>stats[r][1]</code> shares a line with <code>stats[r][0]</code>, but row 0's line is long gone. The walk restarts at row 0, and each miss evicts the least recently used line, which is the oldest of rows 500 to 511. By the time the walk reaches row 500, its line has been evicted too. All 512 accesses miss.<div class="math chain"><span>\\(\\displaystyle m = 512\\ \\text{misses} + 512\\ \\text{misses} \\)</span><span>\\(\\displaystyle = \\mathbf{1024}\\ \\textbf{misses} \\)</span></div></li><li><strong>Padded rows.</strong> With 520 columns, a row is 65 lines.<div class="math chain"><span>\\(\\displaystyle d' = 520\\ \\text{elements} \\times \\frac{8\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = 4160\\ \\text{B} \\)</span><span>\\(\\displaystyle = 65\\ \\text{lines} \\)</span></div>Row r's line is 65r lines from the start, and 65r mod 64 = r mod 64, so consecutive rows land in consecutive sets.</li><li><strong>Lines per set.</strong> The 512 rows spread evenly.<div class="math chain"><span>\\(\\displaystyle n = \\frac{512\\ \\text{lines}}{64\\ \\text{sets}} \\)</span><span>\\(\\displaystyle = 8\\ \\text{lines/set} \\)</span></div>8 lines fit in 12 ways, so after column 0's 512 compulsory misses every line is still resident, and column 1 hits every time.<div class="math chain"><span>\\(\\displaystyle m' = 512\\ \\text{misses} + 0\\ \\text{misses} \\)</span><span>\\(\\displaystyle = \\mathbf{512}\\ \\textbf{misses} \\)</span></div></li><li><strong>Takeaway.</strong> The row length enters every column access through C × L, and a power-of-two row length turns a column walk into conflict misses in one set. Padding costs 8 × 8 B = 64 B per row, 32 KiB in all, and halves the misses here. Walking rows instead of columns is better still: 8 doubles per line means 1 miss per 8 accesses.</li></ol>`
+      }
+    ]
+  }
+},
+
+{
   id: "c-stack",
   region: "clang",
   title: "The Call Stack and Stack Frames",
@@ -386,6 +634,7 @@ struct B { double v; int n; char tag; };   // sizeof = 16
     { id: "caller", label: "Caller-Saved Registers and Spill Slots" },
     { id: "recur", label: "Recursion and Stack Depth" },
     { id: "rbp", label: "The Frame Pointer and the rbp Chain" },
+    { id: "overflow", label: "Buffer Overflows" },
     { id: "canary", label: "The Stack Canary" },
     { id: "align", label: "16-Byte Alignment at Every call" },
     { id: "redzone", label: "The Red Zone" },
@@ -414,7 +663,7 @@ struct B { double v; int n; char tag; };   // sizeof = 16
 <li>Passing data, the arguments.</li>
 <li>Allocating memory: locals on the stack, then the registers a call must preserve.</li>
 <li>Recursion, which needs nothing new.</li>
-<li>The x86-64 details beyond that: the frame pointer, the canary, 16 B alignment, the red zone, and Windows.</li>
+<li>The x86-64 details beyond that: the frame pointer, buffer overflows and the canary that catches them, 16 B alignment, the red zone, and Windows.</li>
 </ol>
 
 <h3 id="sec-stack">The Run-Time Stack</h3>
@@ -588,6 +837,49 @@ height: test    rdi, rdi
 <li><strong>The epilogue.</strong> <code>leave</code> is <code>mov rsp, rbp</code> then <code>pop rbp</code>. P and Q can't use it directly, because their callee-saved pushes sit between <code>rbp</code> and the locals. They point <code>rsp</code> at the last saved register with <code>lea</code>, pop the saved registers, and finish with <code>pop rbp</code>. Q's <code>pop rbp</code> puts <code>…e0c0</code> back, which is P's frame pointer.</li>
 </ul>
 
+<h3 id="sec-overflow">Buffer Overflows</h3>
+<p>C never checks an index against an array's length (see <a href="#/c-arrays/bounds">No Bounds Checks</a>), and a function's local arrays share its frame with the saved registers and the return address. A write past the end of a stack array therefore lands on exactly the state that the epilogue and <code>ret</code> are about to use. The classic case reads a string into a fixed-size buffer:</p>
+<pre><code>void echo(void) {
+    char buf[8];        /* far too small */
+    gets(buf);          /* copies a whole input line, however long */
+    puts(buf);
+}</code></pre>
+<p><code>gets</code> copies characters up to the newline and then a terminating zero byte, and it has no way to know how big <code>buf</code> is. Compiled by GCC 15 at <code>-O1</code> with <code>-fno-stack-protector</code>, the frame is:</p>
+<pre><code>echo:
+        push    rbx                     ; save the caller's rbx at [rsp+16] after the sub
+        sub     rsp, 16
+        lea     rbx, [rsp+8]            ; buf is at rsp+8, and rbx keeps its address
+        mov     rdi, rbx
+        call    gets
+        mov     rdi, rbx
+        call    puts
+        add     rsp, 16
+        pop     rbx                     ; reload the caller's rbx from the stack
+        ret                             ; jump to the address in the next 8 B</code></pre>
+<p>Counting up from <code>buf[0]</code>, bytes 0 to 7 are <code>buf</code>, 8 to 15 the saved <code>rbx</code>, 16 to 23 the return address, and everything from 24 up belongs to the caller. A line of n characters writes n + 1 bytes, so:</p>
+<div class="tbl"><table>
+<tr><th>Characters Typed</th><th>What the Copy Overwrites</th><th>Effect</th></tr>
+<tr><td>0 to 7</td><td>Only <code>buf</code></td><td>None</td></tr>
+<tr><td>8 to 15</td><td>The saved <code>rbx</code></td><td><code>echo</code> returns normally, but <code>pop rbx</code> hands the caller a wrong <code>rbx</code>, and the caller misbehaves later, far from the bug</td></tr>
+<tr><td>16 to 23</td><td>The return address</td><td><code>ret</code> jumps to an address built from the input bytes</td></tr>
+<tr><td>24 or more</td><td>The caller's frame</td><td>The caller's saved registers, locals, and its own return address</td></tr>
+</table></div>
+<p>None of this is visible in the C source. Which input lengths are harmless, which corrupt a register, and which redirect control depends entirely on the frame layout the compiler chose, so the bug can only be understood at the machine level. Built with the stack protector (Ubuntu's default), the same function puts <code>buf</code> at <code>rsp</code> and the canary at <code>rsp+8</code>, directly above it, so any line longer than 8 characters changes the canary.</p>
+<p>A deliberate overflow turns the crash into control. The attacker's input carries two things:</p>
+<ul>
+<li><strong>Exploit code</strong>: the bytes of a short machine-code routine, which land in the buffer.</li>
+<li><strong>A new return address</strong> that points back into the buffer, at those bytes, placed where the real return address sits.</li>
+</ul>
+<p>When the function executes <code>ret</code>, it jumps into the attacker's code. That code typically makes an <code>execve</code> system call to start a shell with the program's privileges. A quieter version does its work, repairs the stack, and executes <code>ret</code> again so the caller returns normally and nothing looks wrong. The Morris worm of November 1988 spread partly this way: the <code>fingerd</code> daemon read each request with <code>gets</code> into a 512 B buffer, and the worm sent a 536 B request that overwrote the return address and started a shell on the remote VAX. It infected an estimated 6,000 machines, about a tenth of the Internet at the time.</p>
+<p>The fix is never to copy without a bound. The standard library functions that write an unbounded amount are the usual culprits:</p>
+<ul>
+<li><strong><code>gets</code></strong> takes no size at all and was removed from the language in C11. Use <code>fgets(buf, sizeof buf, stdin)</code>.</li>
+<li><strong><code>strcpy</code> and <code>strcat</code></strong> copy until the source's zero byte. Check the length first, or build the string with <code>snprintf</code>. <code>strncpy</code> is a trap: when it truncates, it leaves the result without a terminating zero.</li>
+<li><strong><code>sprintf</code></strong> writes as much as the data produces. Use <code>snprintf</code>, which takes the buffer size and returns the length it wanted.</li>
+<li><strong><code>scanf("%s")</code></strong> is <code>gets</code> again for one word. Give it a width, <code>"%11s"</code> for a 12 B buffer.</li>
+</ul>
+<p>Compilers and operating systems add three defenses on top: the stack canary below detects an overwrite before <code>ret</code> uses it, a non-executable stack (the NX page bit) refuses to run injected code, and address-space layout randomization (ASLR) moves the stack, heap, and libraries on every run so the attacker can't know which address to write. None of them makes the program correct. At best they turn a hijack into a crash.</p>
+
 <h3 id="sec-canary">The Stack Canary</h3>
 <p>A local array that is overrun upward writes over everything above it: other locals, the canary's slot, saved registers, and the return address, which is how classic stack-smashing attacks redirect <code>ret</code>. The stack protector detects that before the <code>ret</code> uses it. <code>-fstack-protector-strong</code> (on by default in Ubuntu's GCC, and used to build most distributions' packages) adds it to every function with a local array or a local whose address is taken, which is why both P and Q have one.</p>
 <pre><code>        mov     r13, QWORD PTR fs:0x28   ; load the guard value
@@ -656,7 +948,7 @@ scale:  imul    rdi, rsi
 </table></div>
 <p>The shadow space lets a callee spill its four register arguments next to any stack arguments, which keeps variadic functions and debuggers simple, at the cost of 32 B in every non-leaf frame. Because <code>xmm6</code> to <code>xmm15</code> are callee-saved, a Windows function that uses them pays to save them, while a Linux caller pays to spill vectors around its calls instead.</p>
 
-<p class="refs">References: Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd edition, sections 3.7 (procedures), 3.10.4 (stack protection), and 3.10.5 (variable-size frames) · System V Application Binary Interface, AMD64 Architecture Processor Supplement, sections 3.2 (function calling sequence) and 3.1.2 (array alignment) · Microsoft, "x64 calling convention" and "x64 stack usage" · GCC manual, <code>-fstack-protector-strong</code>, <code>-maccumulate-outgoing-args</code>, and <code>-fstack-clash-protection</code> · The listings are GCC 15.2 output on Ubuntu, and the stack values come from one run with address randomization off.</p>
+<p class="refs">References: Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd edition, sections 3.7 (procedures), 3.10.3 (buffer overflow), 3.10.4 (stack protection), and 3.10.5 (variable-size frames) · System V Application Binary Interface, AMD64 Architecture Processor Supplement, sections 3.2 (function calling sequence) and 3.1.2 (array alignment) · Microsoft, "x64 calling convention" and "x64 stack usage" · GCC manual, <code>-fstack-protector-strong</code>, <code>-maccumulate-outgoing-args</code>, and <code>-fstack-clash-protection</code> · Eugene Spafford, "The Internet Worm Program: An Analysis" (Purdue CSD-TR-823, 1988) · The listings are GCC 15.2 output on Ubuntu, and the stack values come from one run with address randomization off.</p>
 `,
   practice: {
     guided: [
@@ -681,6 +973,24 @@ scale:  imul    rdi, rsi
       {
         q: `<p>A simulator's configuration parser copies a key from the configuration file into a fixed-size buffer with <code>strcpy</code>. How long must the key be to change the canary, and to fully replace the return address? Why does the canary still catch the attack?</p><p>Given:</p><ul><li>GCC's frame layout for the parser, relative to <code>rbp</code>:<ul><li><code>char key[24]</code> starts at <code>rbp-0x30</code></li><li>The 8 B canary is at <code>rbp-0x8</code></li><li>The saved <code>rbp</code> is at <code>rbp</code></li><li>The 8 B return address is at <code>rbp+0x8</code></li></ul></li><li><code>strcpy</code> writes the key's characters followed by one terminating zero byte</li><li>The canary's lowest byte (its first byte in memory) is 0x00</li></ul>`,
         a: `<ol class="steps"><li><strong>Distance to the canary.</strong> The copy starts at <code>key[0]</code> and moves up through memory.<div class="math chain"><span>\\(\\displaystyle d_c = \\texttt{0x30}\\ \\text{B} - \\texttt{0x8}\\ \\text{B} \\)</span><span>\\(\\displaystyle = 48\\ \\text{B} - 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 40\\ \\text{B} \\)</span></div>The 16 B between the end of <code>key</code> and the canary hold other locals and padding, which a key of 24 to 40 characters corrupts without anything noticing.</li><li><strong>The first key that changes the canary.</strong> A 40-character key writes its terminator into the canary's first byte, but that byte is already 0x00, so the value doesn't change. With 41 characters, the 41st lands on canary byte 0 and replaces its 0x00.<div class="math chain"><span>\\(\\displaystyle L_c = 40\\ \\text{characters} + 1\\ \\text{character} \\)</span><span>\\(\\displaystyle = \\mathbf{41}\\ \\textbf{characters} \\)</span></div></li><li><strong>Distance to the end of the return address.</strong> The return address covers <code>rbp+0x8</code> to <code>rbp+0xf</code>.<div class="math chain"><span>\\(\\displaystyle d_r = \\texttt{0x30}\\ \\text{B} + \\texttt{0x8}\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 48\\ \\text{B} + 8\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 64\\ \\text{B} \\)</span></div>The copy must write 64 B, and the terminator counts as one of them.<div class="math chain"><span>\\(\\displaystyle L_r = 64\\ \\text{B} - 1\\ \\text{B} \\)</span><span>\\(\\displaystyle = 63\\ \\text{B} \\times \\frac{1\\ \\text{character}}{1\\ \\text{B}} \\)</span><span>\\(\\displaystyle = \\mathbf{63}\\ \\textbf{characters} \\)</span></div>The terminator becomes the return address's top byte. That is no obstacle, because the top two bytes of every x86-64 Linux user-space code address are zero anyway.</li><li><strong>Why the canary still catches it.</strong> To reach the return address, the copy must write all 8 canary bytes. To pass the check they must equal the real canary, whose first byte is 0x00. <code>strcpy</code> stops at the first zero byte in its source, so it can write that 0x00 only as the terminator, and then nothing past it. The canary ends up with the attacker's bytes, the epilogue's comparison fails, and <code>__stack_chk_fail</code> aborts before the <code>ret</code> runs.</li><li><strong>What it doesn't protect:</strong> the 16 B of other locals between <code>key</code> and the canary. An overflow of up to 40 characters silently corrupts them. The real fix is a bounded copy (<code>snprintf</code>, or checking the length before copying).</li></ol>`
+      },
+      {
+        q: `<p>A trace reader built without the stack protector reads each opcode token with <code>scanf("%s")</code> into a 12 B buffer, and it crashes on one line of an AVX-512 trace. How long may a token be before it corrupts anything, what does the crashing token leave in the caller's <code>rbx</code>, and where does <code>ret</code> jump?</p><p>Given:</p><ul><li>Source:<pre><code>int parse_op(void) {
+    char op[12];
+    scanf("%s", op);
+    return lookup(op);
+}</code></pre></li><li>GCC 15 at <code>-O2 -fno-stack-protector</code>:<pre><code>        push    rbx
+        lea     rdi, .LC0[rip]          ; "%s"
+        xor     eax, eax
+        sub     rsp, 16
+        lea     rsi, [rsp+4]            ; op
+        call    __isoc23_scanf
+        lea     rdi, [rsp+4]
+        call    lookup
+        add     rsp, 16
+        pop     rbx
+        ret</code></pre></li><li>On entry, the return address is <code>0x000055d0c3a01b37</code></li><li>The executable is mapped from <code>0x55d0c3a00000</code>, and its first 4 KiB page holds the ELF header, mapped read-only and not executable</li><li>The crashing token is <code>VPDPBUSD_ZMM_ZMM_M512</code> (21 characters)</li><li><code>scanf("%s")</code> writes the token's characters followed by one zero byte</li><li>ASCII codes: <code>_</code> = 0x5F, <code>Z</code> = 0x5A, <code>M</code> = 0x4D, <code>1</code> = 0x31, <code>2</code> = 0x32, <code>5</code> = 0x35</li><li>x86-64 is little-endian</li></ul>`,
+        a: `<ol class="steps"><li><strong>The frame.</strong> On entry <code>rsp</code> points at the return address. <code>push rbx</code> puts the caller's <code>rbx</code> 8 B below it, and <code>sub rsp, 16</code> moves <code>rsp</code> another 16 B down. Relative to the final <code>rsp</code>, <code>op</code> is at +4, the saved <code>rbx</code> at +16, and the return address at +24. Measured from <code>op[0]</code>:<div class="math chain"><span>\\(\\displaystyle o_{\\text{rbx}} = 16\\ \\text{B} - 4\\ \\text{B} \\)</span><span>\\(\\displaystyle = 12\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle o_{\\text{ret}} = 24\\ \\text{B} - 4\\ \\text{B} \\)</span><span>\\(\\displaystyle = 20\\ \\text{B} \\)</span></div>So bytes 0 to 11 are <code>op</code>, 12 to 19 the saved <code>rbx</code>, and 20 to 27 the return address. Bytes 12 to 19 directly follow the array, with no padding between.</li><li><strong>Longest safe token.</strong> A token of n characters writes n + 1 bytes, and they must fit in the 12 B of <code>op</code>.<div class="math chain"><span>\\(\\displaystyle n_{\\max} = 12\\ \\text{B} \\times \\frac{1\\ \\text{character}}{1\\ \\text{B}} - 1\\ \\text{character} \\)</span><span>\\(\\displaystyle = \\mathbf{11}\\ \\textbf{characters} \\)</span></div>A 12-character token already writes its zero byte over the low byte of the caller's <code>rbx</code>.</li><li><strong>Where the crashing token goes.</strong> Characters 0 to 11, <code>VPDPBUSD_ZMM</code>, fill <code>op</code>. Characters 12 to 19, <code>_ZMM_M51</code>, fill the saved <code>rbx</code>. Character 20, <code>2</code>, and the zero byte after it land on bytes 0 and 1 of the return address.</li><li><strong>The caller's rbx.</strong> Little-endian means the byte at the lowest address is the least significant, so the 8 bytes 5F 5A 4D 4D 5F 4D 35 31 read as <strong><code>0x31354D5F4D4D5A5F</code></strong>. <code>pop rbx</code> loads this into <code>rbx</code> just before <code>ret</code>. The caller never sees it, because the program dies at the return, but with a shorter token (12 to 19 characters) this silent corruption would be the only symptom.</li><li><strong>The return address.</strong> The original bytes, from the lowest address up, are 37 1B A0 C3 D0 55 00 00. The overflow replaces the first two with 32 and 00 and leaves the other six, so <code>ret</code> jumps to <strong><code>0x000055d0c3a00032</code></strong>.</li><li><strong>Why it crashes there.</strong> That address is 0x32 B into the executable's first page, which holds the ELF header and is not executable. <code>ret</code> itself succeeds, and the instruction fetch at the new <code>rip</code> raises a page fault, which the kernel delivers as <code>SIGSEGV</code>, with <code>rip</code> = <code>0x55d0c3a00032</code>.</li><li><strong>The fix.</strong> Bound the read with a width, <code>scanf("%11s", op)</code>, and size the buffer for the longest opcode the trace format allows. The stack protector would also have caught this token before <code>ret</code> ran, because the copy must cross the canary to reach the return address.</li></ol>`
       },
       {
         q: `<p>Why does the x86-64 System V ABI split the general-purpose registers into callee-saved and caller-saved groups, instead of making every register one kind? What would each extreme cost, and why are all vector registers caller-saved on Linux?</p>`,
