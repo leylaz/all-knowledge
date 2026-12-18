@@ -238,85 +238,72 @@ section({
 <text x="216" y="430" style="fill:var(--muted)">Read and execute only, shared between processes running the same binary</text>
 </g>
 </svg></div>
-<p>The main thread's stack is 8 MiB by default on Linux (<code>ulimit -s</code>) and 1 MiB on Windows. A large local array, such as a simulator's <code>uint64_t table[1 &lt;&lt; 20]</code> (8 MiB), overflows it and crashes with a segmentation fault on first touch. Make such arrays <code>static</code> or allocate them.</p>
+<p>The region a variable lands in follows from how long it must live. A local exists only while its function runs, so it can sit in the frame that the call pushes and the return pops, which costs one <code>sub rsp</code> for all locals together. A global or <code>static</code> must exist for the whole run, so the linker gives it a fixed address in <code>.data</code> or <code>.bss</code>. A <code>malloc</code> result lives until <code>free</code>, an order no stack can follow, so it needs the heap. Each region's protection follows from what may happen to it: <code>.text</code> and <code>.rodata</code> are never written, so they are mapped read-only, which lets processes running the same binary share one physical copy and turns a stray write into an immediate fault.</p>
+<p>The stack is the one region with a hard size limit, because it has to stay contiguous below its starting address while other mappings sit underneath it. The main thread's stack may grow to 8 MiB by default on Linux (<code>ulimit -s</code>), and a Windows executable reserves 1 MiB unless linked otherwise. A large local array, such as a simulator's <code>uint64_t table[1 &lt;&lt; 20]</code> (8 MiB), moves <code>rsp</code> past that limit in a single <code>sub</code>, and the first store into it touches an address the kernel refuses to map, so the program dies with a segmentation fault on first touch rather than at the declaration. Making the array <code>static</code> moves it to <code>.bss</code>, and allocating it puts it on the heap, and neither has that limit. Thread stacks are smaller and fixed in size, as <a href="#/c-stack/recur">Recursion and Stack Depth</a> shows.</p>
 
 <h3 id="sec-types">Types as Bytes</h3>
-<p>The standard fixes only minimum ranges and an ordering (see <a href="#/c-widths/min">Minimum Sizes, Not Exact Sizes</a>). The actual sizes come from the platform's <a href="#/c-widths/models">data model</a>:</p>
+<p>C was meant to run on machines with 16-, 18-, 32-, and 36-bit words, so the standard fixes only minimum ranges and an ordering and lets each platform pick sizes that match its registers (see <a href="#/c-widths/min">Minimum Sizes, Not Exact Sizes</a>). The actual sizes come from the platform's <a href="#/c-widths/models">data model</a>, which the ABI fixes so that separately compiled files agree:</p>
 <div class="tbl"><table>
-<tr><th>Type</th><th>Linux, macOS (LP64)</th><th>Windows x64 (LLP64)</th></tr>
+<tr><th>Type</th><th>Size on Linux and macOS (LP64)</th><th>Size on Windows x64 (LLP64)</th></tr>
 <tr><td><code>char</code>, <code>short</code>, <code>int</code></td><td>1 B, 2 B, 4 B</td><td>1 B, 2 B, 4 B</td></tr>
 <tr><td><code>long</code></td><td>8 B</td><td>4 B</td></tr>
 <tr><td><code>long long</code>, pointers, <code>size_t</code></td><td>8 B</td><td>8 B</td></tr>
 <tr><td><code>float</code>, <code>double</code></td><td>4 B, 8 B (IEEE 754)</td><td>4 B, 8 B</td></tr>
 <tr><td><code>long double</code></td><td>16 B (x87 80-bit value plus padding)</td><td>8 B (same as <code>double</code> in MSVC)</td></tr>
 </table></div>
-<ul>
-<li><strong>Signedness of <code>char</code></strong> is the platform's choice: signed on x86, unsigned on Arm and RISC-V Linux, and signed again on Apple's arm64. Code that stores a byte above 127 in a <code>char</code> and compares it with 0 behaves differently across hosts.</li>
-<li><strong>Integers are two's complement</strong> everywhere in practice, and C23 finally requires it. Signed overflow is still undefined behavior.</li>
-<li><strong>Byte order</strong> is little-endian on x86 and on Arm and RISC-V as normally configured: the least significant byte sits at the lowest address.</li>
-<li><strong>Use <code>&lt;stdint.h&gt;</code></strong> (<code>uint32_t</code>, <code>int64_t</code>, <code>uintptr_t</code>) whenever the width matters, which in a hardware model is almost always.</li>
-</ul>
+<p>Whether plain <code>char</code> is signed is also the platform's choice, and the choice traces back to which byte load each ISA made cheap. The PDP-11's byte move sign-extended, so early C treated <code>char</code> as signed, and the x86 ABIs kept that. Early Arm cores had only a zero-extending byte load (<code>LDRB</code>, with the sign-extending <code>LDRSB</code> arriving in ARMv4), so the Arm Linux ABI made <code>char</code> unsigned, and RISC-V followed. Apple's arm64 ABI went back to signed for compatibility with code written on x86. The consequence is that code storing a byte above 127 in a <code>char</code> and comparing it with 0, or using it as an array index, behaves differently across hosts. Write <code>unsigned char</code> or <code>uint8_t</code> for raw bytes, which removes the question.</p>
+<p>Integers are two's complement on every machine still in use, which is why C23 finally requires it. Signed overflow nevertheless stays undefined behavior, because compilers rely on "a signed counter never wraps" to widen loop indices to 64 bits and compute trip counts (see <a href="#/c-index/signed">Signed Indices in Loops</a>). Byte order is little-endian on x86 and on Arm and RISC-V as normally configured: the least significant byte sits at the lowest address. That is invisible until code looks at the bytes of a wider value, such as a trace file written by one host and read by another, or a <code>uint32_t</code> read through a <code>uint8_t *</code>.</p>
+<p>Because <code>int</code> and <code>long</code> change size with the data model, a hardware model should use the <code>&lt;stdint.h&gt;</code> types (<code>uint32_t</code>, <code>int64_t</code>, <code>uintptr_t</code>) wherever the width matters, which for register fields, tags, and addresses is almost everywhere. They are typedefs for whichever built-in type has that width on the target, so they cost nothing and mean the same thing on every host.</p>
 
 <h3 id="sec-structs">Struct Layout and Padding</h3>
-<p>Each member sits at an offset that is a multiple of its own alignment (on x86-64 usually its size), and the whole struct's size is rounded up to a multiple of its largest member's alignment so that arrays of it stay aligned. Members are never reordered, and the first one sits at offset 0, so a pointer to a struct is also a pointer to its first member, and loading that member needs no displacement (<code>mov rax, [rdi]</code>).</p>
+<p>Hardware loads a naturally aligned value in one access: an 8 B value at a multiple of 8 can never straddle a 64 B cache line or a 4 KiB page. A misaligned one can, which costs a split access on x86 and faulted outright on many older RISC cores. The ABI therefore requires every scalar to sit at a multiple of its alignment (on x86-64 usually its size), and struct layout follows from applying that rule to each member in turn. Each member goes at the next offset that is a multiple of its own alignment, and the compiler fills the gap with padding. The struct's own alignment is the largest of its members', and its size is rounded up to a multiple of that, because in an array element 1 starts at <code>sizeof</code> bytes and its members must be aligned too. That rounding is the tail padding.</p>
+<p>The compiler may not reorder members to close the gaps. The standard requires members at increasing addresses in declaration order, which is what lets two separately compiled files, or a C file and an assembly routine, agree on a layout from the declaration alone. It also puts the first member at offset 0, so a pointer to a struct is also a pointer to its first member, and loading that member needs no displacement (<code>mov rax, [rdi]</code>).</p>
 <pre><code>struct A { char tag; double v; int n; };   // sizeof = 24
 //   tag at 0, 7 B padding, v at 8, n at 16, 4 B tail padding
 
 struct B { double v; int n; char tag; };   // sizeof = 16
 //   v at 0, n at 8, tag at 12, 3 B tail padding</code></pre>
+<p>Since the compiler won't reorder, you do it: declaring members from largest to smallest alignment means each one starts where the previous one ended at a multiple of its own alignment, so no interior padding is needed, as <code>struct B</code> shows. <code>offsetof(struct A, n)</code> and <code>sizeof</code> confirm the result, and <code>pahole</code> prints the holes of every struct in a binary. What matters most is the size against the 64 B cache line, not the byte count itself. An entry that grows from 64 B to 72 B no longer fits in one line, so every element of a 64 B-aligned array spans two lines, and a random lookup of one entry touches two lines instead of one. Shrinking it back to 64 B halves the lines per lookup.</p>
+<p>Three tools override the default layout, and each has a cost that follows from the alignment rule:</p>
 <ul>
-<li><strong>Sort members from largest to smallest alignment</strong> to remove interior padding. <code>offsetof(struct A, n)</code> and <code>sizeof</code> show the result, and <code>pahole</code> prints the holes of every struct in a binary.</li>
-<li><strong>Size against cache lines matters more than bytes.</strong> An entry that grows from 64 B to 72 B makes every other array element straddle two 64 B lines.</li>
-<li><strong><code>__attribute__((packed))</code></strong> removes padding but makes the compiler emit unaligned accesses, and taking a pointer to a packed member is a portability hazard. Use it for wire formats, not hot structures.</li>
-<li><strong><code>_Alignas(64)</code></strong> (or <code>alignas</code> in C23) pads a struct to a cache line, which is how <a href="#/false-sharing">False Sharing and Cache-Line Isolation</a> separates per-thread counters.</li>
-<li><strong>Bit-fields</strong> (<code>unsigned valid : 1;</code>) pack flags, but their order, straddling, and signedness are implementation-defined, and each write is a read-modify-write of the containing word.</li>
+<li><code>__attribute__((packed))</code> sets every member's alignment to 1 B, which removes all padding, but the compiler must then assume any member may be misaligned. On x86 that means split loads when a member crosses a line, and on strict-alignment ISAs it means byte loads and shifts. A pointer to a packed member loses that knowledge, so code that dereferences it as an ordinary <code>uint32_t *</code> may fault on such ISAs. That is why packed suits wire and file formats but not hot structures.</li>
+<li><code>_Alignas(64)</code> (spelled <code>alignas</code> in C23) raises a struct's alignment to a cache line, and the size rounding then pads it to 64 B. Two such objects can never share a line, which is how <a href="#/false-sharing">False Sharing and Cache-Line Isolation</a> separates per-thread counters.</li>
+<li>Bit-fields (<code>unsigned valid : 1;</code>) pack flags below the byte level. The hardware has no instruction that stores 1 bit, so each write compiles to a read-modify-write of the containing word (load, mask, or, store), and the bit order, straddling, and signedness are implementation-defined, which makes bit-fields unsuitable for layouts that other code or hardware must match.</li>
 </ul>
 
 <h3 id="sec-pointers">Pointers and Arrays as Addresses</h3>
 <p>A pointer is a 64-bit address plus a type that scales arithmetic. <code>p + i</code> adds <code>i * sizeof(*p)</code> bytes, and <code>a[i]</code> is defined as <code>*(a + i)</code>. That maps straight onto x86's scaled addressing mode:</p>
 <pre><code>int get(const int *a, long i) { return a[i]; }
 //   mov eax, DWORD PTR [rdi+rsi*4]       one load, no separate multiply</code></pre>
-<ul>
-<li><strong>Arrays decay to pointers</strong> in almost every expression and in every function parameter. <code>void f(int a[64])</code> is really <code>void f(int *a)</code>, so <code>sizeof a</code> inside <code>f</code> is 8 B, not 256 B.</li>
-<li><strong>Multidimensional arrays are row-major:</strong> <code>int m[R][C]</code> puts <code>m[r][c]</code> at byte offset (r × C + c) × 4. Walking <code>c</code> in the inner loop touches consecutive bytes, and walking <code>r</code> there jumps C × 4 B each step (see <a href="#/cache-patterns">Cache Access Patterns</a>).</li>
-<li><strong>An array of pointers is not a 2D array.</strong> <code>int **m</code> needs a dependent load per row, and rows sit wherever <code>malloc</code> put them.</li>
-<li><strong>Function pointers</strong> compile to an indirect <code>call rax</code>, which the branch target buffer must predict. A simulator that dispatches each simulated instruction through a table of function pointers has one indirect branch per simulated instruction, and its targets are as predictable as the simulated program's opcode sequence.</li>
-<li><strong>Pointer arithmetic is only defined inside one array</strong> (plus one past the end). Comparing pointers into different objects with <code>&lt;</code>, or forming an address far outside the object, is undefined, even though the hardware would compute something.</li>
-</ul>
+<p>The scaling is why a pointer carries a type at all: the type is what tells the compiler the 4 in <code>rsi*4</code>. It also explains array decay. An array name used in almost any expression, and every array declared as a function parameter, turns into a pointer to its first element, because C passes arguments by copying them and the language's designers chose to copy an address rather than the whole array. So <code>void f(int a[64])</code> is really <code>void f(int *a)</code>, the 64 is ignored, and <code>sizeof a</code> inside <code>f</code> is 8 B, not 256 B.</p>
+<p>The same arithmetic, applied twice, lays out multidimensional arrays in row-major order: <code>int m[R][C]</code> puts <code>m[r][c]</code> at byte offset (r × C + c) × 4, because <code>m[r]</code> is itself an array of C <code>int</code>s. Walking <code>c</code> in the inner loop therefore touches consecutive bytes, and walking <code>r</code> there jumps C × 4 B each step and uses one element per cache line (see <a href="#/cache-patterns">Cache Access Patterns</a>). An array of pointers, <code>int **m</code>, looks the same at the use site, but <code>m[r][c]</code> now means "load the row pointer, then load the element", a dependent load per row, with rows wherever <code>malloc</code> put them.</p>
+<p>A function pointer is an address too, and a call through it compiles to an indirect <code>call rax</code>. The core can't know the target until <code>rax</code> is loaded, so it guesses from the branch target buffer. A simulator that dispatches each simulated instruction through a table of function pointers therefore has one indirect branch per simulated instruction, and its targets are exactly as predictable as the simulated program's opcode sequence.</p>
+<p>Pointer arithmetic is only defined inside one array, plus the address one past its end. Comparing pointers into different objects with <code>&lt;</code>, or forming an address far outside the object, is undefined even though the hardware would compute something. The rule exists so that the compiler can reason about where a pointer can point: if <code>p</code> was derived from array <code>a</code>, no arithmetic on <code>p</code> can legally reach array <code>b</code>, so stores through <code>p</code> can't change <code>b</code>, and loads of <code>b</code> can stay in registers across them.</p>
 <p>The full mapping from arrays and pointer expressions to address arithmetic, including what the optimizer does to matrix loops, is on <a href="#/c-arrays">Arrays and Address Arithmetic</a>.</p>
 
 <h3 id="sec-abi">Calls and the x86-64 ABI</h3>
-<p>The System V AMD64 ABI (Linux, macOS, BSD) decides where arguments and results go:</p>
+<p>A caller and a callee are often compiled separately, by different compilers or years apart, so they need a fixed contract for where arguments, results, and saved registers go. That contract is the ABI. Passing in registers rather than on the stack, as the 32-bit x86 ABI did, saves a store and a load per argument, so both 64-bit ABIs pass the first few arguments in registers. They differ in how many registers they use and in which ones a callee must preserve:</p>
 <div class="tbl"><table>
-<tr><th>What</th><th>System V (Linux)</th><th>Windows x64</th></tr>
+<tr><th>Convention item</th><th>System V AMD64 (Linux, macOS, BSD)</th><th>Windows x64</th></tr>
 <tr><td>Integer and pointer arguments</td><td><code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>rcx</code>, <code>r8</code>, <code>r9</code>, then the stack</td><td><code>rcx</code>, <code>rdx</code>, <code>r8</code>, <code>r9</code>, then the stack</td></tr>
 <tr><td>Floating-point arguments</td><td><code>xmm0</code> to <code>xmm7</code></td><td><code>xmm0</code> to <code>xmm3</code>, sharing slots with the integer ones</td></tr>
 <tr><td>Return value</td><td><code>rax</code> (and <code>rdx</code>), or <code>xmm0</code> (and <code>xmm1</code>)</td><td><code>rax</code> or <code>xmm0</code></td></tr>
 <tr><td>Callee-saved registers</td><td><code>rbx</code>, <code>rbp</code>, <code>r12</code> to <code>r15</code></td><td>Those plus <code>rdi</code>, <code>rsi</code>, <code>xmm6</code> to <code>xmm15</code></td></tr>
 <tr><td>Stack extras</td><td>128 B red zone below <code>rsp</code> that leaf functions may use without moving <code>rsp</code></td><td>32 B shadow space the caller reserves for the first four arguments</td></tr>
 </table></div>
-<ul>
-<li><strong>Structs of 16 B or less</strong> are passed and returned in registers, split into 8 B pieces. Larger structs are copied to the stack for arguments and returned through a hidden pointer the caller passes in <code>rdi</code>.</li>
-<li><strong><code>rsp</code> must be 16 B aligned at each <code>call</code></strong>, which is why compilers sometimes adjust the stack by 8 B for no visible reason.</li>
-<li><strong>Every vector register is caller-saved on Linux.</strong> A call inside a vectorized loop forces the live vectors to be spilled and reloaded around it.</li>
-<li>A non-inlined call costs a <code>call</code> and <code>ret</code> (predicted by the return stack buffer), saving and restoring any callee-saved registers the callee uses, and lost optimization across the boundary. That last cost is usually the biggest. Stack frames and spills are covered in <a href="#/comp-regalloc">Register Allocation, Spills, and Stack Frames</a>, and a full frame is mapped byte by byte in <a href="#/c-stack">The Call Stack and Stack Frames</a>.</li>
-</ul>
+<p>Structs follow the same register-first idea, within limits. System V splits a struct of 16 B or less into 8 B pieces and classifies each one as integer or floating-point, so a <code>struct { long a; double b; }</code> travels in one general-purpose register and one <code>xmm</code> register. A larger struct would use up too many argument registers, so it is classed as MEMORY: the caller copies it to the stack for an argument, and for a return value the caller passes a hidden pointer in <code>rdi</code> to space it reserved, which the callee fills and also returns in <code>rax</code>. That copy is why a large struct passed by value in a hot call costs stores and loads, and why passing a <code>const</code> pointer is cheaper.</p>
+<p>The ABI also requires <code>rsp</code> to be a multiple of 16 B at every <code>call</code>. With that guarantee, a callee knows the alignment of its own frame without checking, so it can spill <code>xmm</code> values and place aligned locals with aligned instructions such as <code>movaps</code>. The cost is that compilers sometimes adjust the stack by 8 B for no visible reason, to restore the alignment that the 8 B return address broke (see <a href="#/c-stack/align">16-Byte Alignment at Every call</a>).</p>
+<p>Which registers survive a call is a split of the saving work. Callee-saved registers cost a push and a pop in any function that uses them, and caller-saved registers cost a spill around every call that the caller makes while holding a value in them. System V makes every vector register caller-saved, because most functions use none, and saving a 64 B <code>zmm</code> register in every function that might touch one would tax all of them. The consequence lands on vector code: a call inside a vectorized loop forces the live vectors to be spilled and reloaded around it, which is one more reason to inline hot helpers.</p>
+<p>All of this adds up to the cost of a non-inlined call: a <code>call</code> and <code>ret</code> (the return predicted by the return stack buffer), argument setup, saving and restoring the callee-saved registers the callee uses, and the optimization lost across the boundary, since the compiler can't keep values in registers across code it can't see or specialize the callee for constant arguments. That last cost is usually the biggest. Stack frames and spills are covered in <a href="#/comp-regalloc">Register Allocation, Spills, and Stack Frames</a>, and a full frame is mapped byte by byte in <a href="#/c-stack">The Call Stack and Stack Frames</a>.</p>
 
 <h3 id="sec-malloc">What malloc Does</h3>
-<p>glibc's allocator (ptmalloc) is what most Linux C programs use:</p>
-<ul>
-<li><strong>Chunks with headers:</strong> each allocation is preceded by an 8 B size field, and results are 16 B aligned. <code>malloc(1)</code> occupies a 32 B chunk, the minimum.</li>
-<li><strong>Thread cache first:</strong> since glibc 2.26, each thread keeps a <em>tcache</em> of recently freed chunks (64 size classes up to 1,032 B, 7 chunks each by default). A hit costs a few dozen instructions and no lock.</li>
-<li><strong>Arenas and bins next:</strong> misses fall back to per-arena free lists, and arenas are locked.</li>
-<li><strong>Large requests go to <code>mmap</code>:</strong> by default anything from 128 KiB up (the threshold adapts upward) gets its own mapping, and <code>free</code> returns it to the kernel with <code>munmap</code>. Each such pair is two system calls plus page faults on first touch.</li>
-<li><strong><code>calloc</code> of a fresh <code>mmap</code> region skips the memset</strong>, because the kernel hands out zeroed pages anyway, so it can be much cheaper than <code>malloc</code> followed by <code>memset</code>.</li>
-</ul>
-<p>For a performance model, the lesson is that <code>malloc</code> in the per-cycle path (one per simulated instruction or per cache miss) costs real time and scatters related objects across memory. Preallocated arrays and free lists, as the hardware itself uses, avoid both (see <a href="#/c-fast/alloc">Allocation in Hot Paths</a>).</p>
+<p><code>free(p)</code> receives only a pointer, so glibc's allocator (ptmalloc, which most Linux C programs use) must find the block's size from the pointer alone. It does that by placing an 8 B size field just below every pointer it returns, so each allocation is a <em>chunk</em>: header plus payload, rounded up so that every result is 16 B aligned, the strictest alignment any scalar type needs on x86-64. A freed chunk must later hold the list pointers that link it into a free list, which sets the minimum chunk at 32 B, so <code>malloc(1)</code> occupies 32 B and reports 24 B usable through <code>malloc_usable_size</code> (glibc 2.43, checked locally). Freed chunks go into lists sorted by size. First comes a per-thread <em>tcache</em> (since glibc 2.26: 64 size classes up to 1,032 B, 16 chunks each by default in glibc 2.43, 7 before 2.43), which a thread can use without a lock, so a hit costs a few dozen instructions. Misses fall back to the shared bins of a locked arena, and new space is cut from the top of the heap, which grows with <code>brk</code>. Only when the top of the heap can't serve a request does glibc consult the <code>mmap</code> threshold: a request of 128 KiB or more by default (the threshold adapts upward as large blocks are freed) then gets its own <code>mmap</code> mapping instead of growing the heap, and <code>free</code> hands it straight back with <code>munmap</code>, so each such pair costs two system calls plus a page fault on first touch of every page. The same fact makes <code>calloc</code> of a large block cheap: fresh <code>mmap</code> pages are already zeroed by the kernel, so <code>calloc</code> skips the <code>memset</code> that <code>malloc</code> plus <code>memset</code> would pay. The full mechanism is on <a href="#/cpp-heap">Heap Allocation Down to the Kernel</a>: <a href="#/cpp-heap/chunks">chunk layout</a>, <a href="#/cpp-heap/bins">the bins</a>, <a href="#/cpp-heap/mmap">the mmap threshold</a>, and <a href="#/cpp-heap/hotpath">why hot paths avoid malloc</a>.</p>
+<p>For a performance model, the lesson is that <code>malloc</code> in the per-cycle path (one per simulated instruction or per cache miss) costs real time, possibly a lock, and scatters related objects across memory in whatever order chunks come back. Preallocated arrays and free lists, as the hardware itself uses, avoid both (see <a href="#/c-fast/alloc">Allocation in Hot Paths</a>).</p>
 
 <h3 id="sec-ub">Undefined Behavior and the Optimizer</h3>
-<p>Undefined behavior (UB) means the standard places no requirement on the result. Optimizers treat it as a promise that it never happens, and they use that promise to generate faster code:</p>
+<p>Undefined behavior (UB) means the standard places no requirement on the result. C left these cases undefined so that each machine could do whatever was cheapest: a signed add that overflows might wrap, saturate, or trap depending on the hardware, and a C compiler that had to pick one result would need extra instructions on every other machine. Modern optimizers read the same rule from the other side. A valid program never executes UB, so any path that would execute it can be assumed unreachable, and every fact that assumption implies can be used to generate faster code:</p>
 <div class="tbl"><table>
-<tr><th>UB</th><th>What the optimizer concludes</th><th>Effect</th></tr>
+<tr><th>Undefined operation</th><th>What the optimizer may assume</th><th>Resulting code and consequence</th></tr>
 <tr><td>Signed overflow</td><td><code>x + 1 &gt; x</code> is always true</td><td><code>int f(int x) { return x + 1 &gt; x; }</code> compiles to <code>mov eax, 1</code>. Loop counters can be widened to 64 bits and trip counts computed in advance.</td></tr>
 <tr><td>Null dereference</td><td>A pointer that was dereferenced is non-null</td><td>A later <code>if (!p)</code> check is deleted. A 2009 Linux kernel bug in the <code>tun</code> driver became exploitable this way.</td></tr>
 <tr><td>Strict aliasing violation</td><td>An <code>int *</code> and a <code>float *</code> never point to the same object</td><td>Reading a <code>float</code>'s bits through <code>*(uint32_t *)&amp;f</code> may see a stale value. <code>memcpy(&amp;u, &amp;f, 4)</code> is defined and compiles to one <code>movd</code>.</td></tr>
@@ -324,8 +311,8 @@ struct B { double v; int n; char tag; };   // sizeof = 16
 <tr><td>Out-of-bounds access</td><td>Indices stay in bounds</td><td>A loop that reads <code>a[i]</code> for <code>i</code> up to 64 on a 64-element array may be compiled as if it ran forever, or not at all.</td></tr>
 <tr><td>Data race</td><td>No other thread writes a non-atomic variable</td><td>A spin loop on a plain <code>int flag</code> becomes an infinite loop that reads the flag once (see <a href="#/c11-ordering">C11 Memory Ordering</a>).</td></tr>
 </table></div>
-<p>Tools catch most of it: <code>-fsanitize=undefined,address</code> while testing, <code>-Wall -Wextra</code> always, and <code>-fwrapv</code> or <code>-fno-strict-aliasing</code> when old code depends on the hardware behavior (both cost some optimization).</p>
-<p class="refs">References: ISO/IEC 9899:2024 (C23), sections 6.2.5 (types), 6.3 (conversions), and 6.5 (expressions) · H. J. Lu et al., <em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em> · Microsoft, <em>x64 calling convention</em> · glibc, <em>malloc/malloc.c</em> and the <code>mallopt</code> manual page · Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd ed., chapters 3 and 9 · Chris Lattner, "What Every C Programmer Should Know About Undefined Behavior," LLVM blog, 2011</p>
+<p>The pattern in every row is the same: the source has a bug only on some inputs, and the optimizer, reasoning as if those inputs never occur, removes the code that would have made the bug harmless or visible. That is why UB bugs appear and disappear with optimization level or an unrelated edit. The sanitizers catch most of it at run time, because <code>-fsanitize=undefined,address</code> inserts the checks the compiler normally omits, so use them while testing, along with <code>-Wall -Wextra</code> always. When old code depends on the hardware behavior, <code>-fwrapv</code> makes signed overflow wrap and <code>-fno-strict-aliasing</code> makes every pointer a possible alias. Both cost some optimization, for exactly the reasons in the table: the compiler loses the facts it was using.</p>
+<p class="refs">References: ISO/IEC 9899:2024 (C23), sections 6.2.5 (types), 6.3 (conversions), and 6.5 (expressions) · H. J. Lu et al., <em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em> · Microsoft, <em>x64 calling convention</em> · glibc, <em>malloc/malloc.c</em> and the <code>mallopt</code> manual page · Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd ed., chapters 3 and 9 · Chris Lattner, "What Every C Programmer Should Know About Undefined Behavior," LLVM blog, 2011 · Struct sizes, the <code>get</code>, <code>x + 1 &gt; x</code>, and <code>memcpy</code> code, and the <code>malloc(1)</code> chunk size checked with GCC 15.2 <code>-O2</code> and glibc 2.43</p>
 `,
   practice: {
     guided: [
@@ -566,9 +553,9 @@ do {
 <h3 id="sec-bounds">No Bounds Checks</h3>
 <p>None of the code on this page compares an index with the array's length, because the array carries no length to compare with. An out-of-range index just computes an address in whatever lies next to the array: another global, another row of the same matrix, or, for a local array, the saved registers and return address in the stack frame. That last case is the classic buffer overflow, covered in <a href="#/c-stack/overflow">Buffer Overflows</a> on the call stack page. The checks exist only as tools:</p>
 <ul>
-<li><strong><code>-fsanitize=address</code></strong> surrounds objects with poisoned red zones and checks every access, at roughly a 2× slowdown.</li>
-<li><strong><code>-fsanitize=bounds</code></strong> (part of UBSan) checks indices into arrays whose size the compiler can see.</li>
-<li><strong><code>-D_FORTIFY_SOURCE=2</code></strong> makes <code>memcpy</code>, <code>strcpy</code>, <code>sprintf</code>, and friends check the destination size when the compiler knows it.</li>
+<li><strong><code>-fsanitize=address</code></strong> surrounds objects with poisoned red zones and checks every access against a shadow byte map before it happens, which costs roughly a 2× slowdown because every load and store gains a shadow load and a compare. It catches overruns of heap and stack objects whose size the compiler never sees, because the red zones are laid down at allocation time.</li>
+<li><strong><code>-fsanitize=bounds</code></strong> (part of UBSan) checks indices into arrays whose size the compiler can see, such as a global or a local of fixed size. It is cheaper than ASan because it adds one compare per index, but it can't check an access through a bare pointer, which carries no size.</li>
+<li><strong><code>-D_FORTIFY_SOURCE=2</code></strong> makes <code>memcpy</code>, <code>strcpy</code>, <code>sprintf</code>, and friends check the destination size when the compiler knows it (through <code>__builtin_object_size</code>), at almost no cost, so it is safe to leave on in release builds. It needs optimization enabled, because the object size is only known after inlining and constant propagation.</li>
 </ul>
 
 <p class="refs">References: Bryant and O'Hallaron, <em>Computer Systems: A Programmer's Perspective</em>, 3rd edition, section 3.8 (array allocation and access) · ISO/IEC 9899:2024 (C23), sections 6.5.2.1 (array subscripting), 6.5.6 (additive operators), and 6.7.7.3 (array declarators) · Intel, <em>Intel 64 and IA-32 Architectures Software Developer's Manual</em>, Vol. 1, section 3.7.5 (specifying an offset) · Agner Fog, <em>Instruction Tables</em> · GCC 15.2 output at <code>-O2</code></p>
@@ -716,7 +703,7 @@ ${stackMapSVG()}
 <p>The register <code>rip</code> (the instruction pointer, or program counter) holds the address of the next instruction to run. Calling a function only means setting <code>rip</code> to the function's first instruction, but the callee must also learn where to come back to. x86-64 handles that with two instructions:</p>
 <ul>
 <li><strong><code>call Q</code></strong> pushes the <strong>return address</strong>, the address of the instruction right after the <code>call</code>, then sets <code>rip</code> to <code>Q</code>.</li>
-<li><strong><code>ret</code></strong> pops 8 B off the stack into <code>rip</code>.</li>
+<li><strong><code>ret</code></strong> pops 8 B off the stack into <code>rip</code>. It needs no operand, because by the time the callee has undone its own pushes, the return address its caller pushed is back at <code>[rsp]</code>.</li>
 </ul>
 <p><code>rip</code> itself is never stored on the stack. The return address is the value <code>rip</code> will have after the <code>ret</code>. P's <code>call Q</code> sits at <code>0x40131f</code> and is 5 B long, so it pushes <code>0x401324</code>, the address of P's next instruction, <code>add rbx, rax</code>.</p>
 <div class="tbl"><table>
@@ -734,9 +721,9 @@ ${stackMapSVG()}
 <p>The first six integer or pointer arguments travel in registers, in order: <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>rcx</code>, <code>r8</code>, and <code>r9</code>. Floating-point arguments use <code>xmm0</code> to <code>xmm7</code>, and the return value comes back in <code>rax</code>. Only arguments 7 and up touch the stack:</p>
 <ul>
 <li><strong>The caller stores them at the bottom of its own frame</strong>, right before the <code>call</code>, with argument 7 at the lowest address. P does it with two pushes in reverse order, <code>push r14</code> (argument 8, the address of <code>name</code>) then <code>push 0x7</code> (argument 7), so argument 7 ends up at <code>[rsp]</code>.</li>
-<li><strong>Every stack argument takes a full 8 B slot</strong>, even a <code>char</code>.</li>
+<li><strong>Every stack argument takes a full 8 B slot</strong>, even a <code>char</code>, because <code>push</code> always moves 8 B and because fixed-size slots let the callee find argument k at a constant offset without knowing the types of the arguments before it.</li>
 <li><strong>The callee finds them above its return address.</strong> On entry, argument 7 is at <code>[rsp+8]</code> and argument k at <code>[rsp + 8 + 8(k − 7)]</code>. Once the callee has run <code>push rbp</code> and <code>mov rbp, rsp</code>, they are at <code>[rbp+16]</code>, <code>[rbp+24]</code>, and so on. Q forwards its a7 and a8 to <code>W</code> with <code>push QWORD PTR [rbp+0x10]</code> and <code>push QWORD PTR [rbp+0x18]</code>.</li>
-<li><strong>The caller removes them</strong>, not the callee. P never pops its two arguments: its epilogue's <code>lea rsp, [rbp-0x20]</code> discards them along with its locals.</li>
+<li><strong>The caller removes them</strong>, not the callee, because only the caller knows how many it pushed: a variadic callee such as <code>printf</code> can't tell from its own code. P never pops its two arguments: its epilogue's <code>lea rsp, [rbp-0x20]</code> discards them along with its locals.</li>
 <li><strong>The argument build area.</strong> Instead of pushing, a compiler can reserve the outgoing-argument space once, in the prologue's <code>sub rsp</code>, and fill it with <code>mov [rsp], …</code> and <code>mov [rsp+8], …</code> before each call. CSAPP draws this as the argument build area at the bottom of the frame. GCC does it with <code>-maccumulate-outgoing-args</code>. Either way, the arguments sit at the bottom of the caller's frame when the <code>call</code> runs.</li>
 <li><strong>Variadic calls</strong> such as <code>printf</code> also set <code>al</code> to the number of vector registers that carry arguments, so the callee knows how many of <code>xmm0</code> to <code>xmm7</code> to save.</li>
 </ul>
@@ -930,7 +917,7 @@ scale:  imul    rdi, rsi
 <ul>
 <li><strong>Only a leaf can rely on it.</strong> Any <code>call</code> pushes its return address into the red zone, at <code>[rsp-8]</code>. In the map, <code>call W</code> is about to write <code>…dfe8</code>, inside Q's red zone, so Q can't keep anything there across the call.</li>
 <li><strong>Kernel code is built with <code>-mno-red-zone</code>.</strong> An interrupt taken in kernel mode pushes its frame onto the current stack, right below <code>rsp</code>, and would destroy anything stored there.</li>
-<li><strong>Windows x64 has no red zone.</strong> Anything below <code>rsp</code> may be overwritten at any time.</li>
+<li><strong>Windows x64 has no red zone.</strong> Its ABI makes no promise about memory below <code>rsp</code>, so the system (a debugger, an exception dispatch, an asynchronous procedure call) may write there at any time, and a leaf that needs scratch memory must move <code>rsp</code> first.</li>
 </ul>
 
 <h3 id="sec-win">Windows x64 Differences</h3>
@@ -1018,9 +1005,9 @@ scale:  imul    rdi, rsi
 <p>C's grammar is small, but a few rules (declarator syntax, implicit conversions, and unsequenced side effects) account for most of the bugs in otherwise simple code. This page covers those rules with the cases that show up in simulator code.</p>
 
 <h3 id="sec-decl">Reading Declarations</h3>
-<p>A declaration mirrors how the name is used: <code>int *p</code> says that <code>*p</code> is an <code>int</code>. Read it from the name outward, going right first (arrays <code>[]</code> and calls <code>()</code> bind tighter than <code>*</code>), then left, and let parentheses override:</p>
+<p>C declarations look backwards to most readers because they were designed to mirror use, not to name a type: <code>int *p</code> says that the expression <code>*p</code> is an <code>int</code>, and <code>int a[8]</code> says that <code>a[i]</code> is an <code>int</code>. Since the declarator is an expression, the expression's precedence rules apply to it. Postfix <code>[]</code> and <code>()</code> bind tighter than prefix <code>*</code>, so you read from the name outward, right first, then left, and parentheses override exactly as they would in an expression:</p>
 <div class="tbl"><table>
-<tr><th>Declaration</th><th>Reads as</th></tr>
+<tr><th>Declaration</th><th>What the name is</th></tr>
 <tr><td><code>int *a[8]</code></td><td>array of 8 pointers to <code>int</code></td></tr>
 <tr><td><code>int (*a)[8]</code></td><td>pointer to an array of 8 <code>int</code>s (one row of an <code>int m[][8]</code>)</td></tr>
 <tr><td><code>int (*fp)(int)</code></td><td>pointer to a function taking <code>int</code> and returning <code>int</code></td></tr>
@@ -1028,14 +1015,15 @@ scale:  imul    rdi, rsi
 <tr><td><code>const char *s</code></td><td>pointer to <code>const char</code>: the characters can't change through <code>s</code></td></tr>
 <tr><td><code>char *const s</code></td><td><code>const</code> pointer to <code>char</code>: <code>s</code> itself can't change</td></tr>
 </table></div>
-<p>A <code>typedef</code> names each layer and makes the rest readable: <code>typedef void Exec(Cpu *); Exec *tbl[256];</code>.</p>
+<p>The last two rows follow the same rule: <code>const</code> applies to whatever sits immediately to its left, or to its right if nothing is on the left, so its position relative to the <code>*</code> decides whether the pointer or the pointee is fixed. Once a declarator nests more than two layers, a <code>typedef</code> per layer is clearer, because each typedef reads as a plain name: <code>typedef void Exec(Cpu *); Exec *tbl[256];</code> is the dispatch table above.</p>
 
 <h3 id="sec-conv">Integer Promotions and Conversions</h3>
-<p>C never does arithmetic in a type narrower than <code>int</code>. Two rules decide the type of every expression:</p>
-<ul>
-<li><strong>Integer promotion:</strong> <code>char</code>, <code>short</code>, their unsigned forms, <code>uint8_t</code>, <code>uint16_t</code>, <code>_Bool</code>, and bit-fields are converted to <code>int</code> before any operator touches them.</li>
-<li><strong>Usual arithmetic conversions:</strong> when two operands still differ, the one with lower rank is converted to the other's type. If one is unsigned and at least as wide, the signed one becomes unsigned.</li>
-</ul>
+<p>C never does arithmetic in a type narrower than <code>int</code>, because <code>int</code> was defined as the machine's natural register width, and most machines (x86-64 included, for 32-bit operations) have no cheaper way to add two bytes than to add two registers. Two rules follow from that and decide the type of every expression, and they run in this order:</p>
+<ol>
+<li>Integer promotion converts <code>char</code>, <code>short</code>, their unsigned forms, <code>uint8_t</code>, <code>uint16_t</code>, <code>_Bool</code>, and narrow bit-fields to <code>int</code> before any operator touches them, because <code>int</code> can hold all their values. On a platform where it can't (a 16-bit <code>int</code> with a 16-bit <code>unsigned short</code>), the narrow type promotes to <code>unsigned int</code> instead.</li>
+<li>The usual arithmetic conversions then give both operands of a binary operator one common type, because the hardware adds two registers of one width and signedness. The operand of lower rank is converted to the other's type, and if one is unsigned and at least as wide as the signed one, the signed one becomes unsigned, since that is the type that can hold the unsigned operand's whole range.</li>
+</ol>
+<p>The second rule is the source of most surprises, because it turns −1 into the largest unsigned value rather than failing:</p>
 <pre><code>uint8_t a = 200, b = 100;
 int     s = a + b;      // 300: both promoted to int
 uint8_t c = a + b;      // 44: 300 converted back to 8 bits (300 - 256)
@@ -1046,39 +1034,37 @@ x &lt; u                   // false: -1 converts to 4294967295u
 
 uint32_t m = 1 &lt;&lt; 31;  // UB: 1 is an int and 2^31 doesn't fit
 uint32_t k = 1u &lt;&lt; 31; // fine</code></pre>
-<ul>
-<li><strong>Right-shifting a negative <code>int</code></strong> is implementation-defined. GCC and Clang use an arithmetic shift (<code>sar</code>), which rounds toward minus infinity, unlike division, which rounds toward zero.</li>
-<li><strong>Converting an out-of-range value to a signed type</strong> is implementation-defined (GCC wraps). Converting a floating-point value that doesn't fit into any integer type is undefined.</li>
-<li><strong><code>-Wconversion -Wsign-compare</code></strong> flag most of these silently changing conversions.</li>
-</ul>
+<p>The <code>1 &lt;&lt; 31</code> line is UB because the literal <code>1</code> is an <code>int</code>, so the shift happens in <code>int</code> before the assignment converts anything, and 2<sup>31</sup> is one past <code>INT_MAX</code>. The type of the left-hand side never flows into the right-hand side's arithmetic.</p>
+<p>A few related operations are left to the implementation because hardware differs. Right-shifting a negative <code>int</code> is implementation-defined, since some machines had only a logical shift. GCC and Clang use an arithmetic shift (<code>sar</code>), which rounds toward minus infinity, while division rounds toward zero, so <code>-7 &gt;&gt; 1</code> is −4 and <code>-7 / 2</code> is −3. That difference is why <code>x / 2</code> on a signed value costs extra instructions to fix up negative values (see <a href="#/c-fast/arith">Arithmetic That Costs More Than It Looks</a>). Converting an out-of-range integer to a signed type is implementation-defined too, and GCC keeps the low bits, which is what the hardware does for free. Converting a floating-point value that doesn't fit into the integer type is undefined, because x86's <code>cvttsd2si</code> returns a special "indefinite" value while other ISAs saturate, and the standard wouldn't pick one. Since none of these conversions produce a diagnostic by default, <code>-Wconversion -Wsign-compare</code> is the way to find them.</p>
 
 <h3 id="sec-ops">Precedence and Sequencing</h3>
-<p>A few precedence levels sit where few people expect them:</p>
+<p>A few precedence levels sit where few people expect them, and the worst of them is historical. Early C had no <code>&amp;&amp;</code> or <code>||</code>, so <code>&amp;</code> and <code>|</code> served for both bitwise and logical tests, and they were placed below <code>==</code> so that <code>if (a == b &amp; c == d)</code> read naturally. When <code>&amp;&amp;</code> arrived, changing the bitwise operators' precedence would have broken existing code, so they stayed below the comparisons, which is wrong for the masking that is now their main use:</p>
 <div class="tbl"><table>
-<tr><th>Written</th><th>Parsed as</th><th>Probably meant</th></tr>
+<tr><th>Written</th><th>How the compiler parses it</th><th>What the author probably meant</th></tr>
 <tr><td><code>x &amp; MASK == 0</code></td><td><code>x &amp; (MASK == 0)</code></td><td><code>(x &amp; MASK) == 0</code></td></tr>
 <tr><td><code>a &lt;&lt; 2 + 1</code></td><td><code>a &lt;&lt; 3</code></td><td><code>(a &lt;&lt; 2) + 1</code></td></tr>
 <tr><td><code>*p++</code></td><td><code>*(p++)</code>: read <code>*p</code>, then advance <code>p</code></td><td>usually that</td></tr>
 <tr><td><code>flags &amp; F_A | F_B</code></td><td><code>(flags &amp; F_A) | F_B</code></td><td><code>flags &amp; (F_A | F_B)</code></td></tr>
 <tr><td><code>c ? a : b + 1</code></td><td><code>c ? a : (b + 1)</code></td><td>depends</td></tr>
 </table></div>
-<p>Evaluation order is a separate question from precedence. Between two <em>sequence points</em> (roughly, the end of a full expression, <code>&amp;&amp;</code>, <code>||</code>, <code>?:</code>, the comma operator, and a function call), the order in which operands are evaluated is unspecified, and modifying an object twice, or reading it apart from computing its new value, is undefined:</p>
+<p>GCC's <code>-Wparentheses</code> (part of <code>-Wall</code>) warns about the first, second, and fourth rows. Evaluation order is a separate question from precedence: precedence decides how the expression tree is shaped, not which subtree runs first. The standard leaves operand order unspecified so that the compiler can evaluate whichever operand frees a register soonest or schedules best. Between two <em>sequence points</em> (roughly, the end of a full expression, <code>&amp;&amp;</code>, <code>||</code>, <code>?:</code>, the comma operator, and a function call), modifying an object twice, or reading it apart from computing its new value, is undefined, because with no fixed order there is no single answer the compiler could be required to produce, and the store may be scheduled before or after the read:</p>
 <pre><code>i = i++ + 1;          // UB: i modified twice
 a[i] = i++;           // UB: read of i unsequenced with its increment
 f(g(), h());          // fine, but g and h may run in either order
 x = p &amp;&amp; p-&gt;valid;    // fine: &amp;&amp; is a sequence point and short-circuits</code></pre>
 
 <h3 id="sec-qual">Storage Classes and Qualifiers</h3>
+<p>Storage classes and qualifiers are mostly promises to the compiler, and a promise is worth exactly the optimizations it unlocks. <code>static</code> at file scope promises that no other file can see the name, so the compiler knows every caller. <code>restrict</code> promises no overlap, so it may reorder memory accesses. <code>volatile</code> works the other way, as a demand: it forbids the compiler from removing or merging accesses. The table pairs what each keyword means in the language with what the compiler does with it:</p>
 <div class="tbl"><table>
-<tr><th>Keyword</th><th>Meaning</th><th>Under the hood</th></tr>
+<tr><th>Keyword</th><th>What it means in the language</th><th>What the compiler does with it</th></tr>
 <tr><td><code>static</code> (file scope)</td><td>Internal linkage, visible only in this file</td><td>The compiler knows every caller, so it can inline or drop the function and change its calling convention</td></tr>
 <tr><td><code>static</code> (in a function)</td><td>One instance for the whole program, initialized once</td><td>Lives in <code>.data</code> or <code>.bss</code>, not the stack</td></tr>
 <tr><td><code>extern</code></td><td>Declares an object defined elsewhere</td><td>Resolved by the linker</td></tr>
-<tr><td><code>const</code></td><td>Can't be modified through this name</td><td>A promise about this access path only, not that the object never changes</td></tr>
-<tr><td><code>volatile</code></td><td>Every access is observable</td><td>Each read and write is emitted as written. Meant for memory-mapped I/O and <code>setjmp</code>, not for threads (use <code>_Atomic</code>).</td></tr>
+<tr><td><code>const</code></td><td>Can't be modified through this name</td><td>Very little: it is a promise about this access path only, and another non-<code>const</code> pointer may still change the object, so the compiler must still reload through a <code>const int *</code> after an unknown store. A <code>const</code> global with an initializer, by contrast, goes in <code>.rodata</code> and can be constant-folded.</td></tr>
+<tr><td><code>volatile</code></td><td>Every access is observable</td><td>Each read and write is emitted as written, never cached in a register or merged. Meant for memory-mapped I/O and locals that must survive <code>longjmp</code>. It is wrong for threads, because it neither makes a read-modify-write atomic nor orders other accesses or emits fences (use <code>_Atomic</code>).</td></tr>
 <tr><td><code>restrict</code></td><td>For this pointer's lifetime, the object is reached only through it</td><td>Lets loads and stores be reordered and vectorized (see <a href="#/c-fast/alias">Aliasing and restrict</a>)</td></tr>
-<tr><td><code>inline</code></td><td>Allows a definition in every file that includes it</td><td>A hint only. Write <code>static inline</code> in headers.</td></tr>
-<tr><td><code>_Thread_local</code></td><td>One instance per thread</td><td>Addressed through the <code>fs</code> segment base on x86-64 Linux</td></tr>
+<tr><td><code>inline</code></td><td>Allows a definition in every file that includes it</td><td>Only a hint about inlining, which the compiler decides by its own cost model. In C, a plain <code>inline</code> definition provides no external symbol, so a call the compiler declines to inline fails to link unless one file supplies an <code>extern</code> definition. <code>static inline</code> in headers avoids that by giving each file its own private copy.</td></tr>
+<tr><td><code>_Thread_local</code></td><td>One instance per thread</td><td>Each thread's copies sit in its own thread-local block, and the <code>fs</code> segment base points at it on x86-64 Linux, so an access is one <code>mov</code> with an <code>fs:</code> prefix in an executable</td></tr>
 <tr><td><code>_Atomic</code></td><td>Accesses are atomic and ordered</td><td>See <a href="#/c11-ordering">C11 Memory Ordering</a></td></tr>
 </table></div>
 
@@ -1102,14 +1088,12 @@ Trace *t = malloc(sizeof *t + n * sizeof t-&gt;data[0]);
 union Bits { double d; uint64_t u; };   // reading the other member: allowed in C, not in C++
 
 enum Op { OP_NOP, OP_ALU, OP_LOAD, OP_STORE, OP_BR, OP_COUNT };</code></pre>
-<ul>
-<li>Designated initializers also work for arrays: <code>int lat[OP_COUNT] = { [OP_LOAD] = 5, [OP_ALU] = 1 };</code>.</li>
-<li>An enum constant is an <code>int</code>, and an enum variable may hold values outside the listed ones. Ending the list with a <code>COUNT</code> member gives an array size that stays correct when an entry is added.</li>
-<li>Struct assignment (<code>a = b</code>) copies all the bytes, but <code>==</code> on structs isn't allowed. <code>memcmp</code> compares padding bytes too, which may hold garbage.</li>
-</ul>
+<p>Designated initializers name the field or index being set, so the initializer stays correct when members are reordered or added, and every member not named is zeroed, as in a static object. They work for arrays too: <code>int lat[OP_COUNT] = { [OP_LOAD] = 5, [OP_ALU] = 1 };</code> fills a latency table by opcode without counting positions. A compound literal is an unnamed object with the lifetime of the enclosing block, so <code>q</code> above is valid until the block ends, like a pointer to any local. The flexible array member puts a variable-length payload in the same allocation as its header, which saves a second <code>malloc</code> and a dependent pointer load on every access to <code>data</code>.</p>
+<p>The union line shows type punning. C defines reading a member other than the one last written as reinterpreting the stored bytes, which is how <code>Bits</code> exposes a <code>double</code>'s encoding. C++ makes it undefined because its objects have lifetimes, and there only <code>memcpy</code> or <code>std::bit_cast</code> are defined. An enum constant is an <code>int</code>, and an enum variable is stored in some integer type that can hold all the listed values, so it may hold values outside the list and nothing checks a <code>switch</code> over it at run time. Ending the list with a <code>COUNT</code> member uses the numbering from 0 to give an array size that stays correct when an entry is added.</p>
+<p>Struct assignment (<code>a = b</code>) copies all the bytes, usually as a few wide moves or a <code>memcpy</code> call. There is no <code>==</code> on structs, because comparing member by member needs a decision about padding and floating-point fields that the language won't make for you, and <code>memcmp</code> is not a substitute: it compares padding bytes too, which may hold garbage unless the object was zeroed first.</p>
 
 <h3 id="sec-pre">The Preprocessor</h3>
-<p>The preprocessor works on tokens before the compiler sees anything. <code>gcc -E</code> shows its output.</p>
+<p>The preprocessor works on tokens before the compiler sees anything, with no knowledge of types, scopes, or evaluation. Every macro trap follows from that: a macro argument is pasted as text, so operator precedence inside the expansion applies to the pasted tokens, and an argument used twice is evaluated twice. <code>gcc -E</code> shows the output, which is the quickest way to see what a macro really did.</p>
 <pre><code>#define SQR(x) x * x            // SQR(a + 1) becomes a + 1 * a + 1
 #define SQR(x) ((x) * (x))      // fixed, but SQR(i++) still increments twice
 static inline int sqr(int x) { return x * x; }   // no surprises, same code
@@ -1129,40 +1113,28 @@ static inline int sqr(int x) { return x * x; }   // no surprises, same code
 enum Op { OPS(AS_ENUM) OP_COUNT };
 static const char *op_name[] = { OPS(AS_NAME) };
 static const uint8_t op_lat[] = { OPS(AS_LAT) };</code></pre>
-<ul>
-<li><strong>Include guards</strong> (<code>#ifndef FOO_H</code> / <code>#define FOO_H</code> / <code>#endif</code>) or <code>#pragma once</code> stop double inclusion.</li>
-<li><strong><code>#if</code> on configuration</strong> (<code>#if ROB_SIZE &gt; 256</code>) removes code entirely, so a compile-time configuration costs nothing at run time.</li>
-<li><strong><code>_Generic</code></strong> (C11) picks an expression by type: <code>#define popc(x) _Generic((x), uint32_t: __builtin_popcount, uint64_t: __builtin_popcountll)(x)</code>.</li>
-</ul>
+<p><code>#include</code> is also plain text pasting, so a header included twice in one file defines its structs twice, which is an error. Include guards (<code>#ifndef FOO_H</code> / <code>#define FOO_H</code> / <code>#endif</code>) make the second paste expand to nothing, and <code>#pragma once</code> asks the compiler to skip the file entirely. Conditional compilation (<code>#if ROB_SIZE &gt; 256</code>) removes code before the compiler sees it, so a configuration fixed at build time costs nothing at run time, unlike a configuration field tested in the hot loop. Because macros can't see types, C11 added <code>_Generic</code>, which the compiler (not the preprocessor) resolves by the type of its controlling expression: <code>#define popc(x) _Generic((x), uint32_t: __builtin_popcount, uint64_t: __builtin_popcountll)(x)</code> picks the right builtin with no run-time cost.</p>
 
 <h3 id="sec-typedef">typedef Versus #define</h3>
-<p>Both can give a type a short name, but they work at different stages:</p>
-<ul>
-<li><strong><code>typedef</code></strong> gives an existing type a new name, and the compiler treats the name as exactly that type. It doesn't create a new type: <code>size_t</code> and <code>uint32_t</code> are typedefs.</li>
-<li><strong><code>#define</code></strong> is text substitution done by the preprocessor before the compiler sees the code.</li>
-</ul>
-<p>The difference shows up as soon as a declaration names more than one variable:</p>
+<p>Both can give a type a short name, but they work at different stages, and every difference between them follows from that. A <code>typedef</code> is a declaration the compiler processes: it gives an existing type a new name, and the compiler treats the name as exactly that type. It doesn't create a new type, so <code>size_t</code> and <code>uint32_t</code>, which are typedefs, convert freely to and from their underlying types. A <code>#define</code> is text substitution done by the preprocessor before the compiler sees the code, so the compiler never learns the name existed. The difference shows up as soon as a declaration names more than one variable, because <code>*</code> belongs to each declarator, not to the type:</p>
 <pre><code>#define IntPtr int *
 IntPtr a, b;           <span class="cm">// becomes int *a, b: a is a pointer, b is a plain int</span>
 
 typedef int *IntPtr2;
 IntPtr2 c, d;          <span class="cm">// c and d are both int *</span></code></pre>
-<ul>
-<li><strong>Scope:</strong> a <code>typedef</code> follows the normal scope rules, so one declared inside a function or block stays there. A macro is visible from its <code>#define</code> to the end of the file, or until <code>#undef</code>.</li>
-<li><strong>Complex types:</strong> a <code>typedef</code> names declarators that a macro can't express cleanly, such as <code>typedef void (*handler_t)(int);</code> for a pointer to a function taking <code>int</code> (see <a href="#/c-syntax/decl">Reading Declarations</a>).</li>
-<li><strong>Diagnostics:</strong> the typedef name survives into compiler errors and debug info, so the debugger shows <code>handler_t</code>. A macro is gone after preprocessing, and errors show its expansion.</li>
-</ul>
+<p>The same stage difference decides scope: a <code>typedef</code> follows the compiler's scope rules, so one declared inside a function or block stays there, while a macro is visible from its <code>#define</code> to the end of the file, or until <code>#undef</code>, regardless of braces. It decides what can be named: a <code>typedef</code> can name a declarator whose name sits in the middle, such as <code>typedef void (*handler_t)(int);</code> for a pointer to a function taking <code>int</code> (see <a href="#/c-syntax/decl">Reading Declarations</a>), which a macro can't express because <code>handler_t x;</code> would need the variable name pasted inside the parentheses. And it decides diagnostics: the typedef name survives into compiler errors and debug info, so the debugger shows <code>handler_t</code>, while a macro is gone after preprocessing and errors show its expansion.</p>
 
 <h3 id="sec-std">C Standards from C89 to C23</h3>
+<p>Each revision mostly standardized what compilers already offered as extensions, which is why features such as <code>inline</code>, <code>long long</code>, and <code>typeof</code> worked in GCC years before their standard. C11's memory model is the exception that mattered most: before it, a threaded C program had no defined meaning, and every lock-free algorithm relied on compiler-specific behavior. The table lists what each standard added to the one before:</p>
 <div class="tbl"><table>
-<tr><th>Standard</th><th>What it added</th></tr>
+<tr><th>Standard</th><th>What it added over the previous standard</th></tr>
 <tr><td>C89 / C90</td><td>The first ANSI and ISO standard: prototypes, <code>const</code>, <code>volatile</code>, <code>void *</code></td></tr>
 <tr><td>C99</td><td><ul><li><code>//</code> comments and declarations anywhere, including in <code>for</code></li><li><code>&lt;stdint.h&gt;</code>, <code>long long</code>, <code>_Bool</code></li><li><code>inline</code>, <code>restrict</code></li><li>Designated initializers, compound literals, flexible array members, variable-length arrays</li></ul></td></tr>
 <tr><td>C11</td><td><ul><li><code>_Atomic</code>, <code>&lt;stdatomic.h&gt;</code>, <code>&lt;threads.h&gt;</code>, <code>_Thread_local</code>, and a memory model</li><li><code>_Static_assert</code>, <code>_Alignas</code>, <code>_Alignof</code>, <code>_Generic</code>, <code>_Noreturn</code></li><li>Anonymous structs and unions</li><li>Variable-length arrays made optional</li></ul></td></tr>
 <tr><td>C17</td><td>Defect fixes only</td></tr>
 <tr><td>C23</td><td><ul><li><code>bool</code>, <code>true</code>, <code>false</code>, <code>alignas</code>, <code>static_assert</code>, and <code>thread_local</code> as keywords</li><li><code>nullptr</code>, <code>constexpr</code> objects, <code>typeof</code>, and <code>auto</code> type inference</li><li><code>[[nodiscard]]</code>, <code>[[maybe_unused]]</code>, and other attributes</li><li>Binary literals (<code>0b1010</code>) and digit separators (<code>1'000'000</code>)</li><li><code>_BitInt(N)</code>, <code>#embed</code>, <code>&lt;stdbit.h&gt;</code> (portable popcount and bit scans), and <code>unreachable()</code></li><li>Two's complement required, and old-style K&amp;R function definitions removed</li></ul></td></tr>
 </table></div>
-<p>GCC 14 and Clang 18 accept <code>-std=c23</code> (earlier versions spell it <code>-std=c2x</code>), and GCC 15 made C23 the default.</p>
+<p>GCC 14 and Clang 18 accept <code>-std=c23</code> (earlier versions spell it <code>-std=c2x</code>), and GCC 15 made C23 (as <code>gnu23</code>) the default. That default has a practical consequence: C23 drops old-style K&amp;R definitions, makes <code>bool</code>, <code>true</code>, and <code>false</code> keywords, and makes <code>f()</code> mean "no parameters" instead of "unknown parameters", so old code that declared <code>typedef int bool;</code> or called an unprototyped function stops compiling under GCC 15 until it is fixed or built with <code>-std=gnu17</code>.</p>
 <p class="refs">References: ISO/IEC 9899:2024 (C23) and the N3096 working draft · Kernighan and Ritchie, <em>The C Programming Language</em>, 2nd ed. · Jens Gustedt, <em>Modern C</em> · SEI CERT C Coding Standard, rules INT30-C to INT36-C (integer conversions and overflow) and EXP30-C (evaluation order)</p>
 `,
   practice: {
@@ -1276,29 +1248,20 @@ int r = (*dispatch)[3](insn);      // dereference, index, call</code></pre>
 <li><strong>16-bit <code>int</code> (AVR, MSP430):</strong> both operands promote to <code>unsigned int</code>, and the same product wraps modulo 65,536 to 1, which is defined.</li>
 </ul>
 </div>
-<p><strong>What else the ordering leaves open:</strong></p>
-<ul>
-<li><strong>Equal sizes are allowed.</strong> No type has to be strictly larger than the one before it, so ILP64, with <code>int</code>, <code>long</code>, and <code>long long</code> all 64 bits, conforms.</li>
-<li><strong>Not guaranteed:</strong> that <code>int</code> is 32 bits, that <code>long</code> can hold a pointer (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>), or that exact-width types such as <code>int8_t</code> exist (see <a href="#/c-widths/measure">Measuring and Naming Widths</a>).</li>
-</ul>
+<p><strong>What else the ordering leaves open.</strong> Both promises are "at least", never "more than", so equal sizes are allowed: no type has to be strictly larger than the one before it, and ILP64, with <code>int</code>, <code>long</code>, and <code>long long</code> all 64 bits, conforms. For the same reason the ordering says nothing about any absolute width beyond the minimums. It doesn't make <code>int</code> 32 bits, it doesn't tie <code>long</code> to pointer width, so a <code>long</code> need not hold a pointer (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>), and it doesn't require exact-width types such as <code>int8_t</code> to exist (see <a href="#/c-widths/measure">Measuring and Naming Widths</a>).</p>
 
 <h3 id="sec-models">Data Models: Which Types Are 64 Bits</h3>
 <p>A platform's choice of widths is summed up by its <strong>data model</strong>. The name lists the types that have the width in the name, with I for <code>int</code>, L for <code>long</code>, LL for <code>long long</code>, and P for pointers. All widths below are in bits, and <code>char</code> is 8 bits and <code>short</code> 16 bits in every row.</p>
 <div class="tbl"><table>
-<tr><th>Model</th><th><code>int</code></th><th><code>long</code></th><th><code>long long</code></th><th>Pointer</th><th><code>size_t</code></th><th>Used by</th></tr>
+<tr><th>Model</th><th><code>int</code> width (bits)</th><th><code>long</code> width (bits)</th><th><code>long long</code> width (bits)</th><th>Pointer width (bits)</th><th><code>size_t</code> width (bits)</th><th>Platforms that use it</th></tr>
 <tr><td>ILP32</td><td>32</td><td>32</td><td>64</td><td>32</td><td>32</td><td>i386 Linux, 32-bit Windows, 32-bit Arm Linux</td></tr>
 <tr><td>LP64</td><td>32</td><td>64</td><td>64</td><td>64</td><td>64</td><td>x86-64 Linux, AArch64 Linux, macOS, the BSDs</td></tr>
 <tr><td>LLP64</td><td>32</td><td>32</td><td>64</td><td>64</td><td>64</td><td>Windows x64 and Windows on Arm64</td></tr>
 <tr><td>ILP64</td><td>64</td><td>64</td><td>64</td><td>64</td><td>64</td><td>Cray supercomputers (UNICOS)</td></tr>
 </table></div>
 <p>LP64 and LLP64 differ only in <code>long</code>, which is the whole reason a struct with a <code>long</code> field changes size between Linux and Windows (see the trace-record problem on the <a href="#/r/clang">C Language</a> overview). Who makes the choice, and why the ISA doesn't, is on <a href="#/isa-defines/abi">ISA vs. ABI</a>.</p>
-<p><strong>Signedness doesn't change with the data model.</strong></p>
-<ul>
-<li><strong>Plain <code>short</code>, <code>int</code>, <code>long</code>, and <code>long long</code></strong> always mean the signed types, on every platform.</li>
-<li><strong>Only plain <code>char</code>'s signedness is implementation-defined.</strong> The ABI fixes it: signed on x86-64 Linux, Windows x64, and Apple arm64, and unsigned on AArch64 Linux. What that does to generated code is on <a href="#/c-extend/ref">Extension Instructions on AArch64</a>.</li>
-<li><strong>Plain <code>char</code> is a distinct type</strong> from both <code>signed char</code> and <code>unsigned char</code>, even though it has the range and representation of one of them. So <code>char *</code> doesn't convert implicitly to <code>signed char *</code>, and an overload for <code>char</code> isn't picked for a <code>signed char</code>.</li>
-<li><strong>A plain <code>int</code> bit-field</strong> such as <code>int b : 3;</code> is signed in C++ since C++14 ([class.bit]). In C it is still implementation-defined, so C code should write <code>signed int</code> or <code>unsigned int</code> for a bit-field.</li>
-</ul>
+<p><strong>Signedness doesn't change with the data model.</strong> Plain <code>short</code>, <code>int</code>, <code>long</code>, and <code>long long</code> always mean the signed types, on every platform, because the language defines them that way. Only plain <code>char</code>'s signedness is implementation-defined, because early compilers made <code>char</code> whatever their ISA's byte load produced cheaply (see <a href="#/c-hood/types">Types as Bytes</a>), and the standard had to accept both. Each ABI fixes it: signed on x86-64 Linux, Windows x64, and Apple arm64, and unsigned on AArch64 Linux. What that does to generated code is on <a href="#/c-extend/ref">Extension Instructions on AArch64</a>.</p>
+<p>Since a program can't know which of the two plain <code>char</code> behaves like, the language makes it a third, distinct type from both <code>signed char</code> and <code>unsigned char</code>, with the range and representation of one of them. That keeps code that names a signed or unsigned byte from silently changing meaning between platforms, and it has two visible consequences: <code>char *</code> doesn't convert implicitly to <code>signed char *</code>, and in C++ an overload for <code>char</code> isn't picked for a <code>signed char</code>. The same leftover freedom applies to a plain <code>int</code> bit-field such as <code>int b : 3;</code>. C++14 settled it as signed ([class.bit]), but in C it is still implementation-defined, so C code should write <code>signed int</code> or <code>unsigned int</code> for a bit-field.</p>
 <p><strong>Why Windows chose LLP64.</strong> Win32's own typedefs are built on <code>long</code>: <code>DWORD</code> is <code>unsigned long</code> and <code>LONG</code> is <code>long</code>. Those types sit in structs that are written to files, sent over networks, and shared between 32-bit and 64-bit processes, and keeping <code>long</code> at 32 bits kept all of those structs the same on both.</p>
 <div class="example"><div class="ex-label">Example · A .bmp Header Read Under LP64</div>
 <p><code>BITMAPINFOHEADER</code>, the 40 B header inside a .bmp file, starts with <code>DWORD biSize</code>, <code>LONG biWidth</code>, <code>LONG biHeight</code>, then two 2 B <code>WORD</code>s. Read with <code>fread</code>, which copies bytes without converting them, a 1920 × 1080, 24-bit image's header lands like this:</p>
@@ -1354,22 +1317,18 @@ static_assert(std::numeric_limits&lt;int&gt;::max() == INT_MAX);    <span class=
 </div>
 <p>The ABI fixes the fast types, once, for every program on the platform, and they are not always the best choice:</p>
 <div class="tbl"><table>
-<tr><th>Platform</th><th><code>int_fast8_t</code></th><th><code>int_fast16_t</code></th><th><code>int_fast32_t</code></th></tr>
+<tr><th>Platform (C library)</th><th>Width of <code>int_fast8_t</code></th><th>Width of <code>int_fast16_t</code></th><th>Width of <code>int_fast32_t</code></th></tr>
 <tr><td>glibc on any 64-bit target (x86-64, AArch64, RISC-V)</td><td>8 bits</td><td>64 bits</td><td>64 bits</td></tr>
 <tr><td>musl</td><td>8 bits</td><td>32 bits</td><td>32 bits</td></tr>
 <tr><td>Apple platforms</td><td>8 bits</td><td>16 bits</td><td>32 bits</td></tr>
 <tr><td>Windows (MSVC)</td><td>8 bits</td><td>32 bits</td><td>32 bits</td></tr>
 </table></div>
-<ul>
-<li><strong>glibc's 64-bit choice can hurt.</strong> An array of <code>int_fast16_t</code> takes 4 times the memory and cache of an array of <code>int16_t</code>. In a simulator's big tables, that costs far more than an occasional extension instruction saves.</li>
-<li><strong>The choice can't change later.</strong> The fast types appear in library interfaces, so changing their width would break the ABI.</li>
-<li><strong>Rule of thumb:</strong> fast types for locals and loop counters, exact types for anything stored in bulk (arrays, structs, trace records, file formats).</li>
-</ul>
+<p>"Fastest" was judged for a value in a register, where glibc reasoned that a full 64-bit register never needs an extension instruction. That reasoning ignores memory: an array of <code>int_fast16_t</code> under glibc takes 4 times the memory and cache of an array of <code>int16_t</code>, and in a simulator's big tables the extra cache misses cost far more than an occasional extension instruction saves. Nor can glibc revise the choice now, because the fast types appear in library interfaces and in structs that compiled programs already use, so changing their width would break the ABI. The rule of thumb follows from where each cost lands: fast types for locals and loop counters, which live in registers, and exact types for anything stored in bulk (arrays, structs, trace records, file formats), where size is what costs.</p>
 
 <h3 id="sec-portable">What Breaks Between LP64 and LLP64</h3>
 <p>Code written on Linux or macOS usually assumes, without saying so, that <code>long</code> is 64 bits and as wide as a pointer. Each of these compiles cleanly on LP64 and fails on Windows x64:</p>
 <div class="tbl"><table>
-<tr><th>Pattern</th><th>What goes wrong on LLP64</th><th>Write instead</th></tr>
+<tr><th>Pattern that works on LP64</th><th>What goes wrong on LLP64</th><th>Portable replacement</th></tr>
 <tr><td>A pointer stored in <code>long</code></td><td>Truncated to 32 bits</td><td><code>uintptr_t</code> (see <a href="#/c-widths/tag">Pointer Tagging and uintptr_t</a>)</td></tr>
 <tr><td>A byte count summed in <code>long</code> or <code>unsigned long</code></td><td>Wraps past 4 GiB</td><td><code>size_t</code> or <code>uint64_t</code></td></tr>
 <tr><td><code>1ul &lt;&lt; 40</code></td><td><code>1ul</code> is 32 bits, so the shift is undefined</td><td><code>1ull &lt;&lt; 40</code>, or <code>UINT64_C(1) &lt;&lt; 40</code></td></tr>
@@ -1378,7 +1337,7 @@ static_assert(std::numeric_limits&lt;int&gt;::max() == INT_MAX);    <span class=
 </table></div>
 <p><strong>Literal suffixes set a minimum type, not a pointer-sized one.</strong> An integer literal's type is the first type in a list that can hold its value. The suffix picks the list, and so does the base: a hex, octal, or binary literal may also take the unsigned types.</p>
 <div class="tbl"><table>
-<tr><th>Suffix</th><th>Decimal literal</th><th>Hex, octal, or binary literal</th></tr>
+<tr><th>Suffix</th><th>Types tried in order for a decimal literal</th><th>Types tried in order for a hex, octal, or binary literal</th></tr>
 <tr><td>none (<code>1</code>)</td><td><code>int</code> → <code>long</code> → <code>long long</code></td><td><code>int</code> → <code>unsigned int</code> → <code>long</code> → <code>unsigned long</code> → <code>long long</code> → <code>unsigned long long</code></td></tr>
 <tr><td><code>u</code> (<code>1u</code>)</td><td colspan="2"><code>unsigned int</code> → <code>unsigned long</code> → <code>unsigned long long</code></td></tr>
 <tr><td><code>l</code> (<code>1l</code>)</td><td><code>long</code> → <code>long long</code></td><td><code>long</code> → <code>unsigned long</code> → <code>long long</code> → <code>unsigned long long</code></td></tr>
@@ -1407,12 +1366,7 @@ static_assert(std::numeric_limits&lt;int&gt;::max() == INT_MAX);    <span class=
 <p>Any mismatch between a format and its argument's type is undefined behavior, even when the widths agree, and <code>-Wformat</code> (part of <code>-Wall</code>) warns about it.</p>
 
 <h3 id="sec-tag">Pointer Tagging and uintptr_t</h3>
-<p><code>size_t</code> and <code>uintptr_t</code> answer different questions:</p>
-<ul>
-<li><strong><code>size_t</code></strong> only has to hold the size of the largest single object (more on <a href="#/c-index/sizet">What size_t Is</a>).</li>
-<li><strong><code>uintptr_t</code></strong> is the integer type tied to pointers: a <code>void *</code> converted to it and back compares equal to the original.</li>
-</ul>
-<p>On flat 32-bit and 64-bit targets the two have the same width, but nothing requires it.</p>
+<p><code>size_t</code> and <code>uintptr_t</code> answer different questions. <code>size_t</code> only has to hold the size of the largest single object (more on <a href="#/c-index/sizet">What size_t Is</a>), while <code>uintptr_t</code> must hold a whole pointer, so that a <code>void *</code> converted to it and back compares equal to the original. On flat 32-bit and 64-bit targets any object can be as large as the address space, so the two have the same width, but on a machine where a pointer carries more than an offset into one object, nothing makes them match.</p>
 <div class="example"><div class="ex-label">Example · Where size_t and Pointers Differ in Width</div>
 <ul>
 <li><strong>16-bit x86, large memory model:</strong> a far pointer holds a 16-bit segment and a 16-bit offset, 32 bits, reaching 1 MiB as segment × 16 + offset. No single object may cross out of its 64 KiB segment, so <code>size_t</code> and <code>ptrdiff_t</code> are 16 bits while pointers are 32.</li>
@@ -1440,11 +1394,7 @@ static_assert(std::numeric_limits&lt;int&gt;::max() == INT_MAX);    <span class=
 
 std::uintptr_t tag_ptr(void* p) { return reinterpret_cast&lt;std::uintptr_t&gt;(p) | 1; }
 void* untag(std::uintptr_t t) { return reinterpret_cast&lt;void*&gt;(t &amp; ~std::uintptr_t{1}); }</code></pre>
-<ul>
-<li><strong>What it guarantees</strong> is the round trip: <code>void *</code> to <code>uintptr_t</code> and back gives the original pointer. It doesn't promise an exact size.</li>
-<li><strong>It is optional,</strong> like the exact-width types. On a platform with no suitable integer type it doesn't exist, which is a compile error, better than silent truncation.</li>
-<li><strong><code>long long</code> isn't a fix.</strong> It holds a pointer on ILP32, LP64, and LLP64 only by coincidence: it is at least 64 bits, with no tie to pointer size. It breaks on CHERI, and it is signed.</li>
-</ul>
+<p>This works because <code>uintptr_t</code> is defined by the one property tagging needs, the round trip: <code>void *</code> to <code>uintptr_t</code> and back gives the original pointer. It promises no exact size, only enough bits for that. It is optional, like the exact-width types, so on a platform with no suitable integer type it doesn't exist, and code using it fails to compile, which is better than silent truncation. <code>long long</code> isn't a fix, because its only promise is "at least 64 bits", with no tie to pointer size. It holds a pointer on ILP32, LP64, and LLP64 only by coincidence, it is too narrow on CHERI, and it is signed, so the round trip through it relies on implementation-defined conversions.</p>
 <div class="example"><div class="ex-label">Example · Untagging a Pointer With Three Masks</div>
 <p>On LP64, let <code>t</code> be a tagged pointer holding 0x00007F3A1C200041, so the original pointer is 0x00007F3A1C200040.</p>
 <p><code>~std::uintptr_t{1}</code> is 0xFFFFFFFFFFFFFFFE, and <code>t &amp;</code> it gives 0x00007F3A1C200040, the original pointer. Every value is an <code>unsigned long</code>, so no conversion happens anywhere, and the braces reject a narrowing mistake such as <code>std::uintptr_t{-1}</code>.</p>
@@ -1674,7 +1624,7 @@ sum:
 
 <h3 id="sec-ref">Extension Instructions on AArch64</h3>
 <div class="tbl"><table>
-<tr><th>Instruction</th><th>What it does</th><th>Notes</th></tr>
+<tr><th>Instruction</th><th>What it does</th><th>Register forms and why</th></tr>
 <tr><td><code>uxtb w0, w0</code>, <code>uxth w0, w0</code></td><td>Zero-extend a byte or a halfword</td><td>Writing a <code>w</code> register clears bits 32 to 63, so <code>uxtb w0, w0</code> zero-extends a byte all the way to 64 bits. There is no <code>x</code> form, and none is needed.</td></tr>
 <tr><td><code>sxtb</code>, <code>sxth</code>, <code>sxtw</code>, as in <code>sxtb x0, w0</code></td><td>Sign-extend a byte, halfword, or word, by copying the narrow value's top bit into every higher bit</td><td><code>sxtb</code> and <code>sxth</code> have both a <code>w</code> and an <code>x</code> destination form, because a 32-bit sign extension doesn't reach bits 32 to 63.</td></tr>
 <tr><td><code>uxtw</code>, <code>sxtw</code> as operand modifiers</td><td>Extend a 32-bit word to 64 bits inside another instruction</td><td><code>ldr w10, [x0, w9, uxtw #2]</code> above, or <code>add x0, x1, w2, sxtw #3</code>. <code>uxtw</code> is only a modifier, not a standalone instruction. The standalone way to zero-extend <code>w0</code> into <code>x0</code> is <code>mov w0, w0</code>, or any instruction that writes <code>w0</code>.</td></tr>
@@ -1687,7 +1637,7 @@ sum:
 <p>Take <code>int f(char c) { return c; }</code>, where <code>c</code> arrives in <code>w0</code> and the result goes back in <code>w0</code>.</p>
 <ul>
 <li><strong>AArch64 Linux:</strong> <code>char</code> is unsigned, so the compiler zero-extends with <code>uxtb</code>, printed as <code>and w0, w0, #0xff</code>.</li>
-<li><strong>Apple platforms:</strong> <code>char</code> is signed, so the value would need <code>sxtb</code> instead.</li>
+<li><strong>Apple platforms:</strong> <code>char</code> is signed, so the value needs a sign extension (<code>sxtb</code>) instead. Apple's ABI makes the caller extend arguments narrower than 32 bits, so the <code>sxtb</code> runs in the caller and <code>f</code> itself compiles to a bare <code>ret</code>.</li>
 </ul>
 </div>
 
@@ -1762,8 +1712,8 @@ b.ne  .LBB1_3</code></pre></li><li>Host: AWS Graviton4 (Arm Neoverse V2) at 2.8 
 <p>So <code>size_t</code> is the portable "pointer-width unsigned" type, and it also documents that a variable holds a size or an index. Strictly, it only has to be wide enough for the largest object, not the largest integer type. On 64-bit targets that matches the address width, 64 bits.</p>
 <p>Two signed counterparts cover the cases where a value can be negative:</p>
 <ul>
-<li><strong><code>ptrdiff_t</code></strong> (standard C) is the type of the difference of two pointers.</li>
-<li><strong><code>ssize_t</code></strong> (POSIX) is a size that can also carry an error, as in <code>read()</code>, which returns a byte count or −1.</li>
+<li><strong><code>ptrdiff_t</code></strong> (standard C) is the type of the difference of two pointers, signed because <code>p - q</code> is negative whenever <code>p</code> comes before <code>q</code>.</li>
+<li><strong><code>ssize_t</code></strong> (POSIX) is a size that can also carry an error, as in <code>read()</code>, which returns a byte count or −1, so one register return value carries both outcomes without a separate error out-parameter.</li>
 </ul>
 <p>The classic pitfall is counting down:</p>
 <pre><code>for (size_t i = n - 1; i &gt;= 0; --i)   <span class="cm">// never terminates</span>
@@ -1774,11 +1724,8 @@ for (size_t i = n; i-- &gt; 0; )          <span class="cm">// visits n - 1 down 
 <p>An unsigned <code>i</code> is always <code>&gt;= 0</code>. After <code>i</code> reaches 0, <code>--i</code> wraps to <code>SIZE_MAX</code> instead of going negative. <code>-Wextra</code> (through <code>-Wtype-limits</code>) warns that the comparison is always true.</p>
 
 <h3 id="sec-overflow">Signed and Unsigned Overflow</h3>
-<ul>
-<li><strong>Signed overflow is undefined behavior.</strong> <code>INT_MAX + 1</code> has no defined result, so the compiler may assume it never happens in a valid program. It may treat <code>i + 1 &gt; i</code> as always true, and it may widen a loop counter to 64 bits without worrying about where a 32-bit one would have wrapped (more cases in <a href="#/c-hood/ub">Undefined Behavior and the Optimizer</a>).</li>
-<li><strong>Unsigned overflow is defined.</strong> An n-bit unsigned value wraps modulo 2<sup>n</sup>, so <code>UINT_MAX + 1 == 0</code>, and the compiler must produce that result whenever the program could observe it.</li>
-</ul>
-<p>Everything below follows from that asymmetry: a signed index gives the compiler a promise, and an unsigned 32-bit index gives it an obligation.</p>
+<p>The two kinds of overflow are treated differently for historical reasons that now drive code generation. When C was standardized, signed integers had three encodings in use (two's complement, ones' complement, sign-magnitude) and some machines trapped on overflow, so no single result could be required, and signed overflow was left undefined. Unsigned arithmetic had one obvious hardware meaning everywhere, arithmetic modulo 2<sup>n</sup>, so it was defined that way: <code>UINT_MAX + 1 == 0</code>, and the compiler must produce that result whenever the program could observe it.</p>
+<p>Optimizers turned the first rule into a license. Because <code>INT_MAX + 1</code> has no defined result, a valid program never computes it, so the compiler may treat <code>i + 1 &gt; i</code> as always true and may widen a loop counter to 64 bits without tracking where a 32-bit one would have wrapped (more cases in <a href="#/c-hood/ub">Undefined Behavior and the Optimizer</a>). Everything below follows from that asymmetry: a signed index gives the compiler a promise, and an unsigned 32-bit index gives it an obligation.</p>
 
 <h3 id="sec-address">An Index Becomes a 64-Bit Address</h3>
 <p><code>arr[i]</code> compiles to the address <code>arr + i * sizeof(elem)</code>, and on x86-64 that sum is computed in 64-bit registers. A 32-bit index has to be widened to 64 bits first. Here is the same function with three index types, compiled by GCC 15 at <code>-O2</code> (System V ABI, so <code>arr</code> is in <code>rdi</code> and <code>i</code> in <code>esi</code> or <code>rsi</code>):</p>
@@ -1795,19 +1742,10 @@ int get(int *arr, unsigned i) { return arr[i]; }
     mov    esi, esi                    <span class="cm">// zero-extend i to 64 bits</span>
     mov    eax, DWORD PTR [rdi+rsi*4]
     ret</code></pre>
-<ul>
-<li>With <code>size_t</code>, the widening disappears.</li>
-<li>With <code>unsigned</code>, the widening is a 32-bit <code>mov</code>, because on x86-64 any write to a 32-bit register zero-extends into the full 64-bit register. Clang writes the same thing as <code>mov eax, esi</code>. Either way it is nearly free, and often the instruction that produced <code>i</code> already did it.</li>
-<li>With <code>int</code>, it is a real <code>movsxd</code>, one instruction per access in straight-line code like this.</li>
-</ul>
+<p>With <code>size_t</code> the widening disappears, because the ABI already delivers a 64-bit value in <code>rsi</code>. With <code>unsigned</code> it is a 32-bit <code>mov esi, esi</code>, which looks like a no-op but isn't: x86-64 defines every write to a 32-bit register as zeroing the upper 32 bits, so copying the register to itself is the zero extension. AMD chose that rule so that 32-bit code would not carry a false dependency on stale upper bits. Clang writes the same thing as <code>mov eax, esi</code>, and either way it is nearly free, since the instruction that produced <code>i</code> has usually done it already, and the ABI doesn't promise that, which is why the callee repeats it. With <code>int</code>, the upper bits must be copies of the sign bit, which no 32-bit write produces, so it takes a real <code>movsxd</code>, one instruction per access in straight-line code like this.</p>
 
 <h3 id="sec-signed">Signed Indices in Loops</h3>
-<p>In a loop, a signed <code>int</code> index is usually not a cost at all. Because signed overflow is undefined, the compiler assumes <code>i</code> never wraps. It can then replace <code>i</code> with a 64-bit counter or a pointer, set up once before the loop:</p>
-<ul>
-<li>The sign extension happens once per loop entry, not once per iteration.</li>
-<li>Strength reduction and vectorization (both explained in the next section) stay available, because the addresses the loop touches are known to be contiguous and the trip count is computable.</li>
-</ul>
-<p>So the one-instruction cost seen in <code>get()</code> above applies to non-loop code. Inside an optimized loop, a signed index is almost always as fast as <code>size_t</code>.</p>
+<p>In a loop, a signed <code>int</code> index is usually not a cost at all. Because signed overflow is undefined, the compiler assumes <code>i</code> never wraps, and a 32-bit <code>i</code> that never wraps takes exactly the same values as a 64-bit counter started from the sign-extended initial value. So the compiler may replace <code>i</code> with a 64-bit counter or a pointer, set up once before the loop. The sign extension then happens once per loop entry rather than once per iteration. And because the addresses the loop touches are now known to be contiguous and the trip count is computable, strength reduction and vectorization (both explained in the next section) stay available. The one-instruction cost seen in <code>get()</code> above therefore applies to straight-line code, and inside an optimized loop a signed index is almost always as fast as <code>size_t</code>.</p>
 
 <h3 id="sec-unsigned">Why a 32-Bit Unsigned Index Costs Optimizations</h3>
 <p>With a 32-bit <code>unsigned i</code>, the wrap itself costs nothing: the 32-bit add wraps in hardware, so the compiler adds no instructions for it, and zero extension is free on x86-64. The problem is what the compiler can no longer assume:</p>
@@ -1825,14 +1763,14 @@ int get(int *arr, unsigned i) { return arr[i]; }
 <h3 id="sec-prove">When the Compiler Can Prove No Wrap</h3>
 <p>In the simplest loop, <code>for (unsigned i = 0; i &lt; n; i++)</code>, the compiler can usually prove that <code>i</code> never wraps: it starts at 0, steps by 1, and stops before <code>n</code>, which is itself a 32-bit value. Common, perfectly legitimate patterns break that proof:</p>
 <ul>
-<li>Offset indices, such as <code>arr[i + offset]</code>, where <code>i + offset</code> can wrap even though <code>i</code> can't.</li>
-<li>Strides with an equality exit, such as <code>i += 2</code> with <code>i != end</code>, which never hits an odd <code>end</code>.</li>
-<li>Inclusive bounds, such as <code>i &lt;= n</code>, which loops forever when <code>n</code> is <code>UINT_MAX</code>.</li>
-<li>Mixing 32-bit and 64-bit variables in the index expression.</li>
+<li>Offset indices, such as <code>arr[i + offset]</code>, break it because the bound on <code>i</code> says nothing about the sum: <code>i + offset</code> can wrap even though <code>i</code> can't.</li>
+<li>Strides with an equality exit, such as <code>i += 2</code> with <code>i != end</code>, break it because an odd <code>end</code> is never hit exactly, so <code>i</code> runs on past <code>end</code> and wraps, and the trip count can't be computed.</li>
+<li>Inclusive bounds, such as <code>i &lt;= n</code>, break it because every 32-bit value satisfies <code>i &lt;= UINT_MAX</code>, so with <code>n == UINT_MAX</code> the loop never ends, and the compiler must allow for that case.</li>
+<li>Mixing 32-bit and 64-bit variables in the index expression breaks it because the wrap happens in the 32-bit part, before the widening, so the 64-bit result jumps back when the 32-bit part wraps.</li>
 </ul>
 <p>What GCC 15 at <code>-O2</code> does with these, for a <code>float</code> loop with <code>restrict</code> pointers:</p>
 <div class="tbl"><table>
-<tr><th>Loop</th><th><code>int</code> index</th><th><code>unsigned</code> index</th><th><code>size_t</code> index</th></tr>
+<tr><th>Loop body and exit test</th><th>Result with <code>int</code> index variables</th><th>Result with <code>unsigned</code> index variables</th><th>Result with <code>size_t</code> index variables</th></tr>
 <tr><td><code>d[i] = s[i + off] * 2.0f</code>, <code>i &lt; n</code></td><td>Vectorized</td><td>Not vectorized, and <code>i + off</code> is re-extended every iteration</td><td>Vectorized</td></tr>
 <tr><td><code>d[i / 2] = s[i] + s[i + 1]</code>, <code>i += 2</code>, <code>i != n</code></td><td>Vectorized</td><td>Not vectorized</td><td>Vectorized</td></tr>
 <tr><td><code>d[i] *= 2.0f</code>, <code>i &lt;= n</code></td><td>Vectorized</td><td>Vectorized behind a run-time check on <code>n</code>, with a scalar fallback</td><td>Vectorized</td></tr>
@@ -1851,10 +1789,7 @@ int get(int *arr, unsigned i) { return arr[i]; }
 
 <h3 id="sec-check">Checking What the Compiler Did</h3>
 <p>Compile with <code>-O2 -S</code> (add <code>-masm=intel</code> for Intel syntax), or paste the function into Compiler Explorer (godbolt.org). Find the loop body, the code between the loop label and the backward jump:</p>
-<ul>
-<li>A <code>movsxd</code> or a 32-bit <code>mov</code> of the index inside the body means the widening happens every iteration.</li>
-<li>One that appears only above the label means it happens once, on loop entry.</li>
-</ul>
+<p>A <code>movsxd</code> or a 32-bit <code>mov</code> of the index inside the body means the widening happens every iteration, because the compiler couldn't prove the 32-bit value never wraps and so had to recompute the 64-bit address from it each time. One that appears only above the label means the compiler promoted the index, so it happens once, on loop entry.</p>
 <p>For example, the offset loop from the table above, with vectorization turned off (<code>-fno-tree-vectorize</code>) to show the scalar loops:</p>
 <pre><code><span class="cm">// int i, int off: widened once, then a 64-bit byte offset in rax</span>
     movsxd rcx, ecx
@@ -1879,7 +1814,7 @@ int get(int *arr, unsigned i) { return arr[i]; }
     jne    .L14</code></pre>
 <p>The compiler can also say whether a loop was vectorized and, if not, why (see also <a href="#/c-fast/measure">Measure Before Changing Code</a>):</p>
 <ul>
-<li><strong>GCC:</strong> <code>-fopt-info-vec</code> lists vectorized loops, and <code>-fopt-info-vec-missed</code> lists the ones it gave up on with a reason.</li>
+<li><strong>GCC:</strong> <code>-fopt-info-vec</code> lists vectorized loops, and <code>-fopt-info-vec-missed</code> lists the ones it gave up on with a reason (verbose, so filter it by file and line).</li>
 <li><strong>Clang:</strong> <code>-Rpass=loop-vectorize</code> and <code>-Rpass-missed=loop-vectorize</code> do the same, and <code>-Rpass-analysis=loop-vectorize</code> adds the reason.</li>
 </ul>
 <p class="refs">References: ISO/IEC 9899:2018 (C17), sections 6.2.5 (types), 6.5.6 (additive operators), 7.19 (<code>&lt;stddef.h&gt;</code>), and 7.20 (<code>&lt;stdint.h&gt;</code>) · POSIX.1-2017, <code>&lt;sys/types.h&gt;</code> and <code>read()</code> · Intel, <em>Intel 64 and IA-32 Architectures Software Developer's Manual</em>, Vol. 1, section 3.4.1.1 (32-bit operands zero-extend in 64-bit mode) · H. J. Lu et al., <em>System V Application Binary Interface, AMD64 Architecture Processor Supplement</em> · Cooper and Torczon, <em>Engineering a Compiler</em>, 3rd ed., chapter 10 (strength reduction) · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., chapter 4 (vector and SIMD loops) · GCC 15.2 <code>-O2</code> output and <code>-fopt-info-vec</code> reports checked locally</p>
@@ -1935,27 +1870,25 @@ int get(int *arr, unsigned i) { return arr[i]; }
 <p>The compiler already does the transformations in <a href="#/comp-opt">Compiler Optimizations</a>. Writing fast C is mostly about not blocking them: giving the optimizer the facts it needs (no aliasing, known trip counts, visible callees) and laying out data the way the cache wants it. The examples come from the hot loops of a cycle-level simulator.</p>
 
 <h3 id="sec-measure">Measure Before Changing Code</h3>
-<ul>
-<li><strong>Build the way you'll run:</strong> <code>-O2</code> or <code>-O3</code>, plus <code>-march=native</code> if the binary only runs on this host (it enables AVX2 or AVX-512, BMI, and so on). <code>-g</code> adds debug info without changing the code.</li>
-<li><strong>Find the hot spots:</strong> <code>perf record -g ./sim</code> and <code>perf report</code> on Linux (see <a href="#/r/prof">Profiling with Perf</a>), or VTune. Then <code>perf stat -e cycles,instructions,branch-misses,cache-misses</code> tells you whether a hot function is limited by the front end, mispredictions, or memory (see <a href="#/perf-bounds">Bounds</a>).</li>
-<li><strong>Read the assembly of the hot loop:</strong> <code>perf annotate</code> or Compiler Explorer. Look for spills to <code>[rsp+N]</code>, calls that weren't inlined, and scalar code where you expected vectors.</li>
-<li><strong>Ask the compiler what it didn't do:</strong> <code>-fopt-info-vec-missed</code> (GCC) and <code>-Rpass-missed=loop-vectorize</code> (Clang) say why a loop didn't vectorize.</li>
-<li><strong>Benchmark with care:</strong> pin the thread (<code>taskset</code>), fix the frequency or report cycles rather than time, repeat runs, and make sure the result is used so the work isn't deleted.</li>
-</ul>
+<p>Intuition about where a program spends its time is wrong often enough that changing code before measuring usually optimizes something that didn't matter. A simulator's time is typically concentrated in a few functions (the scheduler's wakeup, the cache lookup), and a 2× gain anywhere else is invisible. The workflow is a sequence, because each step tells you where to look in the next:</p>
+<ol>
+<li>Build the way you'll run, with <code>-O2</code> or <code>-O3</code>, plus <code>-march=native</code> if the binary only runs on this host, because a profile of a <code>-O0</code> build or a baseline-x86-64 build (no AVX2, no BMI) measures code you won't ship. <code>-g</code> adds debug info without changing the generated code, so keep it on.</li>
+<li>Find the hot spots with <code>perf record -g ./sim</code> and <code>perf report</code> on Linux (see <a href="#/r/prof">Profiling with Perf</a>), or VTune. Then <code>perf stat -e cycles,instructions,branch-misses,cache-misses</code> on the hot region tells you whether it is limited by the front end, mispredictions, or memory (see <a href="#/perf-bounds">Bounds</a>), and that decides which of the sections below applies.</li>
+<li>Read the assembly of the hot loop with <code>perf annotate</code> or Compiler Explorer, because the source doesn't show spills to <code>[rsp+N]</code>, calls that weren't inlined, or scalar code where you expected vectors.</li>
+<li>Ask the compiler what it didn't do: <code>-fopt-info-vec-missed</code> (GCC) and <code>-Rpass-missed=loop-vectorize</code> (Clang) say why a loop didn't vectorize, which usually points at an aliasing or index-type problem described below.</li>
+<li>Benchmark with care. Pin the thread (<code>taskset</code>) so it doesn't migrate and lose its caches, fix the frequency or report cycles rather than time so turbo changes don't masquerade as speedups, repeat runs to see the noise, and make sure the result is used, since the compiler deletes work whose result nothing reads.</li>
+</ol>
 
 <h3 id="sec-alias">Aliasing and restrict</h3>
 <p>If two pointers might point to overlapping memory, every store through one may change what the other reads. The compiler must then keep loads and stores in source order and reload values after each store.</p>
 <pre><code>void add(float *dst, const float *a, const float *b, int n) {
     for (int i = 0; i &lt; n; i++) dst[i] = a[i] + b[i];
 }</code></pre>
-<p>Here <code>dst</code> might overlap <code>a</code> or <code>b</code>. GCC either keeps the loop scalar or vectorizes it behind a run-time overlap check, with a scalar copy as the fallback. Adding <code>restrict</code> to all three pointers promises no overlap, so the check and the fallback copy disappear:</p>
+<p>Here <code>dst</code> might overlap <code>a</code> or <code>b</code>, for example <code>dst == a + 1</code>, and then each store changes the next iteration's input, so loading 4 or 8 elements of <code>a</code> ahead of the stores would compute the wrong result. GCC 15 therefore keeps this loop scalar at <code>-O2</code>, and at <code>-O3</code> it vectorizes it behind a run-time overlap check, with the scalar loop kept as the fallback (its <code>-fopt-info-vec</code> report says "loop versioned for vectorization because of possible aliasing"). Adding <code>restrict</code> to all three pointers promises no overlap, so the check and the fallback copy disappear, and GCC vectorizes it even at <code>-O2</code>:</p>
 <pre><code>void add(float *restrict dst, const float *restrict a,
          const float *restrict b, int n);</code></pre>
-<ul>
-<li><strong>Strict aliasing helps automatically:</strong> pointers to different types (<code>float *</code> and <code>int *</code>) are assumed not to alias. But <code>char *</code> and <code>unsigned char *</code> may alias anything, so a loop that writes through a <code>uint8_t *</code> forces reloads of everything else.</li>
-<li><strong>Copy to a local:</strong> reading a field like <code>cpu-&gt;rob_size</code> inside a loop that also writes through other pointers forces a reload each iteration. Copying it into a local first lets it stay in a register.</li>
-<li><strong>Accumulate in a local:</strong> <code>for (...) stats-&gt;hits += f(i);</code> may store to memory each iteration. Summing into a local and storing once at the end avoids that.</li>
-</ul>
+<p>The language gives some of these guarantees without <code>restrict</code>. Under strict aliasing, an object may only be accessed through its own type (or a compatible one), so the compiler assumes a <code>float *</code> and an <code>int *</code> never point to the same object. Character types are the exception, because <code>memcpy</code>-style byte access must be able to read any object, so <code>char *</code> and <code>unsigned char *</code> may alias anything. <code>uint8_t</code> is a typedef for <code>unsigned char</code> on every common platform, so a loop that writes through a <code>uint8_t *</code> forces reloads of every other value it reads, of any type.</p>
+<p>When the compiler can't prove that a field is unchanged, the fix is to make the proof unnecessary. Reading <code>cpu-&gt;rob_size</code> inside a loop that also writes through other pointers forces a reload after each such store, because any of them might have been to <code>rob_size</code>. Copying it into a local first lets it stay in a register, because no pointer can reach a local whose address is never taken. The same reasoning applies to stores: <code>for (...) stats-&gt;hits += f(i);</code> may load and store <code>stats-&gt;hits</code> each iteration, since <code>f</code> might read it, and summing into a local and storing once at the end removes both.</p>
 
 <h3 id="sec-layout">Data Layout for the Cache</h3>
 <p>A hot loop that touches one field of many records wastes most of every cache line it loads if the records are stored whole. That is the choice between an <em>array of structs</em> (AoS) and a <em>struct of arrays</em> (SoA):</p>
@@ -1970,59 +1903,54 @@ struct L2 {
     uint8_t  lru[SETS][WAYS];
     uint32_t fill_cycle[SETS][WAYS];
 };</code></pre>
-<ul>
-<li><strong>Use SoA</strong> for fields a loop scans across many entries (tags, ready bits, source tags), which also makes them vectorizable (see <a href="#/r/avx">AVX and SIMD</a>).</li>
-<li><strong>Use AoS</strong> for fields always used together on one entry.</li>
-<li><strong>Split hot and cold fields:</strong> keep the per-cycle fields in a small struct and move debug strings and statistics to a parallel array.</li>
-<li><strong>Use indices instead of pointers:</strong> a <code>uint32_t</code> index into an array is half the size of a pointer, survives <code>realloc</code>, and keeps linked structures (free lists, LRU stacks) inside one block of memory.</li>
-<li><strong>Walk memory in order:</strong> loop over the last index of a row-major array innermost.</li>
-</ul>
+<p>The cache moves whole 64 B lines, so the cost of a scan is the number of lines it touches, not the number of bytes it uses. A tag search over the AoS layout above loads every field of every way to read 8 B of tag from each 16 B <code>Line</code>, so half of every line it pulls in is wasted. In the SoA layout the same search reads only the <code>tag</code> array, 8 tags per line, and the tags sit contiguously, which is exactly the layout a vector compare needs (see <a href="#/r/avx">AVX and SIMD</a>). So use SoA for fields a loop scans across many entries (tags, ready bits, source tags). AoS wins in the opposite case, fields that are always used together on one entry, because then one line brings in everything the access needs, while SoA would touch one line per field.</p>
+<p>Three related habits follow from the same line-counting argument. Splitting hot and cold fields keeps the per-cycle fields in a small struct and moves debug strings and statistics to a parallel array, so the hot struct packs more entries per line. Using a <code>uint32_t</code> index into an array instead of a pointer halves the field, survives a <code>realloc</code> that moves the array (a pointer would dangle), and keeps linked structures such as free lists and LRU stacks inside one block of memory, where the prefetcher and the TLB see one region. And walking memory in order, with the last index of a row-major array innermost, uses every byte of each line before moving to the next, so each line is fetched once.</p>
 
 <h3 id="sec-branch">Branches</h3>
-<p>A predictable branch is nearly free, and an unpredictable one costs a pipeline flush of 15 to 20 cycles on current big cores. Data-dependent conditions in simulators (is this way valid, did this tag match, is this operand ready) are often unpredictable.</p>
+<p>A predictable branch is nearly free, because the front end follows the prediction and keeps fetching without waiting for the condition. An unpredictable one costs a pipeline flush of 15 to 20 cycles on current big cores, since everything fetched after the wrong guess is thrown away and fetch restarts from the correct target. Data-dependent conditions in simulators (is this way valid, did this tag match, is this operand ready) are often unpredictable, because they depend on the simulated workload's data rather than on a pattern in the simulator's own control flow.</p>
 <pre><code>// branchy: one branch per element, mispredicts when cond is random
 for (i = 0; i &lt; n; i++) if (v[i] &lt; t) count++;
 
 // branchless: the comparison becomes data (setl / adc), no branch to miss
 for (i = 0; i &lt; n; i++) count += v[i] &lt; t;
 
-// select without a branch: compiles to cmov
+// select without a branch: cmov, or for two constants
+// arithmetic (GCC 15: cmp edi, 1 / sbb / and / add)
 int lat = hit ? L1_LAT : MISS_LAT;</code></pre>
-<ul>
-<li><strong>Branchless isn't always faster:</strong> it turns a control dependency into a data dependency, so when the branch is well predicted, the branchy code can win by not waiting on the data.</li>
-<li><strong><code>__builtin_expect(x, 0)</code></strong> (C23 offers no standard spelling, and C++20 has <code>[[unlikely]]</code>) moves the unlikely path out of line. It changes layout, not the hardware predictor.</li>
-<li><strong>Lookup tables</strong> replace a chain of <code>if</code>s or a <code>switch</code> with one load, which is good when the table stays in L1.</li>
-<li><strong>Bit tricks</strong> replace loops over flags: <code>__builtin_ctz(mask)</code> finds the first ready entry, <code>__builtin_popcount(mask)</code> counts them, and <code>mask &amp;= mask - 1</code> clears the lowest set bit.</li>
-</ul>
+<p>GCC 15 at <code>-O2</code> compiles the branchless count to <code>cmp</code>, <code>setl</code>, and <code>add</code> per element, and with <code>-march=haswell</code> it vectorizes it 8 elements at a time, which the branchy form can't be. Branchless isn't always faster, though. It turns a control dependency into a data dependency: the branchy code lets the core run ahead on a predicted outcome before the comparison's inputs arrive, while the branchless code must wait for them. When the branch is well predicted and the data comes from a cache miss, the branchy code wins.</p>
+<p>Three other tools change how branches are laid out or remove them. <code>__builtin_expect(x, 0)</code> (C23 offers no standard spelling, and C++20 has <code>[[unlikely]]</code>) tells the compiler which path is cold, so it moves that path out of line and keeps the hot path as straight fall-through code. It changes code layout, not the hardware predictor, which learns from run-time history alone. A lookup table replaces a chain of <code>if</code>s or a <code>switch</code> with one load, which trades a possible misprediction for a load latency, a good trade when the table stays in L1. Bit tricks replace loops over flags, because one instruction does the whole scan: <code>__builtin_ctz(mask)</code> finds the first ready entry (<code>bsf</code>, or <code>tzcnt</code> with BMI), <code>__builtin_popcount(mask)</code> counts them (<code>popcnt</code> with <code>-mpopcnt</code> or <code>-march</code>), and <code>mask &amp;= mask - 1</code> clears the lowest set bit, so a loop over set bits runs once per set bit rather than once per position.</p>
 
 <h3 id="sec-arith">Arithmetic That Costs More Than It Looks</h3>
+<p>Most integer operations take one cycle, so the few that don't stand out in a hot loop. Division is the main one: a divider produces a few quotient bits per cycle and isn't fully pipelined, so its latency grows with the operand width, while a multiply finishes in 3 cycles. Compilers therefore replace division by a constant with a multiply by its reciprocal, and the cheaper forms in the table all come from making the divisor known at compile time, a power of two, or unnecessary:</p>
 <div class="tbl"><table>
-<tr><th>Code</th><th>Cost</th><th>Cheaper form</th></tr>
+<tr><th>Code as written</th><th>What it compiles to and costs</th><th>Cheaper form</th></tr>
 <tr><td><code>x / y</code>, <code>x % y</code> with run-time <code>y</code></td><td>A hardware divide: Agner Fog lists 35 to 88 cycles of latency for a 64-bit <code>div</code> on Skylake, and about 15 cycles on Ice Lake</td><td>Make <code>y</code> a power of two and use a shift or mask, or keep it a compile-time constant</td></tr>
 <tr><td><code>x / 10</code> with constant divisor</td><td>A multiply by a magic constant and a shift: <code>x * 0xCCCCCCCD &gt;&gt; 35</code> for unsigned 32-bit</td><td>Already done by the compiler</td></tr>
-<tr><td><code>x / 2</code> on a signed <code>int</code></td><td>Shift plus a fix-up for negative values (3 or 4 instructions)</td><td>Use <code>unsigned</code> when the value can't be negative, then it is one shift</td></tr>
+<tr><td><code>x / 2</code> on a signed <code>int</code></td><td>Shift plus a fix-up for negative values, because <code>sar</code> rounds toward minus infinity and C division rounds toward zero (GCC 15: <code>mov</code>, <code>shr eax, 31</code>, <code>add</code>, <code>sar</code>)</td><td>Use <code>unsigned</code> when the value can't be negative, then it is one shift</td></tr>
 <tr><td><code>idx = (idx + 1) % size</code> in a ring buffer</td><td>A divide per step if <code>size</code> isn't a constant</td><td><code>if (++idx == size) idx = 0;</code>, or a power-of-two size with <code>&amp; (size - 1)</code></td></tr>
-<tr><td><code>double</code> where <code>float</code> or integers suffice</td><td>Half as many lanes per vector</td><td>Use the narrowest type that holds the range</td></tr>
-<tr><td><code>pow(x, 2)</code>, <code>fabs</code> through a non-inlined call</td><td>A library call</td><td><code>x * x</code>, and <code>-fno-math-errno</code> so the compiler can inline math builtins</td></tr>
+<tr><td><code>double</code> where <code>float</code> or integers suffice</td><td>Half as many lanes per vector, because a 256-bit register holds 4 <code>double</code>s but 8 <code>float</code>s</td><td>Use the narrowest type that holds the range</td></tr>
+<tr><td><code>sqrt(x)</code>, <code>lrint(x)</code> and similar libm functions</td><td>A library call, or an inline instruction plus a fallback call, because the C library must set <code>errno</code> on a domain error</td><td><code>-fno-math-errno</code>, so the compiler can emit <code>sqrtsd</code> and other builtins inline. <code>pow(x, 2)</code> is already folded to <code>x * x</code>, and <code>fabs</code> is always inline (an <code>and</code> that clears the sign bit).</td></tr>
 </table></div>
-<p>Floating-point reductions don't vectorize by default, because reordering a sum changes its rounding. <code>-ffast-math</code> (or just <code>-fassociative-math -fno-signed-zeros -fno-trapping-math</code>) permits it. Without them, GCC keeps strict left-to-right order: on a Haswell target it loads 8 floats at a time and then adds them one by one with 8 dependent <code>vaddss</code> instructions.</p>
+<p>Floating-point reductions don't vectorize by default, because floating-point addition isn't associative: summing 8 partial sums and combining them rounds differently from adding left to right, and the compiler may not change a program's result. <code>-ffast-math</code> (or just <code>-fassociative-math -fno-signed-zeros -fno-trapping-math</code>) gives that permission. Without it, GCC 15 at <code>-O3</code> for a Haswell target unrolls <code>s += a[i]</code> by 8 but still chains 8 dependent <code>vaddss</code> instructions per iteration, so the loop runs at one add per <code>vaddss</code> latency (3 cycles on Haswell) no matter how wide the vector unit is.</p>
 
 <h3 id="sec-calls">Inlining, LTO, and PGO</h3>
+<p>The compiler can only inline a function whose body it can see, and by default it sees one <code>.c</code> file at a time. A call into another file stays a call, with the costs from <a href="#/c-hood/abi">Calls and the x86-64 ABI</a>: argument setup, caller-saved spills, and above all no optimization across the boundary. The tools below each widen what the compiler can see or tell it what matters:</p>
 <ul>
-<li><strong><code>static inline</code> in a header</strong> lets every caller inline a small hot function, such as a set-index or tag computation.</li>
-<li><strong>Link-time optimization</strong> (<code>-flto</code>) inlines across <code>.c</code> files, so splitting the simulator into many files no longer costs calls in the per-cycle loop.</li>
-<li><strong>Profile-guided optimization</strong> (<code>-fprofile-generate</code>, run on representative traces, then <code>-fprofile-use</code>) lays out hot paths as fall-through, inlines what is actually hot, and orders <code>switch</code> cases by frequency. Gains of 10% to 30% are common for branchy, interpreter-like code, which describes most simulators.</li>
-<li><strong>Function attributes</strong> such as <code>__attribute__((hot))</code>, <code>cold</code>, <code>noinline</code>, and <code>always_inline</code> override the heuristics where measurement says they are wrong.</li>
+<li><code>static inline</code> in a header puts the body in every file that includes it, so every caller can inline a small hot function such as a set-index or tag computation, and <code>static</code> keeps the copies from clashing at link time.</li>
+<li>Link-time optimization (<code>-flto</code>) stores the compiler's intermediate representation in the object files and runs the optimizer again over the whole program at link time, so it inlines across <code>.c</code> files, and splitting the simulator into many files no longer costs calls in the per-cycle loop.</li>
+<li>Profile-guided optimization (<code>-fprofile-generate</code>, run on representative traces, then <code>-fprofile-use</code>) replaces the compiler's static guesses about branch frequencies with measured counts. It then lays out hot paths as fall-through, inlines what is actually hot, and orders <code>switch</code> cases by frequency. Gains of 10% to 30% are common for branchy, interpreter-like code, which describes most simulators, because that is where static guesses are worst.</li>
+<li>Function attributes such as <code>__attribute__((hot))</code>, <code>cold</code>, <code>noinline</code>, and <code>always_inline</code> override the inliner's cost model where measurement shows it is wrong, for example forcing a large but rarely taken error path out of line so it doesn't bloat the hot loop.</li>
 </ul>
 
 <h3 id="sec-alloc">Allocation in Hot Paths</h3>
+<p><code>malloc</code> is a general-purpose allocator: it must handle any size, any lifetime order, and any thread, so even its fast path (the per-thread tcache) runs a few dozen instructions, and its slow paths take an arena lock or a system call (see <a href="#/c-hood/malloc">What malloc Does</a> and <a href="#/cpp-heap/hotpath">why hot paths avoid malloc</a>). It also places each block wherever a free chunk of the right size happens to be, so objects allocated one after another can land far apart. A simulator knows far more about its objects than <code>malloc</code> does, and each technique below uses one piece of that knowledge:</p>
 <ul>
-<li><strong>Allocate at configuration time:</strong> every hardware structure has a fixed capacity, so its storage can be allocated once, when the model is built. ROB, queues, MSHRs, and caches all fit this.</li>
-<li><strong>Free lists over <code>malloc</code>:</strong> for objects created and destroyed every cycle (in-flight µops, memory requests), keep a pool array plus a free list of indices. Allocate and free are then a push and a pop.</li>
-<li><strong>Arenas for phase-lifetime data:</strong> bump-pointer allocate everything for one phase (a trace chunk, a sampling interval) and free it all at once by resetting the pointer.</li>
-<li><strong>Grow geometrically:</strong> when a dynamic array must grow, double its capacity, so the total copying stays linear in the final size.</li>
+<li>Allocate at configuration time, because every hardware structure has a fixed capacity: the ROB, queues, MSHRs, and caches can each get their storage once, when the model is built, and the per-cycle path then never allocates at all.</li>
+<li>Use a free list instead of <code>malloc</code> for objects created and destroyed every cycle (in-flight µops, memory requests), because they all have one size: keep a pool array plus a stack of free indices, and allocate and free become a pop and a push of a few instructions, with every object inside one contiguous array.</li>
+<li>Use an arena for data that dies together, such as everything decoded from one trace chunk or one sampling interval: allocation bumps a pointer, and freeing the whole phase resets it, so there is no per-object free and no fragmentation.</li>
+<li>Grow a dynamic array geometrically, doubling its capacity, because then the copies done by all the regrowths sum to less than the final size (n/2 + n/4 + … &lt; n elements), so the total copying stays linear, while growing by a fixed amount makes it quadratic.</li>
 </ul>
-<p class="refs">References: GCC manual, "Options That Control Optimization" and "Common Function Attributes" · Agner Fog, <em>Optimizing Software in C++</em> and <em>Instruction Tables</em> · Intel, <em>Intel 64 and IA-32 Architectures Optimization Reference Manual</em> · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., section 2.3 (compiler optimizations that reduce miss rate, including loop interchange and blocking) · Ulrich Drepper, "What Every Programmer Should Know About Memory," 2007</p>
+<p class="refs">References: GCC manual, "Options That Control Optimization" and "Common Function Attributes" · Agner Fog, <em>Optimizing Software in C++</em> and <em>Instruction Tables</em> · Intel, <em>Intel 64 and IA-32 Architectures Optimization Reference Manual</em> · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, 6th ed., section 2.3 (compiler optimizations that reduce miss rate, including loop interchange and blocking) · Ulrich Drepper, "What Every Programmer Should Know About Memory," 2007 · Vectorization of <code>add</code>, the branchless count, the select, division by constants, and the libm inlining checked with GCC 15.2 at <code>-O2</code> and <code>-O3</code></p>
 `,
   practice: {
     guided: [

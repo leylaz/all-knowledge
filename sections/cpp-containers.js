@@ -1,5 +1,6 @@
 /* Page of the region C++ Under the Hood (cpph), registered with addPages().
-   Containers in Memory: handles, vector, string SSO, nodes, hash tables, deque, priority_queue.
+   Containers in Memory: handles, vector, growth, invalidation, string SSO, array,
+   tree and list nodes, hash tables, priority_queue, deque.
    Sizes and layouts are for GCC 15 and libstdc++ on x86-64 Linux (Itanium
    C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
@@ -8,134 +9,280 @@ addPages("cpph", [
   id: "cpp-containers",
   region: "cpph",
   title: "Containers in Memory",
-  sections: [{ id: "sizes", label: "The Handle and the Heap" }, { id: "growth", label: "Vector Growth" }, { id: "sso", label: "Short Strings" }, { id: "nodes", label: "Node-Based Containers" }, { id: "smart", label: "Smart Pointers" }, { id: "pq", label: "Priority Queue: A Heap in a Vector" }, { id: "deque", label: "Deque: A Map of Chunks" }],
+  sections: [{ id: "sizes", label: "The Handle and the Heap" }, { id: "vector", label: "vector: Three Pointers" }, { id: "growth", label: "Vector Growth and Amortized Cost" }, { id: "invalidation", label: "Iterator and Pointer Invalidation" }, { id: "sso", label: "Short Strings" }, { id: "array", label: "std::array: No Handle at All" }, { id: "nodes", label: "List, Map and Set Nodes" }, { id: "hash", label: "unordered_map: Buckets and One List" }, { id: "pq", label: "Priority Queue: A Heap in a Vector" }, { id: "deque", label: "Deque: A Map of Chunks" }],
   body: `
 <h3 id="sec-sizes">The Handle and the Heap</h3>
-<p>Every container is a small fixed-size <em>handle</em> (what <code>sizeof</code> measures) plus memory it owns on the heap. In libstdc++ on x86-64:</p>
+<p>A C++ container has to have a size known at compile time, because the compiler must reserve stack space for a local <code>std::vector</code> or lay it out inside a struct before anyone knows how many elements it will hold. So every container except <code>std::array</code> is split in two: a small fixed-size <em>handle</em>, which is what <code>sizeof</code> measures and what lives wherever you declared the variable, and a variable amount of memory on the heap that the handle points to and owns. The handle's constructor gets that memory through <code>std::allocator&lt;T&gt;</code>, which calls <code>operator new</code>, which calls <code>malloc</code> (the whole path is on <a href="#/cpp-heap/new">the heap page</a>), and its destructor gives it back. That ownership is the reason containers need destructors, copy constructors and moves at all, which <a href="#/cpp-lifetime/handle">the lifetime page</a> derives.</p>
+<p>The handle sizes below were printed with <code>sizeof</code> on GCC 15.2 and libstdc++ 15. Each one follows from the members in the library headers, and the sections below take them apart.</p>
 <div class="tbl"><table>
-<thead><tr><th>Type</th><th><code>sizeof</code></th><th>Handle holds</th><th>Elements live in</th></tr></thead>
+<thead><tr><th>Type</th><th>sizeof the handle</th><th>What the handle holds</th><th>Where the elements live</th></tr></thead>
 <tbody>
-<tr><td><code>vector&lt;T&gt;</code></td><td>24 B</td><td>begin, end, end of capacity</td><td>one heap block</td></tr>
-<tr><td><code>array&lt;T, N&gt;</code></td><td>N × sizeof(T)</td><td>the elements themselves</td><td>inside the object, no heap</td></tr>
-<tr><td><code>string</code></td><td>32 B</td><td>pointer, length, 16 B for capacity or short text</td><td>inside the object up to 15 chars, else the heap</td></tr>
-<tr><td><code>string_view</code>, <code>span&lt;T&gt;</code></td><td>16 B</td><td>pointer, length</td><td>someone else's memory</td></tr>
-<tr><td><code>deque&lt;T&gt;</code></td><td>80 B</td><td>map pointer, map size, two iterators</td><td>512 B chunks</td></tr>
-<tr><td><code>list&lt;T&gt;</code></td><td>24 B</td><td>sentinel node (prev, next), size</td><td>one node per element: 16 B of links + T</td></tr>
-<tr><td><code>map&lt;K, V&gt;</code>, <code>set&lt;K&gt;</code></td><td>48 B</td><td>header node, count</td><td>one tree node per element: 32 B header + element</td></tr>
-<tr><td><code>unordered_map&lt;K, V&gt;</code></td><td>56 B</td><td>bucket array pointer, bucket count, list head, count, rehash policy</td><td>one node per element + an array of 8 B bucket pointers</td></tr>
-<tr><td><code>optional&lt;T&gt;</code></td><td>sizeof(T) + 1 B, rounded up to T's alignment</td><td>the value and a flag</td><td>inside the object</td></tr>
-<tr><td><code>unique_ptr&lt;T&gt;</code></td><td>8 B</td><td>a pointer</td><td>the object it owns</td></tr>
-<tr><td><code>shared_ptr&lt;T&gt;</code></td><td>16 B</td><td>object pointer, control block pointer</td><td>the object and a control block</td></tr>
-<tr><td><code>function&lt;Sig&gt;</code></td><td>32 B</td><td>16 B buffer, manager, invoker</td><td>the buffer, or the heap if the callable doesn't fit</td></tr>
+<tr><td><code>vector&lt;T&gt;</code></td><td>24 B</td><td>three pointers: begin, end of the elements, end of the capacity</td><td>one heap block</td></tr>
+<tr><td><code>array&lt;T, N&gt;</code></td><td>N × sizeof(T) (1 B when N is 0)</td><td>the elements themselves</td><td>inside the object, no heap</td></tr>
+<tr><td><code>string</code></td><td>32 B</td><td>data pointer, length, 16 B that hold either the capacity or up to 15 chars</td><td>inside the object up to 15 chars, otherwise one heap block</td></tr>
+<tr><td><code>string_view</code>, <code>span&lt;T&gt;</code></td><td>16 B</td><td>pointer and length</td><td>memory someone else owns</td></tr>
+<tr><td><code>list&lt;T&gt;</code></td><td>24 B</td><td>sentinel node (next, prev) and the element count</td><td>one heap node per element</td></tr>
+<tr><td><code>map&lt;K, V&gt;</code>, <code>set&lt;K&gt;</code></td><td>48 B</td><td>comparator (1 B padded to 8 B), 32 B header node, element count</td><td>one heap node per element</td></tr>
+<tr><td><code>unordered_map&lt;K, V&gt;</code></td><td>56 B</td><td>bucket array pointer, bucket count, list head, element count, rehash policy, a one-slot bucket array</td><td>one heap node per element plus a heap array of 8 B bucket pointers</td></tr>
+<tr><td><code>deque&lt;T&gt;</code></td><td>80 B</td><td>map pointer, map size, two 32 B iterators</td><td>512 B heap chunks plus a heap array of chunk pointers</td></tr>
+<tr><td><code>priority_queue&lt;T&gt;</code></td><td>32 B</td><td>a <code>vector&lt;T&gt;</code> and the comparator (1 B padded to 8 B)</td><td>the vector's heap block</td></tr>
+<tr><td><code>queue&lt;T&gt;</code>, <code>stack&lt;T&gt;</code></td><td>80 B</td><td>a <code>deque&lt;T&gt;</code></td><td>the deque's chunks</td></tr>
+<tr><td><code>optional&lt;T&gt;</code></td><td>sizeof(T) + 1 B, rounded up to alignof(T) (16 B for <code>double</code>)</td><td>the value and an engaged flag</td><td>inside the object</td></tr>
+<tr><td><code>unique_ptr&lt;T&gt;</code>, <code>shared_ptr&lt;T&gt;</code></td><td>8 B, 16 B</td><td>see <a href="#/cpp-smart">Smart Pointers</a></td><td>the owned object (and a control block)</td></tr>
+<tr><td><code>function&lt;Sig&gt;</code></td><td>32 B</td><td>16 B buffer, manager pointer, invoker pointer</td><td>the buffer, or the heap when the callable doesn't fit (<a href="#/cpp-dispatch/function">details</a>)</td></tr>
 </tbody>
 </table></div>
-<p>A <code>vector</code> written as C is <code>struct { T* begin; T* end; T* cap; }</code>. <code>size()</code> is <code>end - begin</code>, a subtraction and a division by <code>sizeof(T)</code>, which is a shift when the size is a power of two.</p>
-<h3 id="sec-growth">Vector Growth</h3>
-<p>When <code>push_back</code> finds <code>size() == capacity()</code>, the vector reallocates:</p>
-<ol>
-<li>Allocate a new block of twice the capacity (libstdc++ and libc++, 1.5 times in MSVC).</li>
-<li>Move each element into it if T's move constructor is <code>noexcept</code>, otherwise copy each one.</li>
-<li>Destroy the old elements and free the old block.</li>
-</ol>
-<ul>
-<li>Growing from empty one element at a time gives capacities 1, 2, 4, 8, and so on. Reaching n elements moves fewer than 2n elements in total, so <code>push_back</code> is amortized O(1), even though a single call can move everything.</li>
-<li>During a reallocation the old and new blocks both exist, so the peak is 3 times the old size with doubling. For a vector of several gigabytes, that peak is what runs the host out of memory.</li>
-<li><code>reserve(n)</code> does one allocation up front. <code>clear()</code> keeps the capacity, and <code>shrink_to_fit()</code> is only a request.</li>
-</ul>
-<h3 id="sec-sso">Short Strings</h3>
-<pre><code>std::string a = "l1d.misses";                  <span class="cm">// 10 chars: stored inside the 32 B object, no malloc</span>
-std::string b = "core0.l2.prefetch.useful";    <span class="cm">// 24 chars: heap allocation</span></code></pre>
-<ul>
-<li>The <em>small-string optimization</em> (SSO) reuses the capacity field's bytes as a text buffer. libstdc++ fits 15 chars plus the terminating NUL in 32 B, libc++ fits 22 chars in a 24 B string, and MSVC fits 15 chars in 32 B.</li>
-<li>Moving a short string copies its bytes, since there's no heap pointer to steal.</li>
-<li>Stats keyed by long names pay a heap allocation every time a <code>std::string</code> is built from a literal, plus hashing and comparing every character. Turn names into integer IDs or references once, at setup.</li>
-</ul>
-<h3 id="sec-nodes">Node-Based Containers</h3>
-<p><code>list</code>, <code>map</code>, <code>set</code> and the <code>unordered_</code> containers allocate one node per element. That's what keeps their iterators valid when other elements are inserted, and it's also why they're slow to walk.</p>
-<pre><code><span class="cm">// std::map&lt;uint64_t, uint64_t&gt; node: a red-black tree node</span>
-struct map_node {
-    int color;  struct map_node *parent, *left, *right;   <span class="cm">// 32 B with padding</span>
-    uint64_t key, value;                                  <span class="cm">// 16 B</span>
-};
+<p>The handle is only half the cost. Each heap block also pays glibc's malloc overhead: a chunk carries an 8 B size header, is rounded up to a multiple of 16 B, and is never smaller than 32 B (<a href="#/cpp-heap/chunks">why</a>). So a request of n B occupies max(32, round16(n + 8)) B of heap. For a contiguous container that overhead is paid once and vanishes per element. For a node container it is paid on every element, and it often costs more than the element itself. The node sizes below were logged from a replaced <code>operator new</code>, and the chunk size from <code>malloc_usable_size</code> + 8 B.</p>
+<div class="tbl"><table>
+<thead><tr><th>Container and element</th><th>Bytes requested per element</th><th>malloc chunk per element</th><th>Heap bytes per element, all in</th><th>Cache lines touched to visit one element</th></tr></thead>
+<tbody>
+<tr><td><code>vector&lt;uint64_t&gt;</code></td><td>8 B (in one shared block)</td><td>none of its own</td><td>8 B, up to 16 B right after a doubling</td><td>1/8 line, and the walk is sequential, so the prefetcher hides it</td></tr>
+<tr><td><code>deque&lt;uint64_t&gt;</code></td><td>8 B (in 512 B chunks)</td><td>528 B per 64 elements</td><td>8.25 B plus the map</td><td>1/8 line, with a jump every 512 B</td></tr>
+<tr><td><code>list&lt;uint64_t&gt;</code></td><td>24 B node (next, prev, value)</td><td>32 B</td><td>32 B</td><td>1 line, at an unrelated address</td></tr>
+<tr><td><code>set&lt;uint32_t&gt;</code></td><td>40 B node (32 B header + 4 B, padded)</td><td>48 B</td><td>48 B</td><td>1 or 2 lines</td></tr>
+<tr><td><code>map&lt;uint64_t, uint64_t&gt;</code></td><td>48 B node (32 B header + 16 B pair)</td><td>64 B</td><td>64 B</td><td>1 or 2 lines</td></tr>
+<tr><td><code>unordered_map&lt;uint64_t, uint64_t&gt;</code></td><td>24 B node (next + 16 B pair)</td><td>32 B</td><td>32 B + about 8 B of bucket array at load factor 1</td><td>3 lines per lookup (bucket, predecessor node, node)</td></tr>
+<tr><td><code>unordered_map&lt;string, int&gt;</code>, short keys</td><td>56 B node (next, 40 B pair, cached hash)</td><td>64 B</td><td>64 B + about 8 B of bucket array</td><td>3 lines, more if a key is longer than 15 chars</td></tr>
+</tbody>
+</table></div>
+<p>To check a size yourself, <code>static_assert(sizeof(std::map&lt;uint64_t, uint64_t&gt;) == 48);</code> compiles or doesn't. To see the per-element requests, replace the global <code>operator new</code> with one that prints its argument and <code>malloc_usable_size</code> of the result, then insert two elements.</p>
 
-<span class="cm">// std::unordered_map&lt;uint64_t, uint64_t&gt; node</span>
-struct hash_node {
-    struct hash_node* next;     <span class="cm">// all nodes form one singly linked list</span>
-    uint64_t key, value;        <span class="cm">// (the hash is cached here too for slow-to-hash keys like strings)</span>
+<h3 id="sec-vector">vector: Three Pointers</h3>
+<p>A dynamic array needs three facts: where the block starts, how many elements are in use, and how many fit before the block must grow. A C programmer would store a pointer and two counts. libstdc++ stores three pointers instead, in <code>_Vector_impl_data</code> in <code>bits/stl_vector.h</code> (trimmed):</p>
+<pre><code>struct _Vector_impl_data
+{
+  pointer _M_start;            <span class="cm">// first element, offset 0</span>
+  pointer _M_finish;           <span class="cm">// one past the last element in use, offset 8</span>
+  pointer _M_end_of_storage;   <span class="cm">// one past the end of the block, offset 16</span>
 };</code></pre>
+<p>Pointers win because the operations a vector does most are pointer operations. <code>begin()</code> and <code>end()</code> return <code>_M_start</code> and <code>_M_finish</code> with no arithmetic, <code>push_back</code> constructs at <code>_M_finish</code> and bumps it, and "is it full" is <code>_M_finish == _M_end_of_storage</code>. Counts are derived on demand: <code>size()</code> is <code>_M_finish - _M_start</code>, and C pointer subtraction divides the byte difference by <code>sizeof(T)</code>. GCC 15 at <code>-O2</code>:</p>
+<pre><code>std::size_t vsize(const std::vector&lt;double&gt;&amp; v) { return v.size(); }
+std::size_t vcap(const std::vector&lt;double&gt;&amp; v)  { return v.capacity(); }
+
+vsize:  mov  rax, QWORD PTR 8[rdi]     <span class="cm">// _M_finish</span>
+        sub  rax, QWORD PTR [rdi]      <span class="cm">// minus _M_start: bytes in use</span>
+        sar  rax, 3                    <span class="cm">// divide by sizeof(double) = 8</span>
+        ret
+vcap:   mov  rax, QWORD PTR 16[rdi]    <span class="cm">// _M_end_of_storage instead</span>
+        sub  rax, QWORD PTR [rdi]
+        sar  rax, 3
+        ret</code></pre>
+<p>The division is a shift because 8 is a power of two. For a 24 B element GCC divides by multiplying with a magic reciprocal instead, which is still a few cycles, and the subtraction is exact because the block holds a whole number of elements. <code>v[i]</code> is a single load through <code>_M_start</code>, <code>movsd xmm0, [rax+rsi*8]</code>, the same as indexing a C array through a pointer, and that is the reason <code>vector</code> is the default container: once the handle's first pointer is in a register, every element is one addressing mode away, and a scan is a sequential stream the hardware prefetcher follows.</p>
+
+<h3 id="sec-growth">Vector Growth and Amortized Cost</h3>
+<p>A heap block can't grow in place (the bytes after it may belong to another allocation), so when <code>push_back</code> finds <code>_M_finish == _M_end_of_storage</code>, the vector has to move house. libstdc++ does it in <code>_M_realloc_append</code> in <code>bits/vector.tcc</code>:</p>
+<ol>
+<li>Compute the new capacity with <code>_M_check_len(1)</code>, which is <code>size() + max(size(), 1)</code>: 1 for an empty vector and double the size otherwise.</li>
+<li>Allocate the new block and construct the new element in it first, so that a throwing constructor leaves the old vector untouched.</li>
+<li>Move each old element into the new block if T's move constructor is <code>noexcept</code> (libstdc++ calls this relocation and uses one <code>memcpy</code> for trivially copyable types), otherwise copy each one.</li>
+<li>Destroy the old elements, free the old block, and point the three pointers at the new one.</li>
+</ol>
+<p>Step 3's condition is where the rule "mark move constructors <code>noexcept</code>" comes from. <code>push_back</code> promises the strong exception guarantee: if it throws, the vector is unchanged. If a move constructor threw halfway through step 3, some elements would already be moved out of the old block, and moving them back could throw too, so there would be no way to restore the old state. Copies leave the old elements intact, so a throwing copy can simply be abandoned. The library therefore moves only when moves can't throw, through <code>std::move_if_noexcept</code>, and a <code>std::string</code> member with a non-<code>noexcept</code> move constructor turns every reallocation into a full copy of every string.</p>
+<p>Doubling makes <code>push_back</code> amortized O(1), even though a single call that triggers growth costs O(n). Starting empty, the capacity runs through 1, 2, 4, 8, … (printed above in the verification run). Reaching n = 2<sup>k</sup> elements has reallocated at sizes 1, 2, 4, …, 2<sup>k−1</sup>, and each reallocation moves every element present:</p>
+<div class="math chain"><span>\\(\\displaystyle \\text{moves} = \\sum_{j=0}^{k-1} 2^j \\)</span><span>\\(\\displaystyle = 2^k - 1 \\)</span><span>\\(\\displaystyle = n - 1 \\)</span><span>\\(\\displaystyle \\lt n \\)</span></div>
+<p>So n pushes cost fewer than n element moves on top of the n constructions, which is less than 2 element operations per push. Any constant factor r &gt; 1 gives the same O(1), with about 1/(r − 1) moves per element: 1 for doubling, 2 for MSVC's factor of 1.5. Growing by a constant amount instead (say 100 elements at a time) moves n²/200 elements in total, which is quadratic.</p>
+<p>Two costs follow from the mechanism. First, peak memory: during step 3 the old block (n elements) and the new one (2n) both exist, so a vector that holds 4 GiB briefly needs 12 GiB. Second, a factor of exactly 2 means the new block is always larger than all the earlier blocks put together (2<sup>k</sup> &gt; 2<sup>k</sup> − 1), so even if the freed blocks were adjacent and coalesced, malloc could never reuse them for the next growth. That is the argument for factors below the golden ratio, such as 1.5. When the final size is known, <code>reserve(n)</code> does one allocation and no moves. <code>clear()</code> destroys the elements but keeps the block, which is what a reused buffer on a hot path wants, and <code>shrink_to_fit()</code> is a non-binding request that libstdc++ honors by reallocating.</p>
+
+<h3 id="sec-invalidation">Iterator and Pointer Invalidation</h3>
+<p>The invalidation rules are not a separate list to memorize. They follow from one question: does the operation move elements to a different address? A vector iterator is a raw <code>T*</code> in libstdc++, and a reference is a pointer the compiler dereferences for you, so when growth moves the elements to a new block and frees the old one, every pointer, reference and iterator into the old block points at freed memory. Nothing tells them, because the vector doesn't know they exist. AddressSanitizer catches the classic case:</p>
+<pre><code>std::vector&lt;long&gt; v{10, 20, 30, 40};      <span class="cm">// size 4, capacity 4</span>
+long&amp; first = v[0];                      <span class="cm">// points into the current block</span>
+v.push_back(50);                         <span class="cm">// full: allocate 8, move 4, free old block</span>
+return (int)first;                       <span class="cm">// reads the freed block</span>
+
+<span class="cm">// g++ -O2 -fsanitize=address,undefined:</span>
+<span class="cm">// ERROR: AddressSanitizer: heap-use-after-free ... READ of size 8</span>
+<span class="cm">// freed by thread T0 here: operator delete ... std::vector&lt;long&gt;::_M_realloc_append</span></code></pre>
+<p>Without the sanitizer the read usually returns 10, because nothing has reused the freed chunk yet, which is why this bug survives testing. The same reasoning gives every rule in the table. Inserting or erasing in the middle of a vector shifts the later elements by one slot, so only iterators at or after that point change meaning. Node containers allocate each element separately and never move it, so only the erased element's iterators die. A deque never moves elements but does rebuild its map of chunk pointers, which its iterators point into.</p>
+<div class="tbl"><table>
+<thead><tr><th>Operation</th><th>What moves in memory</th><th>Iterators that become invalid</th><th>Pointers and references that become invalid</th></tr></thead>
+<tbody>
+<tr><td><code>vector</code> push_back or insert that reallocates</td><td>every element, to a new block</td><td>all</td><td>all</td></tr>
+<tr><td><code>vector</code> push_back with spare capacity</td><td>nothing</td><td><code>end()</code> only</td><td>none</td></tr>
+<tr><td><code>vector</code> insert or erase in the middle</td><td>elements after the position, by one slot</td><td>at and after the position</td><td>at and after the position</td></tr>
+<tr><td><code>deque</code> push_back or push_front</td><td>no elements, but the map may be reallocated</td><td>all</td><td>none</td></tr>
+<tr><td><code>deque</code> insert or erase in the middle</td><td>elements on the shorter side</td><td>all</td><td>all</td></tr>
+<tr><td><code>list</code>, <code>map</code>, <code>set</code> insert or erase</td><td>nothing, nodes stay put</td><td>only the erased element's</td><td>only the erased element's</td></tr>
+<tr><td><code>unordered_map</code> insert that rehashes</td><td>no nodes, only a new bucket array</td><td>all</td><td>none</td></tr>
+</tbody>
+</table></div>
+<p>When code must keep handles to elements across growth, store indices into the vector instead of pointers (an index survives reallocation because it is relative to <code>_M_start</code>), <code>reserve</code> the final size first, or use a container whose elements don't move.</p>
+
+<h3 id="sec-sso">Short Strings</h3>
+<p>Most strings in real programs are short: symbols, field names, counter names. If every <code>std::string</code> put its characters on the heap, building one from <code>"AAPL"</code> would cost a <code>malloc</code> and destroying it a <code>free</code>, a function call and a free-list update each (<a href="#/cpp-heap/hotpath">what that costs</a>), for 5 bytes. The small-string optimization (SSO) avoids that by storing short strings inside the 32 B handle. libstdc++'s members, from <code>bits/basic_string.h</code> (trimmed):</p>
+<pre><code>_Alloc_hider  _M_dataplus;          <span class="cm">// holds pointer _M_p: offset 0, always points at the text</span>
+size_type     _M_string_length;     <span class="cm">// offset 8</span>
+enum { _S_local_capacity = 15 / sizeof(_CharT) };
+union {                             <span class="cm">// offset 16, 16 B</span>
+  _CharT    _M_local_buf[_S_local_capacity + 1];   <span class="cm">// 15 chars + NUL, for short strings</span>
+  size_type _M_allocated_capacity;                 <span class="cm">// heap capacity, for long strings</span>
+};</code></pre>
+<p>A short string doesn't need a capacity field, because its capacity is fixed at 15, and a long string doesn't need a local buffer, so the two share the last 16 B. One byte must hold the terminating NUL that <code>c_str()</code> promises, which is why the limit is 15 chars rather than 16. The verification checks it: a 10-char string's <code>data()</code> is the object's own address + 16 B, an empty string reports <code>capacity()</code> 15, and a 16-char string is on the heap with capacity 16, a 17 B request in a 32 B malloc chunk.</p>
+<p>libstdc++ keeps <code>_M_p</code> pointing at the text even when the text is inside the object, so <code>data()</code> and <code>size()</code> compile to one load each with no branch:</p>
+<pre><code>sdata:  mov  rax, QWORD PTR [rdi]     <span class="cm">// _M_p, wherever the text is</span>
+ssize:  mov  rax, QWORD PTR 8[rdi]    <span class="cm">// _M_string_length</span></code></pre>
+<p>The price of that design is that a short string holds a pointer into itself. Moving it can't just copy the 32 B, because the copy's <code>_M_p</code> would point into the source. The move constructor copies the characters into the destination's buffer and re-points <code>_M_p</code>, so moving a short string costs about as much as copying it, there being no heap block to steal. libc++ (Clang) makes the opposite choice: a flag bit says which layout is live, so it fits 22 chars in a 24 B handle and its objects can be moved with <code>memcpy</code>, but every <code>data()</code> tests the flag. MSVC fits 15 chars in 32 B like libstdc++.</p>
+
+<h3 id="sec-array">std::array: No Handle at All</h3>
+<p>When the element count is a compile-time constant, there is nothing to put on the heap and nothing to own. <code>std::array&lt;T, N&gt;</code> is a struct whose only member is a C array <code>T _M_elems[N]</code>, so <code>sizeof(std::array&lt;int, 4&gt;)</code> is 16 B, the same as <code>int[4]</code>. It is an aggregate with no constructor or destructor of its own, which is why <code>std::array&lt;int, 8&gt; a{};</code> is brace initialization of the C array inside it. The only oddity is <code>std::array&lt;int, 0&gt;</code>, which is 1 B because every complete object needs a distinct address.</p>
+<p>Indexing generates exactly what a C array does:</p>
+<pre><code>int aget(const std::array&lt;int, 8&gt;&amp; a, std::size_t i) { return a[i]; }
+int cget(const int (&amp;a)[8], std::size_t i)          { return a[i]; }
+
+aget:   mov  eax, DWORD PTR [rdi+rsi*4]     <span class="cm">// identical for both</span>
+        ret</code></pre>
+<p>What <code>std::array</code> adds over the C array is value semantics. A C array decays to a pointer when passed or returned and can't be assigned, while a <code>std::array</code> is copied, compared and returned like any struct. Returned by value, it follows the struct rules of the System V ABI: anything over 16 B is returned in memory the caller provides, with its address in <code>rdi</code>, and copy elision lets the callee build the result directly there:</p>
+<pre><code>std::array&lt;int, 8&gt; amake() { std::array&lt;int, 8&gt; a{}; a[3] = 7; return a; }
+
+amake:  pxor    xmm0, xmm0
+        mov     rax, rdi                         <span class="cm">// return the caller's buffer address</span>
+        movups  XMMWORD PTR [rdi], xmm0          <span class="cm">// zero 32 B in place</span>
+        movups  XMMWORD PTR 16[rdi], xmm0
+        mov     DWORD PTR 12[rdi], 7             <span class="cm">// a[3] = 7</span>
+        ret</code></pre>
+<p>The flip side is that moving a <code>std::array</code> moves each element, so for <code>int</code> it is a full copy of N × 4 B, while moving a <code>vector</code> copies three pointers whatever its size. A <code>std::array</code> also lives where it is declared, so a large one as a local can overflow the 8 MiB default stack.</p>
+
+<h3 id="sec-nodes">List, Map and Set Nodes</h3>
+<p><code>list</code>, <code>map</code> and <code>set</code> promise that inserting or erasing never moves any other element, and that splicing a list or a node handle costs O(1). The only way to keep that promise is to give every element its own heap allocation, a <em>node</em>, and link the nodes with pointers. A list node in <code>bits/stl_list.h</code> is <code>_List_node_base</code> (<code>_M_next</code>, <code>_M_prev</code>, 16 B) followed by the element. The list handle embeds one node base as a sentinel plus a count: the last node's <code>_M_next</code> points back at the sentinel, so <code>end()</code> is the sentinel's address and insertion at either end needs no null checks.</p>
+<p><code>map</code> and <code>set</code> are red-black trees, and each node starts with the header from <code>bits/stl_tree.h</code>:</p>
+<pre><code>struct _Rb_tree_node_base
+{
+  _Rb_tree_color _M_color;    <span class="cm">// enum: red or black, 4 B + 4 B padding</span>
+  _Base_ptr      _M_parent;   <span class="cm">// offset 8</span>
+  _Base_ptr      _M_left;     <span class="cm">// offset 16</span>
+  _Base_ptr      _M_right;    <span class="cm">// offset 24</span>
+};                            <span class="cm">// 32 B, then the value at offset 32</span></code></pre>
+<p>The parent pointer exists so that <code>++it</code> can walk to the in-order successor without a stack, and so that rebalancing after an insert can climb toward the root. The color keeps the tree's height at most 2 log<sub>2</sub>(n + 1), which bounds every lookup. The <code>map</code> handle holds the comparator, a header node of the same type (its parent is the root, and its left and right point at the smallest and largest nodes, so <code>begin()</code> is O(1)) and the count: 8 B + 32 B + 8 B = 48 B. A <code>map&lt;uint64_t, uint64_t&gt;</code> node is the 32 B header plus the 16 B pair, a 48 B request that malloc turns into a 64 B chunk, and the generated lookup shows the offsets:</p>
+<pre><code>mfind:  mov   rax, QWORD PTR 16[rdi]      <span class="cm">// root = header._M_parent</span>
+        ...
+.L37:   mov   rdx, QWORD PTR 16[rax]      <span class="cm">// node-&gt;_M_left</span>
+        mov   rcx, QWORD PTR 24[rax]      <span class="cm">// node-&gt;_M_right</span>
+        cmp   QWORD PTR 32[rax], rsi      <span class="cm">// node key vs the key we want</span>
+        jb    .L44                        <span class="cm">// go right, else go left</span></code></pre>
+<p>Each iteration's address comes from the previous iteration's load, so a lookup is a chain of about log<sub>2</sub>(n) dependent loads. With 1,000,000 elements that is around 20 levels. The top few levels stay in cache because every lookup visits them, but the lower levels are nodes allocated at unrelated times, each a likely cache miss, and the out-of-order core can't overlap them because it doesn't know the next address until the current load returns. Walking a list is the same chain with one miss per element. This, not the O() complexity, is why a sorted <code>vector</code> with <code>std::lower_bound</code> usually beats a <code>map</code> for lookups: the same log<sub>2</sub>(n) steps, but over 8 B elements packed 8 to a line instead of 64 B nodes scattered across the heap.</p>
+
+<h3 id="sec-hash">unordered_map: Buckets and One List</h3>
+<p>A hash table turns a key into an array index, so a lookup costs a constant number of steps instead of log<sub>2</sub>(n). The standard <code>unordered_map</code> adds a requirement that shapes its whole layout: references to elements must stay valid when the table grows, and the bucket interface (<code>bucket(k)</code>, local iterators) must exist. That rules out storing elements in the array itself, as open-addressing tables do, so libstdc++ uses separate chaining with one heap node per element. The members in <code>bits/hashtable.h</code> (trimmed) are the 56 B handle:</p>
+<pre><code>__buckets_ptr    _M_buckets = &amp;_M_single_bucket;   <span class="cm">// array of node-base pointers, offset 0</span>
+size_type        _M_bucket_count = 1;               <span class="cm">// offset 8</span>
+__node_base      _M_before_begin;                   <span class="cm">// just a next pointer: list head, offset 16</span>
+size_type        _M_element_count = 0;              <span class="cm">// offset 24</span>
+_RehashPolicy    _M_rehash_policy;                  <span class="cm">// float max load factor + next resize size, 16 B</span>
+__node_base_ptr  _M_single_bucket = nullptr;        <span class="cm">// bucket storage while bucket_count is 1</span></code></pre>
+<p>The design has three parts, each solving a specific problem:</p>
 <ul>
-<li><strong><code>map</code> lookup</strong> follows one pointer per tree level: about log<sub>2</sub>(n) dependent loads, each to a node allocated at some unrelated time and place.</li>
-<li><strong><code>unordered_map</code> lookup</strong> computes the hash, takes it modulo the bucket count (libstdc++ uses prime bucket counts, so that's a 64-bit division), loads the bucket's pointer, which points to the node <em>before</em> the bucket's first node, and then follows <code>next</code>. That's at least three dependent loads to scattered addresses.</li>
-<li><strong>Open-addressing tables</strong> (<code>absl::flat_hash_map</code>, <code>boost::unordered_flat_map</code>) store elements in one array, with no nodes and no per-element allocation. The trade-off is that a rehash moves elements, so references into the table don't survive one.</li>
+<li><strong>One singly linked list through all nodes.</strong> Every node is <code>_M_nxt</code>, then the value, and all nodes form one list starting at <code>_M_before_begin</code>, with each bucket's nodes adjacent in it. Iterating the whole map is then just walking the list, without scanning empty buckets, which is why <code>begin()</code> is O(1) and iteration is O(n) rather than O(bucket count).</li>
+<li><strong>Buckets point at the node <em>before</em> the bucket's first node.</strong> In a singly linked list you can only unlink or insert in front of a node if you hold its predecessor, whose <code>_M_nxt</code> must change. Storing the predecessor in the bucket makes insert-at-bucket-front and erase O(1) without a doubly linked list. The bucket holding the very first node points at <code>_M_before_begin</code> inside the handle itself, which is why moving an <code>unordered_map</code> has to patch that one bucket to point at the new handle.</li>
+<li><strong>A cached hash code for slow hashes.</strong> <code>__cache_default</code> in <code>hashtable.h</code> stores a <code>size_t</code> hash in each node unless the hash is marked fast (<code>__is_fast_hash</code>, true by default) and <code>noexcept</code>. <code>std::hash&lt;std::string&gt;</code> is marked slow, so string nodes carry the hash: a rehash then doesn't rehash every key, and a chain walk compares cached hashes before calling <code>memcmp</code>. Integer keys aren't cached, and <code>std::hash&lt;uint64_t&gt;</code> is the identity function.</li>
 </ul>
-<h3 id="sec-smart">Smart Pointers</h3>
-<ul>
-<li><strong><code>unique_ptr&lt;T&gt;</code></strong> is a <code>T*</code> whose destructor is <code>if (p) delete p;</code>. A stateless custom deleter takes no space. A function-pointer deleter adds 8 B.</li>
-<li><strong><code>shared_ptr&lt;T&gt;</code></strong> holds two pointers. The control block holds a vptr, a 4 B use count and a 4 B weak count, plus the deleter. Copying increments the use count atomically (<code>lock add</code> on x86), and destroying decrements it. When many threads copy the same pointer, its control block's cache line bounces between cores.</li>
-<li><strong><code>make_shared</code></strong> puts the control block and the object in one allocation. <code>shared_ptr&lt;T&gt;(new T)</code> makes two. With <code>make_shared</code>, the object's memory is only freed when the last <code>weak_ptr</code> is gone too.</li>
-</ul>
+<p>The bucket count comes from <code>_Prime_rehash_policy</code> in <code>bits/hashtable_policy.h</code>. It defaults to a maximum load factor of 1.0, so the table grows when the element count would exceed the bucket count, and it picks primes from a table, roughly doubling: the verification printed 1 bucket empty, then 13, 29, 59, 127, 257, 541, 1109, 2357, 5087 as elements were added. A prime count makes <code>hash % count</code> use every bit of a poor hash (an identity hash on keys that are all multiples of 8 would leave 7 of every 8 buckets empty with a power-of-two count). The cost is that the modulo is a real 64-bit <code>div</code> on every lookup. GCC 15 also adds a small-size shortcut: for slow hashes, a table with at most 20 elements (<code>__small_size_threshold</code>) is searched by walking the list and comparing keys, without hashing at all.</p>
+<p>The generated <code>find</code> for <code>unordered_map&lt;uint64_t, uint64_t&gt;</code> shows the whole path (trimmed):</p>
+<pre><code>ufind:  mov   r9, QWORD PTR 8[rdi]        <span class="cm">// bucket count</span>
+        mov   rax, rsi                    <span class="cm">// hash(k) = k</span>
+        xor   edx, edx
+        div   r9                          <span class="cm">// rdx = k % bucket_count</span>
+        mov   rax, QWORD PTR [rdi]        <span class="cm">// _M_buckets</span>
+        mov   rdi, QWORD PTR [rax+rdx*8]  <span class="cm">// load 1: the bucket slot = predecessor node</span>
+        test  rdi, rdi
+        je    .L25                        <span class="cm">// empty bucket: not found</span>
+        mov   rax, QWORD PTR [rdi]        <span class="cm">// load 2: predecessor-&gt;_M_nxt = first node</span>
+        mov   r8, QWORD PTR 8[rax]        <span class="cm">// load 3: the first node's key</span>
+        cmp   r8, rsi
+        je    .L19                        <span class="cm">// hit: the value is at node + 16</span>
+.L32:   mov   rcx, QWORD PTR [rax]        <span class="cm">// next node in the chain</span>
+        ...
+        div   r9                          <span class="cm">// no cached hash: recompute its bucket to see if the chain left ours</span></code></pre>
+<p>On a table much larger than the last-level cache, the three numbered loads are three dependent cache misses, each needing the address from the one before: the bucket slot, the predecessor node (which is the last node of some other bucket), and the node itself. In front of them sits the <code>div</code>, which Agner Fog's tables list at 35 to 88 cycles of latency for <code>DIV r64</code> on Skylake and 10 to 18 cycles on Zen 4. Each extra node in a collision chain adds another miss and, for uncached hashes, another <code>div</code>. Open-addressing tables (<code>absl::flat_hash_map</code>, <code>boost::unordered_flat_map</code>) store the elements in one array with a power-of-two size, so a lookup is a mask instead of a <code>div</code> and usually two misses (a control byte group and the slot), but a rehash moves elements, so they can't keep the standard's reference stability.</p>
+
 <h3 id="sec-pq">Priority Queue: A Heap in a Vector</h3>
-<p><code>std::priority_queue&lt;T&gt;</code> is an adaptor over a <code>std::vector&lt;T&gt;</code> that keeps a binary heap in it. The tree is never stored as nodes and pointers. It is implied by the indices:</p>
+<p>A simulator's event queue, an order book's best-price tracker and a scheduler all need the same two operations: insert, and remove the smallest (or largest). A sorted container does more work than that requires. <code>std::priority_queue&lt;T&gt;</code> is an adaptor over a <code>std::vector&lt;T&gt;</code> that keeps a binary heap in it, and the tree is never stored as nodes and pointers. It is implied by the indices, so it costs no memory beyond the elements:</p>
 <ul>
-<li>The root is v[0], and <code>top()</code> just reads it.</li>
-<li>The children of v[i] are v[2i + 1] and v[2i + 2], and its parent is v[(i − 1) / 2].</li>
+<li>The root is v[0], and <code>top()</code> just reads it, because the heap property puts the highest-priority element there.</li>
+<li>The children of v[i] are v[2i + 1] and v[2i + 2], and its parent is v[(i − 1) / 2], so moving between levels is arithmetic, not a pointer load.</li>
 <li><code>push(x)</code> is <code>push_back(x)</code> followed by <code>std::push_heap</code>: the new leaf swaps with its parent until the parent wins the compare. That is at most one compare per level, so O(log n).</li>
-<li><code>pop()</code> moves the last element to the root and sifts it down, also O(log n).</li>
+<li><code>pop()</code> moves the last element to the root and sifts it down, comparing against both children at each level, also O(log n).</li>
 </ul>
-<p>The comparator answers "does a have lower priority than b?". The default <code>std::less</code> makes a max-heap, and <code>std::greater</code> makes a min-heap, which is what a simulator's event queue ordered by cycle needs.</p>
+<p>The comparator answers "does a have lower priority than b?". The default <code>std::less</code> makes a max-heap, and <code>std::greater</code> makes a min-heap, which is what an event queue ordered by cycle needs. The handle is 32 B, not 24 B: libstdc++ declares the vector <code>c</code> and the comparator <code>comp</code> as two ordinary members, and an empty class member still occupies 1 B, padded to 8 B. (The containers built on <code>_Rb_tree</code> pay the same 8 B for their comparator.)</p>
 <div class="anim" data-anim="stl-heap"></div>
-<p>Only the path from the root to each leaf is sorted. Siblings and cousins are in no particular order, which is why a heap can't be iterated in priority order and why <code>priority_queue</code> hides everything but <code>top()</code>.</p>
+<p>Only the path from the root to each leaf is sorted. Siblings and cousins are in no particular order, which is why a heap can't be iterated in priority order and why <code>priority_queue</code> hides everything but <code>top()</code>. The upper levels of the heap are packed into the first few cache lines of the vector, so a push that only climbs a few levels touches memory that is almost always cached, which is part of why a binary heap beats a <code>std::set</code> as an event queue.</p>
+
 <h3 id="sec-deque">Deque: A Map of Chunks</h3>
-<p>A <code>std::deque</code> is not one contiguous block. In libstdc++ (GCC) it is two levels:</p>
+<p>A <code>std::deque</code> is not one contiguous block. In libstdc++ it is two levels, and the handle in <code>bits/stl_deque.h</code> is the map pointer, the map size, and two iterators of four pointers each (<code>_M_cur</code>, <code>_M_first</code>, <code>_M_last</code>, <code>_M_node</code>), 8 B + 8 B + 32 B + 32 B = 80 B:</p>
 <ul>
-<li><strong>Chunks</strong> of 512 B each, so 512 B / sizeof(T) elements per chunk (one element per chunk when T is larger than 512 B). Each chunk is its own heap allocation, so chunks land wherever the allocator puts them.</li>
-<li><strong>The map</strong>, an array of pointers to chunks, kept with spare slots on both sides so either end can grow. It starts with 8 slots.</li>
-<li>Two iterators, <code>start</code> and <code>finish</code>, each hold the current element, the bounds of its chunk, and a pointer to its map slot.</li>
+<li><strong>Chunks</strong> of 512 B each (<code>_GLIBCXX_DEQUE_BUF_SIZE</code>), so <code>__deque_buf_size</code> gives 512 B / sizeof(T) elements per chunk, or one element per chunk when T is larger than 512 B. Each chunk is its own heap allocation, so chunks land wherever the allocator puts them.</li>
+<li><strong>The map</strong>, an array of pointers to chunks, kept with spare slots on both sides so either end can grow. It starts with <code>_S_initial_map_size</code> = 8 slots.</li>
+<li><strong>Two iterators</strong>, <code>_M_start</code> and <code>_M_finish</code>, each holding the current element, the bounds of its chunk, and a pointer to its map slot, so the common case of pushing within the end chunk needs no map access.</li>
 </ul>
-<p>Other libraries pick different chunk sizes: libc++ (Clang) uses 4,096 B blocks, and MSVC uses only 16 B blocks, so a deque of 64 B elements there allocates every element separately.</p>
+<p>Even an empty <code>deque&lt;int&gt;</code> allocates: its constructor requests a 64 B map and one 512 B chunk, 80 B + 528 B of malloc chunks, which matters when a class holds thousands of mostly empty <code>std::queue</code>s (each one is a deque). Other libraries pick different chunk sizes: libc++ uses 4,096 B blocks, and MSVC only 16 B blocks, so a deque of 64 B elements there allocates every element separately.</p>
 <p>Why split the elements across chunks instead of one block? The C++ standard ([deque.modifiers]) promises two things that no single contiguous block can keep:</p>
 <ul>
-<li><strong>Inserting at either end always takes constant time and calls T's constructor exactly once.</strong> A <code>vector</code> has no room in front of element 0, so <code>push_front</code> would shift every element. A ring buffer (one block with head and tail wrapping around) fixes the front, but when it fills it must copy or move every element into a bigger block. That makes growth amortized O(1), not O(1), and costs n extra constructor calls.</li>
-<li><strong>Inserting at either end leaves references to existing elements valid.</strong> Any growth of a single block moves the elements to a new address, so every pointer and reference into it dangles.</li>
+<li><strong>Inserting at either end always takes constant time and calls T's constructor exactly once.</strong> A <code>vector</code> has no room in front of element 0, so <code>push_front</code> would shift every element. A ring buffer fixes the front, but when it fills it must move every element into a bigger block. That makes growth amortized O(1), not O(1), and costs n extra constructor calls.</li>
+<li><strong>Inserting at either end leaves references to existing elements valid.</strong> Any growth of a single block moves the elements to a new address, so every pointer and reference into it dangles, as the <a href="#/cpp-containers/invalidation">invalidation</a> section showed.</li>
 </ul>
-<p>Chunks keep both promises because elements never move. A new element goes into the end chunk, or into a freshly allocated chunk whose pointer is written into a spare map slot. When the map itself runs out of slots, only the pointers are copied. For 1,000,000 elements of 8 B (64 elements/chunk), that is 1,000,000 elements / 64 elements/chunk = 15,625 pointers × 8 B/pointer = 125,000 B, instead of the 8,000,000 B a <code>vector</code> copies when it reallocates. Two side benefits follow:</p>
-<ul>
-<li>A deque can hold types that can be neither copied nor moved (built in place with <code>emplace_back</code> or <code>emplace_front</code>), since growth never relocates an element.</li>
-<li>A large deque never needs one huge contiguous allocation, and popping from an end frees whole chunks as they empty.</li>
-</ul>
-<p>The price is the two-level lookup and broken contiguity described below.</p>
+<p>Chunks keep both promises because elements never move. A new element goes into the end chunk, or into a freshly allocated chunk whose pointer is written into a spare map slot. When the map itself runs out of slots, only the pointers are copied. For 1,000,000 elements of 8 B (64 elements/chunk), that is 1,000,000 elements / 64 elements/chunk = 15,625 pointers × 8 B/pointer = 125,000 B, instead of the 8,000,000 B a <code>vector</code> copies when it reallocates. Two side benefits follow. A deque can hold types that can be neither copied nor moved (built in place with <code>emplace_back</code> or <code>emplace_front</code>), since growth never relocates an element. And a large deque never needs one huge contiguous allocation, while popping from an end frees whole chunks as they empty.</p>
 <div class="anim" data-anim="stl-deque"></div>
-<p>What the layout means for a model:</p>
-<ul>
-<li><strong>Ends are cheap and stable.</strong> Pushing at either end writes into a chunk or allocates a new one. Existing elements never move, so references to them stay valid even when the map is reallocated. Iterators don't, because they point into the map.</li>
-<li><strong>Indexing costs two dependent loads.</strong> <code>d[i]</code> reads the map slot, then the element. A <code>vector</code> computes the address directly.</li>
-<li><strong>Scans are contiguous only within a chunk.</strong> Every 512 B the walk jumps to an unrelated address, and iterator increments check for the chunk boundary, so a tight loop over a deque is slower than over a vector.</li>
-<li><strong>A fixed-capacity queue is better as a ring buffer.</strong> A 192-entry load queue in a model never needs to grow, so an array with head and tail indices beats a deque's allocations and two-level lookups.</li>
-</ul>
+<p>The price is the two-level lookup. <code>d[i]</code> adds i to the start position, splits the result into a chunk number (a shift by 7 for 128 ints per chunk) and an offset, loads the map slot, then loads the element. A <code>vector</code> needs one load:</p>
+<pre><code>dat:    mov   rdx, QWORD PTR 16[rdi]      <span class="cm">// _M_start._M_cur</span>
+        mov   rax, rdx
+        sub   rax, QWORD PTR 24[rdi]      <span class="cm">// minus _M_start._M_first: offset in the first chunk</span>
+        sar   rax, 2
+        add   rax, rsi                    <span class="cm">// + i</span>
+        ...
+        sar   rdx, 7                      <span class="cm">// chunk number = position / 128</span>
+        mov   rcx, QWORD PTR 40[rdi]      <span class="cm">// _M_start._M_node: map slot of the first chunk</span>
+        mov   rdx, QWORD PTR [rcx+rdx*8]  <span class="cm">// dependent load 1: the chunk pointer</span>
+        ...
+        mov   eax, DWORD PTR [rax]        <span class="cm">// dependent load 2: the element</span></code></pre>
+<p>A scan is contiguous only within a chunk: every 512 B the walk jumps to an unrelated address, and each iterator increment checks for the chunk boundary, so a tight loop over a deque is slower and harder to vectorize than over a vector. When the capacity is fixed, as for a 192-entry load queue in a core model, an array with head and tail indices (a ring buffer) beats a deque's allocations and two-level lookups, because it never needs to grow.</p>
+<p class="refs">References: libstdc++ 15 headers <code>bits/stl_vector.h</code>, <code>bits/vector.tcc</code>, <code>bits/basic_string.h</code>, <code>bits/stl_tree.h</code>, <code>bits/stl_list.h</code>, <code>bits/hashtable.h</code>, <code>bits/hashtable_policy.h</code>, <code>bits/stl_deque.h</code>, <code>bits/stl_queue.h</code> · sizes, allocations and assembly checked with GCC 15.2 (<code>-std=c++20 -O2</code>, x86-64) and glibc 2.43 on Ubuntu · Agner Fog, Instruction Tables (Skylake and Zen 4 <code>DIV r64</code>) · System V AMD64 ABI (struct return in memory) · Bryant and O'Hallaron, CS:APP, Chapter 9 (allocator overhead) · ISO C++ [deque.modifiers], [container.reqmts]</p>
 `,
   practice: {
     guided: [
       {
-        q: `<p>A reuse-distance study counts accesses per cache line in a <code>std::unordered_map&lt;uint64_t, uint64_t&gt;</code> and ends up with 3,000,000 distinct lines. In libstdc++ each node is an 8 B <code>next</code> pointer plus the 16 B key-value pair, and glibc adds an 8 B header to each allocation and rounds the total up to a multiple of 16 B. Assume the bucket count equals the element count, with 8 B per bucket. Compare the memory with <code>absl::flat_hash_map</code>, whose capacity is 2<sup>k</sup> − 1 slots for the smallest k with capacity × 7/8 ≥ the element count, and which stores each 16 B pair in its slot plus 1 B of control data per slot.</p>`,
-        a: `<ol>
-<li>Node chunk: 8 B + 16 B + 8 B header = 32 B, already a multiple of 16 B.</li>
-<li>Nodes: 3,000,000 nodes × 32 B/node = 96,000,000 B. Buckets: 3,000,000 buckets × 8 B/bucket = 24,000,000 B.</li>
-<li><code>unordered_map</code> total: 96,000,000 B + 24,000,000 B = 120,000,000 B ≈ 114.4 MiB, in 3,000,000 separate allocations.</li>
-<li>Flat map capacity: k = 21 gives (2<sup>21</sup> − 1) slots × 7/8 = 2,097,151 slots × 7/8 ≈ 1,835,007 slots, which is less than 3,000,000. k = 22 gives 4,194,303 slots × 7/8 ≈ 3,670,015 slots, which is enough, so the capacity is 4,194,303 slots.</li>
-<li>Flat map total: 4,194,303 slots × (16 B + 1 B)/slot = 71,303,151 B ≈ 68.0 MiB, in one allocation.</li>
-<li>The node-based map uses 120,000,000 B / 71,303,151 B ≈ 1.68 times the memory, and each lookup chases at least three dependent pointers instead of reading one control group and one slot.</li>
-</ol>`
+        q: `<p>A reuse-distance study counts accesses per cache line in a <code>std::unordered_map&lt;uint64_t, uint64_t&gt;</code> and ends up with 3,000,000 distinct lines. In libstdc++ terms, how much heap does the map take, and how does that compare with an <code>absl::flat_hash_map</code> holding the same pairs?</p><p>Given:</p><ul><li>3,000,000 elements, each a 16 B key-value pair</li><li>libstdc++ node: an 8 B <code>next</code> pointer plus the 16 B pair, no cached hash for integer keys</li><li>glibc chunk for a request of n B: n + 8 B header, rounded up to a multiple of 16 B</li><li>Assume the bucket count equals the element count, 8 B per bucket</li><li>Flat map capacity: 2<sup>k</sup> − 1 slots for the smallest k with capacity × 7/8 ≥ the element count</li><li>Flat map storage: each 16 B pair in its slot plus 1 B of control data per slot, in one allocation (ignore its few extra control bytes)</li></ul>`,
+        a: `<ol class="steps"><li><strong>Node chunk.</strong> Each node is its own allocation, so each pays the header and the rounding.<div class="math chain"><span>\\(\\displaystyle c = 8\\ \\text{B} + 16\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 32\\ \\text{B} \\)</span></div>32 B is already a multiple of 16 B.</li><li><strong>unordered_map total.</strong> Nodes plus the bucket array.<div class="math chain"><span>\\(\\displaystyle N = 3{,}000{,}000\\ \\text{nodes} \\times \\frac{32\\ \\text{B}}{1\\ \\text{node}} \\)</span><span>\\(\\displaystyle = 96{,}000{,}000\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle K = 3{,}000{,}000\\ \\text{buckets} \\times \\frac{8\\ \\text{B}}{1\\ \\text{bucket}} \\)</span><span>\\(\\displaystyle = 24{,}000{,}000\\ \\text{B} \\)</span></div><div class="math chain"><span>\\(\\displaystyle M_u = 96{,}000{,}000\\ \\text{B} + 24{,}000{,}000\\ \\text{B} \\)</span><span>\\(\\displaystyle = 120{,}000{,}000\\ \\text{B} \\)</span></div>That is about 114.4 MiB in 3,000,001 separate allocations.</li><li><strong>Flat map capacity.</strong> Try k = 21 first.<div class="math chain"><span>\\(\\displaystyle (2^{21} - 1)\\ \\text{slots} \\times \\frac{7}{8} = 2{,}097{,}151\\ \\text{slots} \\times \\frac{7}{8} \\)</span><span>\\(\\displaystyle \\approx 1{,}835{,}007\\ \\text{slots} \\lt 3{,}000{,}000 \\)</span></div>That is too small, so try k = 22.<div class="math chain"><span>\\(\\displaystyle (2^{22} - 1)\\ \\text{slots} \\times \\frac{7}{8} = 4{,}194{,}303\\ \\text{slots} \\times \\frac{7}{8} \\)</span><span>\\(\\displaystyle \\approx 3{,}670{,}015\\ \\text{slots} \\ge 3{,}000{,}000 \\)</span></div>The capacity is 4,194,303 slots.</li><li><strong>Flat map total.</strong> One array of slots and control bytes.<div class="math chain"><span>\\(\\displaystyle M_f = 4{,}194{,}303\\ \\text{slots} \\times \\frac{16\\ \\text{B} + 1\\ \\text{B}}{1\\ \\text{slot}} \\)</span><span>\\(\\displaystyle = 71{,}303{,}151\\ \\text{B} \\)</span></div></li><li><strong>Compare.</strong> The node-based map needs more memory and many more allocations.<div class="math chain"><span>\\(\\displaystyle \\frac{M_u}{M_f} = \\frac{120{,}000{,}000\\ \\text{B}}{71{,}303{,}151\\ \\text{B}} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{1.68} \\)</span></div>The memory ratio understates the gap: each <code>unordered_map</code> lookup chases three dependent pointers (bucket slot, predecessor node, node) after a 64-bit <code>div</code>, while the flat map masks the hash and reads one control group and one slot.</li></ol>`
+      },
+      {
+        q: `<p>A market-data recorder appends every decoded message to a <code>std::vector&lt;Msg&gt;</code> without calling <code>reserve</code>. How many reallocations happen, how many bytes are moved in total, and what is the peak heap use during the last reallocation?</p><p>Given:</p><ul><li>sizeof(Msg) = 64 B (one cache line), trivially copyable</li><li>One trading day of messages on a busy feed: 10,000,000 messages</li><li>libstdc++ growth: the first push allocates capacity 1, and each later reallocation doubles the capacity</li><li>Ignore malloc headers (the blocks are this large, so they come from <code>mmap</code>)</li></ul>`,
+        a: `<ol class="steps"><li><strong>Final capacity.</strong> Capacities are powers of two, so the last one is the first power of two at or above 10,000,000. 2<sup>23</sup> = 8,388,608 is too small and 2<sup>24</sup> = 16,777,216 is enough.</li><li><strong>Number of reallocations.</strong> The vector reallocates when it is full at sizes 1, 2, 4, …, 2<sup>23</sup>, which is one reallocation per exponent from 0 to 23: <strong>24 reallocations</strong> after the first allocation.</li><li><strong>Elements moved.</strong> Each reallocation moves every element present.<div class="math chain"><span>\\(\\displaystyle E = \\sum_{j=0}^{23} 2^j\\ \\text{elements} \\)</span><span>\\(\\displaystyle = (2^{24} - 1)\\ \\text{elements} \\)</span><span>\\(\\displaystyle = 16{,}777{,}215\\ \\text{elements} \\)</span></div></li><li><strong>Bytes moved.</strong><div class="math chain"><span>\\(\\displaystyle B = 16{,}777{,}215\\ \\text{elements} \\times \\frac{64\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = \\mathbf{1{,}073{,}741{,}760}\\ \\textbf{B} \\)</span></div>That is about 1 GiB of copying, or 1.68 moves per message on top of writing it once.</li><li><strong>Peak during the last reallocation.</strong> The old block of 2<sup>23</sup> elements and the new block of 2<sup>24</sup> elements exist at the same time.<div class="math chain"><span>\\(\\displaystyle P = (2^{23} + 2^{24})\\ \\text{elements} \\times \\frac{64\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = 25{,}165{,}824\\ \\text{elements} \\times \\frac{64\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = \\mathbf{1{,}610{,}612{,}736}\\ \\textbf{B} \\)</span></div>That is 1.5 GiB to hold 640,000,000 B of messages.</li><li><strong>The fix.</strong> <code>reserve(10'000'000)</code> at startup makes one 640,000,000 B allocation and moves nothing, and keeps the hot path free of the 24 stalls, the last of which copies 512 MiB in the middle of the trading day.</li></ol>`
+      },
+      {
+        q: `<p>An order-ID filter holds the IDs of live orders in a <code>std::set&lt;uint32_t&gt;</code>. Estimate its heap footprint and compare it with a sorted <code>std::vector&lt;uint32_t&gt;</code> searched with <code>std::lower_bound</code>, and say which fits in cache.</p><p>Given:</p><ul><li>1,000,000 live order IDs</li><li>libstdc++ <code>set</code> node: 32 B red-black header plus the 4 B key, padded to 8 B alignment</li><li>glibc chunk for a request of n B: n + 8 B header, rounded up to a multiple of 16 B, minimum 32 B</li><li>CPU: Intel Core i9-12900K, 1.25 MiB L2 per P-core, 30 MiB shared L3</li><li>Assume the vector's capacity equals its size</li></ul>`,
+        a: `<ol class="steps"><li><strong>Node request.</strong> The header is 32 B and the key 4 B, padded to a multiple of 8 B.<div class="math chain"><span>\\(\\displaystyle n = 32\\ \\text{B} + 4\\ \\text{B} \\)</span><span>\\(\\displaystyle = 36\\ \\text{B} \\to 40\\ \\text{B} \\)</span></div></li><li><strong>Node chunk.</strong> Add the header and round up to 16 B.<div class="math chain"><span>\\(\\displaystyle c = 40\\ \\text{B} + 8\\ \\text{B} \\)</span><span>\\(\\displaystyle = 48\\ \\text{B} \\)</span></div></li><li><strong>Set footprint.</strong><div class="math chain"><span>\\(\\displaystyle M_s = 1{,}000{,}000\\ \\text{nodes} \\times \\frac{48\\ \\text{B}}{1\\ \\text{node}} \\)</span><span>\\(\\displaystyle = \\mathbf{48{,}000{,}000}\\ \\textbf{B} \\)</span></div></li><li><strong>Vector footprint.</strong><div class="math chain"><span>\\(\\displaystyle M_v = 1{,}000{,}000\\ \\text{IDs} \\times \\frac{4\\ \\text{B}}{1\\ \\text{ID}} \\)</span><span>\\(\\displaystyle = \\mathbf{4{,}000{,}000}\\ \\textbf{B} \\)</span></div>The set uses 12 times the memory to store the same 4 B keys, because each element carries three pointers, a color, padding and a malloc header.</li><li><strong>Cache fit.</strong> The 30 MiB L3 is 31,457,280 B. The set's 48,000,000 B doesn't fit, so the lower levels of each lookup's chain of about 20 dependent node loads go to DRAM. The vector's 4,000,000 B fits in L3 (not in the 1,310,720 B L2), and its binary search touches the same number of levels, but the first several probes hit lines shared by every search and stay in L1 and L2, and the loads are addresses computed from indices, which the core can speculate through. The vector wins on memory and on latency, as long as inserts are rare enough that shifting elements on insert is affordable.</li></ol>`
       }
     ],
     interview: [
       {
         q: `<p>A model keeps its statistics in <code>std::unordered_map&lt;std::string, uint64_t&gt; stats</code> and bumps a counter with <code>stats["core3.l2.prefetch.late"]++;</code> about 4 times per simulated instruction. Profiling shows the run spending a large share of its time in <code>malloc</code>, <code>free</code>, the string hash and <code>memcmp</code>. Built with Clang and libc++ instead of GCC and libstdc++, the same run is noticeably faster. libstdc++ stores up to 15 chars inside a <code>std::string</code> and libc++ up to 22. Explain both observations, and fix the code.</p>`,
-        a: `<ul>
-<li><strong>Each bump builds a temporary <code>std::string</code></strong> from the literal, because <code>operator[]</code> takes a key. The name is 22 chars long. That's more than 15, so with libstdc++ every bump does a <code>malloc</code> and a <code>free</code>.</li>
-<li><strong>Then the lookup itself:</strong> hash all 22 B, take the hash modulo a prime bucket count (a 64-bit division), load the bucket pointer, follow the node chain, and <code>memcmp</code> the stored key against the 22 chars. All of that runs 4 times per instruction for what should be one increment.</li>
-<li><strong>Why libc++ is faster:</strong> 22 chars fit exactly in libc++'s short-string buffer, so the temporary needs no heap allocation. The hash, division and pointer chases remain, which is why it is faster but still slow.</li>
-<li><strong>Fix:</strong> look each counter up once at setup and keep a reference: <code>uint64_t&amp; late = stats["core3.l2.prefetch.late"];</code>. References to <code>unordered_map</code> elements stay valid across rehashes, because the nodes never move. The hot path becomes <code>++late</code>, one add. Better still, give each counter an integer ID into a <code>std::vector&lt;uint64_t&gt;</code> and keep the names only for printing.</li>
-</ul>`
+        a: `<p><strong>Why it allocates.</strong> <code>operator[]</code> takes a <code>std::string</code> key, so each bump first builds a temporary string from the literal. The name "core3.l2.prefetch.late" is 22 chars. That is more than libstdc++'s 15-char local buffer, so the temporary's constructor calls <code>malloc</code> for 23 B and its destructor calls <code>free</code>, 4 times per simulated instruction.</p>
+<p><strong>Why the lookup itself is slow.</strong> After building the key, the map hashes all 22 B (<code>std::hash&lt;std::string&gt;</code> is marked slow, which is also why the nodes cache their hash), divides the hash by a prime bucket count with a 64-bit <code>div</code>, loads the bucket slot, follows the predecessor's next pointer to the node, compares the cached hash and then <code>memcmp</code>s the 22 chars. That is a chain of dependent loads and a long-latency division for what should be one add.</p>
+<p><strong>Why libc++ is faster.</strong> libc++'s short-string buffer holds exactly 22 chars, so the temporary needs no heap allocation, and the <code>malloc</code>/<code>free</code> pair disappears. The hash, division and pointer chasing remain, which is why it is faster but still slow.</p>
+<p><strong>Fix.</strong> Look each counter up once at setup and keep a reference: <code>uint64_t&amp; late = stats["core3.l2.prefetch.late"];</code>. References to <code>unordered_map</code> elements stay valid across rehashes, because a rehash only rebuilds the bucket array and the nodes never move. The hot path becomes <code>++late</code>, one add to memory that stays in L1. Better still, give each counter an integer ID into a <code>std::vector&lt;uint64_t&gt;</code> and keep the names only for printing, so the counters are packed into a few cache lines.</p>`
+      },
+      {
+        q: `<p>This order manager crashes intermittently, and only under heavy load. Find the bug, explain from the memory layout why it is intermittent, and give two fixes with their costs.</p><pre><code>struct Order { uint64_t id; int64_t px; int32_t qty; };
+std::vector&lt;Order&gt; orders;
+std::unordered_map&lt;uint64_t, Order*&gt; by_id;
+
+void add(const Order&amp; o) {
+    orders.push_back(o);
+    by_id[o.id] = &amp;orders.back();
+}</code></pre><p>Given:</p><ul><li>GCC 15 with libstdc++, <code>orders</code> is never reserved</li><li>Under normal load the book holds a few hundred orders, under heavy load tens of thousands</li></ul>`,
+        a: `<p><strong>The bug.</strong> <code>by_id</code> stores raw pointers into the vector's heap block. When <code>push_back</code> finds the vector full, it allocates a block of twice the capacity, moves every <code>Order</code> into it, and frees the old block. Every pointer already in <code>by_id</code> still holds an address in the freed block, so a later lookup reads or writes freed memory.</p>
+<p><strong>Why it is intermittent.</strong> Reallocation happens only when the size crosses a power of two, so between crossings the pointers are correct. After a crossing, the freed block still holds the old bytes until malloc reuses it, so reads through stale pointers often return plausible old values (an order that looks unfilled) instead of crashing. Under light load the size rarely crosses a new power of two after startup. Under heavy load it crosses 16,384, 32,768 and so on during trading, and the freed blocks get reused by other allocations, at which point a write through a stale pointer corrupts someone else's data or malloc's own metadata, and the crash appears far from the cause.</p>
+<p><strong>Fix 1: store indices.</strong> Make the map <code>unordered_map&lt;uint64_t, uint32_t&gt;</code> holding the position in <code>orders</code>. An index is relative to <code>_M_start</code>, so it survives reallocation. The cost is one extra add per access (<code>orders[i]</code> is a load of <code>_M_start</code> plus an indexed load), and erasing from the middle needs a swap-with-last plus an index update.</p>
+<p><strong>Fix 2: make elements stable.</strong> <code>reserve</code> the worst-case count at startup (wasting memory if the bound is generous, and still broken if it's ever exceeded), or keep the orders in a <code>std::deque</code>, whose push_back never moves elements, so references stay valid (two dependent loads per indexed access, and 512 B chunks), or in a pool allocator with a free list. Running the tests under <code>-fsanitize=address</code> would have reported the first stale access as a heap-use-after-free pointing at <code>_M_realloc_append</code>.</p>`
+      },
+      {
+        q: `<p>Estimate the latency of one <code>find</code> on a large, cold <code>std::unordered_map&lt;uint64_t, Order*&gt;</code>, explaining each memory access it makes. Then estimate it for an open-addressing table with power-of-two capacity.</p><p>Given:</p><ul><li>2,000,000 entries, far larger than the last-level cache, keys spread randomly over the table</li><li>CPU: Skylake-SP server core at 3.0 GHz</li><li><code>DIV r64</code> latency: 40 cycles for these operands</li><li>Each load to a cache line not touched recently misses to DRAM at 90 ns</li><li>The map handle is in L1, the key is in the bucket's first node, and each node's fields share one cache line</li><li>Open-addressing table: hash, mask, one load of a 16 B control group, one load of the slot, both cold and on different lines, and the two loads can't overlap (the slot index comes from the control group)</li></ul>`,
+        a: `<ol class="steps"><li><strong>Bucket index.</strong> libstdc++ uses a prime bucket count, so the bucket is <code>hash % count</code>, and <code>std::hash&lt;uint64_t&gt;</code> is the identity, so the first step is a 64-bit <code>div</code>.<div class="math chain"><span>\\(\\displaystyle t_{div} = 40\\ \\text{cycles} \\times \\frac{1\\ \\text{ns}}{3.0\\ \\text{cycles}} \\)</span><span>\\(\\displaystyle = 13.33\\ \\text{ns} \\)</span></div></li><li><strong>Dependent misses.</strong> The bucket slot (an address computed from the remainder) is miss 1. It holds a pointer to the node <em>before</em> the bucket's first node, so reading that node's next pointer is miss 2. Reading the first node's key is miss 3, and the value is on the same line. Each address comes from the previous load, so they serialize.<div class="math chain"><span>\\(\\displaystyle t_{mem} = 3\\ \\text{misses} \\times \\frac{90\\ \\text{ns}}{1\\ \\text{miss}} \\)</span><span>\\(\\displaystyle = 270\\ \\text{ns} \\)</span></div></li><li><strong>Total for unordered_map.</strong><div class="math chain"><span>\\(\\displaystyle t_u = 13.33\\ \\text{ns} + 270\\ \\text{ns} \\)</span><span>\\(\\displaystyle \\approx \\mathbf{283}\\ \\textbf{ns} \\)</span></div></li><li><strong>Open addressing.</strong> The mask is one cycle, then two dependent misses.<div class="math chain"><span>\\(\\displaystyle t_f = 2\\ \\text{misses} \\times \\frac{90\\ \\text{ns}}{1\\ \\text{miss}} \\)</span><span>\\(\\displaystyle = \\mathbf{180}\\ \\textbf{ns} \\)</span></div></li><li><strong>What it means.</strong> The flat table saves one DRAM miss and the division, about 103 ns per cold lookup. If the bucket's first node isn't the match, <code>unordered_map</code> adds another miss and another <code>div</code> per chain step (it has no cached hash for integers, so it recomputes each node's bucket to detect the chain's end). In a latency-critical path, the larger win is making the table small enough to stay in cache, for example by mapping order IDs to dense indices.</li></ol>`
+      },
+      {
+        q: `<p>A colleague replaces <code>std::priority_queue&lt;Event, std::vector&lt;Event&gt;, Cmp&gt;</code> with <code>std::set&lt;Event, Cmp&gt;</code> in a discrete-event simulator "because both are O(log n)". Event throughput drops by several times. Explain the difference from the memory layout, for push and pop.</p><p>Given:</p><ul><li>sizeof(Event) = 16 B (an 8 B cycle and an 8 B payload pointer), <code>Cmp</code> orders by cycle</li><li>About 4,000 pending events at any time</li><li>CPU: AMD Zen 4, 32 KiB L1D, 1 MiB L2 per core</li><li>Each event is pushed once and popped once</li></ul>`,
+        a: `<p><strong>Memory.</strong> The heap stores 4,000 events × 16 B = 64,000 B contiguously in the vector, with no per-element overhead. The set allocates one node per event: a 32 B red-black header plus 16 B, a 48 B request in a 64 B malloc chunk, so 4,000 × 64 B = 256,000 B spread across the heap. Both fit in the 1 MiB L2, but only the heap's top levels are dense enough to live in the 32 KiB L1.</p>
+<p><strong>Push.</strong> A heap push writes at the end of the vector and sifts up. New events in a simulator are usually later than most pending ones, so the sift typically stops after one or two compares, touching the last cache line and a parent nearby. A set insert always walks from the root to a leaf, about log<sub>2</sub>(4,000) ≈ 12 levels, each a dependent load of a node at an unrelated address, then calls <code>malloc</code> for the node and rebalances, writing parent, child and color fields in several nodes.</p>
+<p><strong>Pop.</strong> A heap pop moves the last element to v[0] and sifts down about 12 levels, but the level-i nodes are at indices 2<sup>i</sup> − 1 to 2<sup>i+1</sup> − 2, so the top levels share a handful of cache lines that every pop reuses, and the child addresses are computed (2i + 1) rather than loaded, so the core can issue them early. A set pop of <code>begin()</code> is O(1) to find (the header caches the leftmost node), but erasing it rebalances and calls <code>free</code>, and the next <code>begin()</code> is reached through parent pointers to another scattered node.</p>
+<p><strong>Conclusion.</strong> Both are O(log n) in compares, but the set pays an allocation and a free per event and a chain of dependent cache misses per insert, while the heap does arithmetic on a dense array. The set is the right choice only when you need what a heap can't do, such as cancelling an arbitrary event or iterating in order.</p>`
       }
     ]
   }
