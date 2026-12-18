@@ -10,6 +10,11 @@ function section(region, notes) {
   REGIONS.push(region);
   for (const n of notes) NOTES.push(Object.assign({ region: region.id }, n));
 }
+/* Adds pages to a region that an earlier file created with section(), for
+   regions split into one file per page (cpph). Load order is page order. */
+function addPages(regionId, notes) {
+  for (const n of notes) NOTES.push(Object.assign({ region: regionId }, n));
+}
 
 /* Home-page tabs, in display order. Every region sits in exactly one tab,
    and the first tab is the default home page. */
