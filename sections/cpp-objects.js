@@ -8,7 +8,7 @@ addPages("cpph", [
   id: "cpp-objects",
   region: "cpph",
   title: "Objects and Calls",
-  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
+  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
   body: `
 <p>This page follows a C++ object through a call: how a member function finds its object, what name the linker sees, how references and return values travel through registers and memory, where the compiler plants constructor and destructor calls, and what a move actually does to the bytes. The next page, <a href="#/cpp-lifetime">Object Lifetime and RAII</a>, builds on it to explain why classes that own memory need the special member functions.</p>
 
@@ -41,6 +41,7 @@ _ZN7Counter5countEv:                  <span class="cm">// Counter::count(): no t
 
 <h3 id="sec-bytes">What a Class Costs in Bytes</h3>
 <p>Because member functions are separate functions and static members are globals, neither takes space in the object. <code>sizeof(Counter)</code> above is 8 B, exactly its one <code>uint64_t</code>, laid out by the same alignment rules as a C struct. The only features that add hidden bytes to an object are virtual functions and virtual bases, which add a vptr (on <a href="#/cpp-dispatch/vtable">Dispatch and Generics</a>). A class without them whose data members all have the same access level is <em>standard-layout</em>, which means its layout is the C layout, and you can pass a pointer to it to C code or <code>memcpy</code> it into a network buffer if it is also trivially copyable.</p>
+<p>The C rules also decide the padding. Each member sits at an offset that is a multiple of its own alignment, the class takes the largest member alignment, and <code>sizeof</code> is rounded up to a multiple of that so every element of an array stays aligned. So member order changes the size: <code>struct { char a; int b; char c; }</code> is 12 B (3 B of padding after <code>a</code> and 3 B at the end), while <code>struct { int b; char a; char c; }</code> is 8 B. A class of only 4 B members has 4 B alignment and no padding. <code>alignas(64)</code> raises a type's alignment to a cache line, which keeps objects written by different cores off a shared line (<a href="#/cpp-cost/false-sharing">False Sharing</a>).</p>
 <p>An empty class still has <code>sizeof</code> 1 B. The reason is identity: two distinct objects must have distinct addresses, and an array of a 0 B type would put every element at the same address, so pointer arithmetic and <code>==</code> on addresses would stop working. The cost shows up when an empty type is a member: <code>struct { Empty e; uint64_t x; }</code> is 16 B, because the 1 B member is padded to the 8 B alignment of <code>x</code>. Containers often hold empty members (a stateless allocator, comparator or deleter), so C++20 added <code>[[no_unique_address]]</code>, which lets such a member overlap other members: the same struct with the attribute on <code>e</code> is 8 B. Before C++20, libraries got the same effect by inheriting from the empty type (the empty base optimization). libstdc++ 15 now uses the attribute itself, which GCC accepts in every language mode as <code>[[__no_unique_address__]]</code>: <code>std::unique_ptr&lt;T&gt;</code> holds a <code>std::tuple&lt;T*, std::default_delete&lt;T&gt;&gt;</code>, and the tuple stores an empty, non-final element as a <code>[[__no_unique_address__]]</code> member, so the <code>unique_ptr</code> stays one pointer (on <a href="#/cpp-smart/unique">Smart Pointers</a>). The inheritance version is kept only as a fallback for compilers without the attribute.</p>
 
 <h3 id="sec-mangle">Names: Mangling and Overloading</h3>
@@ -94,6 +95,61 @@ _Z10caller_valm:
     jmp  _Z7add_valmm                    <span class="cm"># x stays in rdi, tail call</span></code></pre>
 <p>The <code>const uint64_t&amp;</code> parameter also had to bind to the literal <code>5</code>, which shows how a const reference binds to a temporary: the compiler creates the temporary in the caller's frame and passes its address. A further cost is aliasing: through a reference the compiler must assume any store might change the referred-to value, so it reloads it after each store it can't rule out. The guideline that follows is to pass types up to about 16 B that are trivially copyable by value, and larger or owning types by <code>const&amp;</code>.</p>
 
+<h3 id="sec-ctor">A Constructor Fills In Reserved Storage</h3>
+<p>In C, initializing a struct is whatever code each caller remembers to write. A constructor moves that code into the type: a member function named after the class, with no return type, that the compiler calls itself wherever an object is created, so no object of the type exists uninitialized. Like every member function it gets <code>this</code> in <code>rdi</code>, and the explicit arguments shift to <code>rsi</code>, <code>rdx</code> and onward. <code>this</code> points at storage the caller already reserved. That is why there is no return value: the constructor doesn't produce the object, it fills in bytes that are already there. Compiled, it is the function a C programmer writes by hand, <code>Quote_ctor(struct Quote* this, ...)</code>, and at <code>-O0</code> GCC emits identical instructions for the two (in the example below).</p>
+<p><code>class</code> and <code>struct</code> differ only in default access: members and bases are private in a <code>class</code> and public in a <code>struct</code> until a label says otherwise. <code>public</code>, <code>private</code> and <code>protected</code> are checked at compile time and generate no instructions.</p>
+<p>Constructors overload on parameter types, so they are mangled like any overload, with <code>C</code> (constructor) or <code>D</code> (destructor) in place of a name: <code>_ZN5QuoteC2Ell</code> is <code>Quote::Quote(long, long)</code>, and <code>_ZN5QuoteD2Ev</code> would be <code>~Quote()</code>. The ABI defines a complete-object constructor (C1) and a base-object constructor (C2). They differ only when the class has virtual bases, which only the complete-object version builds (<a href="#/cpp-dispatch/vbase">Virtual Inheritance</a>). Otherwise GCC emits C2 once and defines C1 as an alias of it (<code>.set _ZN5QuoteC1Ell,_ZN5QuoteC2Ell</code>). A declaration calls C1, and a derived class's constructor calls its base's C2.</p>
+<p>Reading <code>-O0</code> output needs one more fact. GCC spills each register argument into the callee's own frame, <code>this</code> to <code>rbp-8</code>, then the next arguments to <code>rbp-16</code> and <code>rbp-24</code>, and reloads them for every use, so every variable has an address for the debugger. That is GCC's choice, not the ABI's. Integer arguments past the sixth arrive on the stack instead, at <code>16[rbp]</code> and up, above the saved <code>rbp</code> and the return address. At <code>-O2</code> the constructor inlines away: <code>use_quote()</code> folds to <code>mov eax, 25</code>, and if the object escapes to an opaque function, construction is a single 16 B store of a constant pair. A trivial constructor costs exactly what initializing a C struct costs.</p>
+<p>The compiler also plants a cleanup path. When a constructed local is alive across a call that may throw, it emits a landing pad that calls the destructor and resumes unwinding. The pad sits out of line and is reached only through the unwind tables, so the normal path pays nothing for it (<a href="#/cpp-lifetime/unwind">Destructors on Every Exit Path</a>).</p>
+<details class="ex"><summary>Example: Quote in C++ and in C at -O0</summary>
+<pre><code>class Quote {
+public:
+    Quote(int64_t bid, int64_t ask) : bid_(bid), ask_(ask) {}
+    int64_t spread() const { return ask_ - bid_; }
+private:
+    int64_t bid_;
+    int64_t ask_;
+};
+int64_t use_quote() { Quote q(100250, 100275); return q.spread(); }
+
+<span class="cm">// what it means, written in C</span>
+struct Quote { int64_t bid_, ask_; };
+void Quote_ctor(struct Quote* this_, int64_t bid, int64_t ask) { this_-&gt;bid_ = bid; this_-&gt;ask_ = ask; }
+int64_t use_quote(void) { struct Quote q; Quote_ctor(&amp;q, 100250, 100275); return Quote_spread(&amp;q); }</code></pre>
+<pre><code><span class="cm">// GCC 15 -O0, Intel syntax, endbr64 trimmed. The C version differs only in symbol names.</span>
+_Z9use_quotev:
+    push  rbp
+    mov   rbp, rsp
+    sub   rsp, 32                     <span class="cm">// q at rbp-32 (16 B), canary at rbp-8</span>
+    ...                               <span class="cm">// canary store</span>
+    lea   rax, -32[rbp]               <span class="cm">// rax = &amp;q, an address computed, no memory access</span>
+    mov   edx, 100275                 <span class="cm">// ask</span>
+    mov   esi, 100250                 <span class="cm">// bid</span>
+    mov   rdi, rax                    <span class="cm">// this = &amp;q</span>
+    call  _ZN5QuoteC1Ell              <span class="cm">// Quote::Quote(long, long), lifetime of q begins</span>
+    ...
+_ZN5QuoteC2Ell:
+    push  rbp
+    mov   rbp, rsp
+    mov   QWORD PTR -8[rbp], rdi      <span class="cm">// spill this</span>
+    mov   QWORD PTR -16[rbp], rsi     <span class="cm">// spill bid</span>
+    mov   QWORD PTR -24[rbp], rdx     <span class="cm">// spill ask</span>
+    mov   rax, QWORD PTR -8[rbp]
+    mov   rdx, QWORD PTR -16[rbp]
+    mov   QWORD PTR [rax], rdx        <span class="cm">// this-&gt;bid_ at offset 0</span>
+    mov   rax, QWORD PTR -8[rbp]
+    mov   rdx, QWORD PTR -24[rbp]
+    mov   QWORD PTR 8[rax], rdx       <span class="cm">// this-&gt;ask_ at offset 8</span>
+    pop   rbp
+    ret
+
+<span class="cm">// -O2, with q passed to an opaque consume(const Quote&amp;)</span>
+    movdqa  xmm0, XMMWORD PTR .LC0[rip]   <span class="cm">// the constant pair {100250, 100275}</span>
+    mov     rdi, rsp
+    movaps  XMMWORD PTR [rsp], xmm0       <span class="cm">// the whole constructor: one 16 B store</span>
+    call    _Z7consumeRK5Quote@PLT</code></pre>
+</details>
+
 <h3 id="sec-life">Where Constructors and Destructors Run</h3>
 <p>C resource bugs come from paths: a function that allocates must free on every return, and one forgotten early return leaks. C++ fixes this at compile time. A constructor is a function the compiler calls at the point an object's lifetime begins, with the object's address as <code>this</code>, and a destructor is a function it calls on every path that ends the lifetime. Nothing is decided at run time:</p>
 <pre><code>void step() {
@@ -102,6 +158,56 @@ _Z10caller_valm:
     tick(l1);                <span class="cm">// if tick throws, a landing pad calls ~Cache(&amp;l1)</span>
 }                            <span class="cm">// Cache::~Cache(&amp;l1)</span></code></pre>
 <p>The storage and the lifetime are separate things. The stack slot for <code>l1</code> is reserved for the whole frame by the function's <code>sub rsp</code>, but the object exists only from the end of its constructor to the start of its destructor. A type whose constructor and destructor are trivial, such as a struct of scalars with none written by the user, gets no calls at all, exactly as in C. <code>std::is_trivially_destructible_v&lt;T&gt;</code> tells you which case a type is in. How the exception path finds its destructor calls is shown in assembly on <a href="#/cpp-lifetime/unwind">Object Lifetime and RAII</a>.</p>
+<p>Reserving every local in one prologue <code>sub</code> is a compiler convention, not a rule of the language. One adjustment gives each local a fixed offset from <code>rbp</code> (or <code>rsp</code>) and keeps the stack 16 B aligned at every call. Variable-length arrays and <code>alloca</code> are the exception, since their size is known only at run time.</p>
+<details class="ex"><summary>Example: storage at function entry, lifetime at the declaration</summary>
+<pre><code>struct Tracer { Tracer() { std::puts("Tracer()"); } ~Tracer() { std::puts("~Tracer()"); } };
+int main() {
+    std::puts("main: entered");
+    { std::puts("before declaration"); Tracer t; std::puts("after declaration"); }
+    std::puts("after closing brace");
+}
+
+<span class="cm">// output</span>
+main: entered
+before declaration
+Tracer()
+after declaration
+~Tracer()
+after closing brace</code></pre>
+<pre><code><span class="cm">// GCC 15 -O0, Intel syntax, endbr64 trimmed</span>
+main:
+    push  rbp
+    mov   rbp, rsp
+    push  rbx                         <span class="cm">// saved rbx at rbp-8, the landing pad uses rbx</span>
+    sub   rsp, 24                     <span class="cm">// storage for t reserved here, before any output</span>
+    mov   rax, QWORD PTR fs:40
+    mov   QWORD PTR -24[rbp], rax     <span class="cm">// 8 B canary at rbp-24 to rbp-17</span>
+    ...                               <span class="cm">// puts "main: entered", puts "before declaration"</span>
+    lea   rax, -25[rbp]               <span class="cm">// rax = &amp;t = rbp-25, the 1 B slot below the canary</span>
+    mov   rdi, rax                    <span class="cm">// this = &amp;t</span>
+    call  _ZN6TracerC1Ev              <span class="cm">// Tracer::Tracer(), lifetime begins</span>
+    ...                               <span class="cm">// puts "after declaration"</span>
+    lea   rax, -25[rbp]
+    mov   rdi, rax
+    call  _ZN6TracerD1Ev              <span class="cm">// Tracer::~Tracer(), lifetime ends at the closing brace</span>
+    ...                               <span class="cm">// puts "after closing brace", canary check</span>
+    mov   rbx, QWORD PTR -8[rbp]
+    leave                             <span class="cm">// storage released</span>
+    ret
+.L8:                                  <span class="cm">// landing pad, if the middle puts throws</span>
+    mov   rbx, rax                    <span class="cm">// keep the exception object</span>
+    lea   rax, -25[rbp]
+    mov   rdi, rax
+    call  _ZN6TracerD1Ev
+    ...
+    call  _Unwind_Resume@PLT</code></pre>
+</details>
+<p><code>malloc</code> is storage with no lifetime started. For a plain struct of scalars that is enough: since C++20 (P0593R6), <code>malloc</code> implicitly creates objects of implicit-lifetime types in the block it returns, which made the usual C idiom well defined. A class with a non-trivial constructor that isn't an aggregate gets no such object. <code>(Book*)malloc(sizeof(Book))</code> for a class whose private member is a <code>std::vector&lt;int&gt;</code> points at 24 B of whatever the heap held, and no vector exists there. Calling <code>push_back</code> on it is undefined behavior even if the bytes happen to be zero, because the compiler may assume a live vector's invariants. Start the lifetime with placement new and end it explicitly, in reverse (<a href="#/cpp-heap/placement">Placement new</a>):</p>
+<pre><code>void* mem = std::malloc(sizeof(Book));
+Book* p = new (mem) Book;     <span class="cm">// constructor on existing storage, lifetime begins</span>
+p-&gt;add(7);
+p-&gt;~Book();                   <span class="cm">// lifetime ends</span>
+std::free(mem);               <span class="cm">// storage released (never delete p: that frees through operator delete)</span></code></pre>
 <p><strong>Temporaries</strong> are unnamed objects the compiler creates to hold an intermediate value, such as the string returned by <code>name()</code> in <code>name().size()</code>. They live until the end of the full expression that created them, which in practice means the semicolon, because the compiler has to destroy them somewhere and the end of the statement is the last point where every use is known to be finished. This program shows the order:</p>
 <pre><code>struct Tag {
     const char* n;
@@ -153,8 +259,108 @@ struct Core : Stats, Logger {
   destroy member rob
   destroy Logger base
   destroy Stats base</code></pre>
+<p>The base and member steps are code the compiler writes into your constructor ahead of its body, and into your destructor after its body. They are there even for <code>Core() {}</code>, because the braces supply only the body. The reverse order matters as soon as one member uses another. A feed handler whose order book keeps a pointer to its sequence tracker, and logs the last sequence number in its destructor, is correct only because the tracker is declared first and therefore destroyed after the book. It is the same LIFO discipline as C's chain of <code>goto</code> cleanup labels, written once by the compiler. With single inheritance (<code>class D : public B</code>) the base subobject sits at offset 0, so converting a <code>D*</code> to a <code>B*</code> is free: the address doesn't change (multiple inheritance needs an adjustment, on <a href="#/cpp-dispatch/multiple">Dispatch and Generics</a>). A <code>protected</code> member is reachable from derived classes but not from outside code.</p>
+<details class="ex"><summary>Example: a feed handler's construction and destruction in assembly</summary>
+<pre><code>struct FeedHandler { uint64_t msgs = 0; FeedHandler() {...} ~FeedHandler() {...} };     <span class="cm">// each prints its name</span>
+struct SeqTracker  { uint64_t next = 0; SeqTracker() {...}  ~SeqTracker() {...} };
+struct OrderBook {
+    const SeqTracker* seq;
+    explicit OrderBook(const SeqTracker&amp; s) : seq(&amp;s) {...}
+    ~OrderBook() { std::printf("~OrderBook() last seq %lu\\n", seq-&gt;next); }      <span class="cm">// reads seq_</span>
+};
+class ItchFeed : public FeedHandler {
+public:
+    ItchFeed() : book_(seq_) { std::puts("ItchFeed() body"); }
+    ~ItchFeed() { std::puts("~ItchFeed() body"); }
+private:
+    SeqTracker seq_;     <span class="cm">// offset 8, after the 8 B base</span>
+    OrderBook  book_;    <span class="cm">// offset 16</span>
+};
+
+<span class="cm">// output of { ItchFeed f; }</span>
+FeedHandler()
+SeqTracker()
+OrderBook()
+ItchFeed() body
+~ItchFeed() body
+~OrderBook() last seq 0
+~SeqTracker()
+~FeedHandler()</code></pre>
+<pre><code><span class="cm">// GCC 15 -O0, trimmed to the calls. this is spilled to rbp-24 and reloaded each time.</span>
+_ZN8ItchFeedC2Ev:
+    call  _ZN11FeedHandlerC2Ev                 <span class="cm">// base, this+0, base-object variant C2</span>
+    add   rax, 8
+    call  _ZN10SeqTrackerC1Ev                  <span class="cm">// seq_, this+8, complete-object variant C1</span>
+    add   rax, 16                              <span class="cm">// rdi = this+16</span>
+    add   rdx, 8                               <span class="cm">// rsi = this+8, the argument &amp;seq_</span>
+    call  _ZN9OrderBookC1ERK10SeqTracker       <span class="cm">// book_, this+16</span>
+    call  puts@PLT                             <span class="cm">// the body</span>
+    ...
+.L13: call _ZN9OrderBookD1Ev                  <span class="cm">// landing pads: if the body throws, start here</span>
+.L12: call _ZN10SeqTrackerD1Ev                <span class="cm">// if book_'s constructor throws, start here</span>
+.L11: call _ZN11FeedHandlerD2Ev               <span class="cm">// if seq_'s constructor throws, start here</span>
+      call _Unwind_Resume@PLT
+
+_ZN8ItchFeedD2Ev:
+    call  puts@PLT                             <span class="cm">// the body first</span>
+    add   rax, 16
+    call  _ZN9OrderBookD1Ev                    <span class="cm">// this+16</span>
+    add   rax, 8
+    call  _ZN10SeqTrackerD1Ev                  <span class="cm">// this+8</span>
+    call  _ZN11FeedHandlerD2Ev                 <span class="cm">// this+0, last</span></code></pre>
+<p>The landing pads fall through into each other, so a throw from any step destroys exactly the parts already built, in reverse. The end of this section explains why.</p>
+</details>
 <p>The order is the declaration order even if a constructor's member initializer list names the members in a different order. The reason is that a class can have many constructors but only one destructor, and the destructor must undo construction in exactly the reverse order whichever constructor ran. If each constructor could choose its own order, the destructor would need to know which one built the object. GCC warns with <code>-Wreorder</code> (in <code>-Wall</code>) when the initializer list is written out of order, since the list reads as if it ran in that order when it doesn't.</p>
 <p>The same bookkeeping handles a constructor that throws. If <code>lsq</code>'s constructor throws, the object never existed, so <code>~Core</code>'s body does not run. The compiler instead destroys exactly the parts already built, <code>rob</code>, then the <code>Logger</code> and <code>Stats</code> bases, in reverse order. This is why a class that acquires two resources in its constructor body leaks the first if the second throws, and why each resource should be its own member with its own destructor, which <a href="#/cpp-lifetime/unwind">Object Lifetime and RAII</a> develops.</p>
+
+<h3 id="sec-init">Initializer Lists Versus Assignment in the Body</h3>
+<p>Every member is already constructed when the first statement of a constructor body runs, so the body can only change members, never create them. The member initializer list, <code>Ctor(args) : m1_(x), m2_(y) { body }</code>, is the one place that chooses which constructor builds each member. A member not in the list gets its default member initializer (<code>uint64_t next = 0;</code>) if it has one, and is default-constructed otherwise. Writing <code>t_ = 9001;</code> in the body is therefore two operations: a default construction, then <code>operator=</code>.</p>
+<p><code>operator=</code> is the function behind <code>=</code> on an object that already exists. <code>a = b</code> compiles to <code>a.operator=(b)</code>, which returns <code>*this</code> as a <code>T&amp;</code> so that assignments chain (how copy assignment is written safely is on <a href="#/cpp-lifetime/assign">Object Lifetime and RAII</a>). Members that can't be assigned, such as references, <code>const</code> members and types with no default constructor, must be initialized in the list.</p>
+<p>What the extra step costs depends on the member's default constructor:</p>
+<ul>
+<li>An <code>int</code>, <code>size_t</code> or pointer costs nothing, because default-initializing a scalar generates no code, so the list and the body compile the same.</li>
+<li>A <code>std::vector</code> costs zeroing its three pointers (a 16 B and an 8 B store at <code>-O2</code>), because its default constructor never allocates.</li>
+<li>A buffer whose default constructor calls <code>new char[4096]</code> (the C++ array form of <code>malloc</code>, which must be paired with <code>delete[]</code>, on <a href="#/cpp-heap/arraynew">Heap Allocation</a>) costs an allocation and a free of a block that is never used.</li>
+</ul>
+<p>The last case is why the habit is to initialize every member in the list, in declaration order. The wasted allocation is invisible in an average and shows up in the latency tail, since a <code>malloc</code> call's cost depends on the heap's state (<a href="#/cpp-heap/hotpath">Keeping malloc off the Hot Path</a>).</p>
+<details class="ex"><summary>Example: tracing the list and the body</summary>
+<pre><code>struct Tracer {
+    int v;
+    Tracer() : v(0) { std::puts("  Tracer()"); }
+    Tracer(int x) : v(x) { std::printf("  Tracer(int %d)\\n", x); }
+    Tracer&amp; operator=(int x) { std::printf("  operator=(int %d)\\n", x); v = x; return *this; }
+};
+struct ListInit { Tracer t; ListInit() : t(9001) {} };
+struct BodyInit { Tracer t; BodyInit() { t = 9001; } };
+
+<span class="cm">// output of ListInit a; BodyInit b;</span>
+list:
+  Tracer(int 9001)
+body:
+  Tracer()
+  operator=(int 9001)</code></pre>
+<pre><code>struct Buffer {
+    char* data; std::size_t cap;
+    Buffer() : data(new char[4096]), cap(4096) {}
+    explicit Buffer(std::size_t n) : data(new char[n]), cap(n) {}
+    Buffer&amp; operator=(std::size_t n) {     <span class="cm">// allocate first, so a throwing new leaves *this intact</span>
+        char* d = new char[n]; delete[] data; data = d; cap = n; return *this;
+    }
+    ~Buffer() { delete[] data; }
+};
+struct ListInit { Buffer b; ListInit() : b(65536) {} };
+struct BodyInit { Buffer b; BodyInit() { b = 65536; } };
+
+<span class="cm">// -O2 output, with operator new[] and delete[] replaced by printing versions</span>
+list:
+  new char[65536]
+  delete[]          <span class="cm">// ~Buffer at the end of the scope</span>
+body:
+  new char[4096]    <span class="cm">// default constructor, block never used</span>
+  new char[65536]   <span class="cm">// operator=</span>
+  delete[]          <span class="cm">// operator= frees the 4096 B block</span>
+  delete[]          <span class="cm">// ~Buffer at the end of the scope</span></code></pre>
+</details>
 
 <h3 id="sec-rvo">Returning Objects: Return Slots and Elision</h3>
 <p>Returning a struct needs somewhere to put it. The System V x86-64 ABI, which the Itanium C++ ABI builds on, has two answers. An object of up to 16 B that is trivial for the purposes of calls (no user-provided copy constructor, move constructor or destructor) comes back in registers, <code>rax</code> and <code>rdx</code> (or <code>xmm0</code> and <code>xmm1</code> for floating-point members), which is free. A user-written copy assignment doesn't matter here, because returning never assigns. Anything larger, and any type that is "non-trivial for the purposes of calls" (it has a non-trivial copy constructor, move constructor or destructor), is returned in memory: the caller reserves space in its own frame and passes the address as a hidden first argument in <code>rdi</code>, the callee constructs the result at that address and returns the same address in <code>rax</code>. The visible arguments shift over by one register.</p>
@@ -242,7 +448,7 @@ move_into(...):                           <span class="cm"># rdi = dst, rsi = sr
 <p>Eight instructions, no call to <code>operator new</code>, no loop. The copy constructor of the same vector calls <code>operator new</code> for <code>size() × 8 B</code> and then <code>memcpy</code>. Zeroing the source is not optional: the source's destructor will still run, and if it still pointed at the buffer it would free memory the destination now owns. A runtime check after <code>auto b = std::move(a)</code> on a 1000-element vector prints <code>b.data()</code> equal to the old buffer and <code>a.data() = nullptr</code>, <code>a.size() = 0</code>, <code>a.capacity() = 0</code>. The standard only promises that a moved-from library object is "valid but unspecified", but libstdc++'s vector and long strings are empty after a move, as the code shows.</p>
 <p>It follows that a move is cheaper than a copy only for types that own something through a pointer. Moving a <code>std::array&lt;uint64_t, 4&gt;</code> compiles to two 16 B loads and two 16 B stores, the same as copying it, because the elements are inside the object and have to be copied to get them to the new address. The same is true of a plain struct, an <code>int</code>, and a <code>std::string</code> short enough for its small buffer.</p>
 <p>Two rules about names trip people up, and both follow from "an lvalue is anything with a name". A named parameter of type <code>Order&amp;&amp;</code> is an lvalue inside the function, because it has a name and can be used again on the next line. Passing it on as <code>submit(o)</code> calls the copy overload, and you need <code>submit(std::move(o))</code> (or <code>std::forward</code> in a template) to keep moving. And <code>std::move</code> on a <code>const</code> object yields <code>const Order&amp;&amp;</code>, which can't bind to <code>Order&amp;&amp;</code>, so overload resolution silently falls back to the copy constructor. Writing move constructors and deciding when the compiler writes them for you is the subject of <a href="#/cpp-lifetime/move">Object Lifetime and RAII</a>.</p>
-<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.copy.elision] · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43</p>
+<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.copy.elision], [intro.object] (implicit object creation) · P0593R6, Implicit creation of objects for low-level object manipulation · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43</p>
 `,
   practice: {
     guided: [
