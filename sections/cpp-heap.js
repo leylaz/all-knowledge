@@ -157,7 +157,7 @@ int main() {
 <span class="cm">// malloc(  1000): chunk   1008 B  usable   1000 B  P=1 M=0 A=0</span>
 <span class="cm">// malloc(200000): chunk 200688 B  usable 200680 B  P=0 M=1 A=0</span></code></pre>
 <p>Consecutive <code>malloc(24)</code> calls on a fresh heap returned addresses exactly 32 B apart, and every pointer was 16 B aligned. The 200,000 B request crossed the <a href="#/cpp-heap/mmap">mmap threshold</a>, so it has the M bit and a page-rounded size.</p>
-<div class="tbl"><svg viewBox="0 0 700 330" role="img" aria-label="Two views of the same 48 byte chunk returned by malloc(40). On the left, in use: the prev_size word at the chunk address belongs to the previous chunk, the size word holds 48 with flag bits A, M and P, and the pointer malloc returns is 16 bytes in, followed by 32 bytes of user data and then the next chunk's prev_size word, which also holds user data, for 40 usable bytes. The next chunk's size word has P equal to 1. On the right, free: the same size word, then fd and bk pointers where the user data was, 16 bytes unused (fd_nextsize and bk_nextsize, used only in large chunks), then the next chunk's prev_size word holding 48 as a footer, and the next chunk's size word with P equal to 0." style="max-width:700px">
+<div class="tbl"><svg viewBox="0 0 700 260" style="min-width:560px" role="img" aria-label="Two views of the same 48 byte chunk returned by malloc(40). On the left, in use: the prev_size word at the chunk address belongs to the previous chunk, the size word holds 48 with flag bits A, M and P, and the pointer malloc returns is 16 bytes in, followed by 32 bytes of user data and then the next chunk's prev_size word, which also holds user data, for 40 usable bytes. The next chunk's size word has P equal to 1. On the right, free: the same size word, then fd and bk pointers where the user data was, 16 bytes unused (fd_nextsize and bk_nextsize, used only in large chunks), then the next chunk's prev_size word holding 48 as a footer, and the next chunk's size word with P equal to 0." style="max-width:700px">
 <g style="fill:var(--surface);stroke:var(--muted);stroke-width:1.2;stroke-dasharray:4 3">
 <rect x="110" y="40" width="200" height="26"/><rect x="460" y="40" width="200" height="26"/>
 </g>
@@ -194,11 +194,9 @@ int main() {
 <path d="M318,92 h6 v130 h-6" style="fill:none;stroke:var(--trace);stroke-width:1.2"/>
 <g style="fill:var(--muted);font-size:11px">
 <text x="330" y="150">40 B usable:</text><text x="330" y="164">32 B + the next</text><text x="330" y="178">chunk's prev_size</text>
-<text x="20" y="275">The same 48 B change meaning when the chunk is freed. The pointers live where the user's data was,</text>
-<text x="20" y="291">and the footer lives in the next chunk's prev_size, which is free to use because this chunk no longer holds data.</text>
-<text x="20" y="307">The next chunk's P bit records which view applies. Tcache chunks keep P = 1 and hold only a next pointer and a key.</text>
 </g>
 </svg></div>
+<p>The same 48 B change meaning when the chunk is freed. The pointers live where the user's data was, and the footer lives in the next chunk's <code>prev_size</code>, which is free to use because this chunk no longer holds data. The next chunk's P bit records which view applies. Tcache chunks keep P = 1 and hold only a next pointer and a key.</p>
 
 <h3 id="sec-free-chunks">Free Chunks Hold Their Own Links</h3>
 <p>An allocator needs lists of free blocks, and the lists need nodes. Allocating separate nodes would need an allocator, so ptmalloc stores the list pointers inside the free blocks themselves: once a chunk is free, its user bytes belong to nobody, and the first 16 B after the header become <code>fd</code> and <code>bk</code>. This costs no memory at all, and it is the reason a chunk can never be smaller than 32 B. Large free chunks also use the next 16 B for <code>fd_nextsize</code> and <code>bk_nextsize</code>, a second list that links only the first chunk of each distinct size in a large bin, so a best-fit search skips runs of equal sizes.</p>

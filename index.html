@@ -291,6 +291,8 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
 .body .example .tbl { margin-bottom: 12px; }
 .body li { margin-bottom: 6px; }
 .body code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+/* Long inline code in prose may break mid-token rather than push the page sideways on a phone. */
+.body p > code, .body li > code, .prob p > code, .prob li > code { overflow-wrap: anywhere; }
 .body pre { background: var(--code-bg); padding: 14px 16px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; line-height: 1.55; margin: 0 0 16px; }
 .body pre code { background: none; padding: 0; font-size: inherit; }
 .body pre.listing, .prob pre.listing { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
@@ -832,12 +834,12 @@ window.MathJax = {
 <script src="sections/c-language.js?v=443c3dc3"></script>
 <script src="sections/avx-simd.js?v=53e1f551"></script>
 <script src="sections/cpp-under-hood.js?v=dd540399"></script>
-<script src="sections/cpp-objects.js?v=393c7c4f"></script>
-<script src="sections/cpp-lifetime.js?v=8a5bb9a2"></script>
-<script src="sections/cpp-heap.js?v=8f1b9fa8"></script>
+<script src="sections/cpp-objects.js?v=f02fe2a3"></script>
+<script src="sections/cpp-lifetime.js?v=5e640f0e"></script>
+<script src="sections/cpp-heap.js?v=7ab9c645"></script>
 <script src="sections/cpp-containers.js?v=00807584"></script>
 <script src="sections/cpp-smart.js?v=bb36e980"></script>
-<script src="sections/cpp-dispatch.js?v=dfc3d974"></script>
+<script src="sections/cpp-dispatch.js?v=a9a105c0"></script>
 <script src="sections/cpp-runtime.js?v=cf1085be"></script>
 <script src="sections/cpp-cost.js?v=5c2feb40"></script>
 <script src="sections/cpp-stl.js?v=3a1bc6bd"></script>

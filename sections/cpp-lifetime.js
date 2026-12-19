@@ -20,14 +20,14 @@ pointer _M_end_of_storage;   <span class="cm">// one past the end of the buffer<
 
 static_assert(sizeof(std::vector&lt;uint64_t&gt;) == 24);   <span class="cm">// for every T</span></code></pre>
 <p><code>size()</code> is <code>_M_finish - _M_start</code> and <code>capacity()</code> is <code>_M_end_of_storage - _M_start</code>, so neither is stored. The handle lives wherever you declared the vector, and the elements are always somewhere else, in a block the allocator got through <code>operator new</code> and <code>malloc</code> (traced on <a href="#/cpp-heap/new">Heap Allocation</a>):</p>
-<table class="tbl">
+<div class="tbl"><table>
 <tr><th>Where <code>std::vector&lt;uint64_t&gt; v</code> is declared</th><th>Where the 24 B handle lives</th><th>Where the elements live</th></tr>
 <tr><td>Local variable in a function</td><td>That function's stack frame</td><td>A heap block</td></tr>
 <tr><td>Member of a struct</td><td>Inside each struct object, wherever that object is</td><td>A heap block per object</td></tr>
 <tr><td>Global or <code>static</code></td><td><code>.bss</code> (the default constructor is <code>constexpr</code>, so it is zero-initialized at load time)</td><td>A heap block, allocated on first insert</td></tr>
 <tr><td>Element of a <code>std::vector&lt;std::vector&lt;uint64_t&gt;&gt;</code></td><td>Inside the outer vector's heap buffer</td><td>A separate heap block per inner vector</td></tr>
 <tr><td><code>new std::vector&lt;uint64_t&gt;</code></td><td>Its own 24 B heap block</td><td>Another heap block</td></tr>
-</table>
+</table></div>
 <p>The split between a handle and the storage it points to is the whole story of this page. The compiler manages the handle's storage automatically, popping it with the stack frame or freeing it with the enclosing object. It knows nothing about the buffer the handle points to. Every special member function exists to keep the buffer's lifetime tied to the handle's. <code>std::string</code>, <code>std::unique_ptr</code>, <code>std::function</code> and every node container have the same shape (sizes on <a href="#/cpp-containers/sizes">Containers in Memory</a>).</p>
 
 <h3 id="sec-dtor">Why the Class Needs a Destructor</h3>
@@ -125,7 +125,7 @@ potentially-throwing:  copies=1023 moves=0 cap=1024</code></pre>
 <h3 id="sec-implicit">What the Compiler Generates</h3>
 <p>The compiler writes each special member function only when the class doesn't declare it, and the rules for when it stops are designed around the reasoning above. A user-declared destructor or copy operation is evidence that the class manages a resource, so the compiler won't guess how to move it, and drops the implicit moves. A user-declared move operation means the class has deliberately defined what a transfer means, so a member-wise copy is assumed wrong and the implicit copies are deleted. Declaring a function as <code>= default</code> or <code>= delete</code> still counts as declaring it.</p>
 <p>The table reads by row: find what the class declares, and each cell says what happens to that member. "Implicit" means the compiler declares and defines it (member-wise). "Deprecated" means it is still implicit, but C++11 deprecated relying on it. "Not declared" means it doesn't exist at all. "Deleted" means it is declared as deleted, so using it is a compile error.</p>
-<table class="tbl">
+<div class="tbl"><table>
 <tr><th>What the class declares</th><th>Default constructor</th><th>Destructor</th><th>Copy constructor</th><th>Copy assignment</th><th>Move constructor</th><th>Move assignment</th></tr>
 <tr><td>Nothing</td><td>Implicit</td><td>Implicit</td><td>Implicit</td><td>Implicit</td><td>Implicit</td><td>Implicit</td></tr>
 <tr><td>A constructor other than copy or move</td><td>Not declared</td><td>Implicit</td><td>Implicit</td><td>Implicit</td><td>Implicit</td><td>Implicit</td></tr>
@@ -134,7 +134,7 @@ potentially-throwing:  copies=1023 moves=0 cap=1024</code></pre>
 <tr><td>Copy assignment</td><td>Implicit</td><td>Implicit</td><td>Implicit, deprecated</td><td>Yours</td><td>Not declared</td><td>Not declared</td></tr>
 <tr><td>Move constructor</td><td>Not declared</td><td>Implicit</td><td>Deleted</td><td>Deleted</td><td>Yours</td><td>Not declared</td></tr>
 <tr><td>Move assignment</td><td>Implicit</td><td>Implicit</td><td>Deleted</td><td>Deleted</td><td>Not declared</td><td>Yours</td></tr>
-</table>
+</table></div>
 <p>"Not declared" for a move operation is quieter than it sounds. Overload resolution still has the copy, and an rvalue binds to <code>const T&amp;</code>, so <code>std::move(x)</code> compiles and silently copies. This is the trap in adding a destructor "just to log": a class of strings that was cheap to move becomes a class that copies every string on every move, and stops being nothrow-movable, so vectors of it copy on reallocation too. A check on GCC 15 with a 40-character string member: after <code>Plain q = std::move(p);</code> the source <code>p.s</code> is empty, but with an empty <code>~Dtor() {}</code> added, after <code>Dtor b = std::move(a);</code> the source still holds all 40 characters, because it was copied. If the class has a member that can't be copied, such as a <code>std::unique_ptr</code>, the implicit copy is deleted, so adding a destructor makes the class neither copyable nor movable at all.</p>
 <p>Two more details complete the picture. An implicit member can be declared but defined as deleted when some member can't do the operation (a <code>unique_ptr</code> member makes the implicit copy constructor deleted, a reference member makes copy assignment deleted). And "move constructor not declared, copy constructor deleted" (the move assignment row) leaves the class with no way to be constructed from an rvalue at all. You can check any case with <code>static_assert(std::is_nothrow_move_constructible_v&lt;T&gt;)</code>, which is also the trait <code>vector</code> consults.</p>
 
