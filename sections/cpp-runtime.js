@@ -313,7 +313,7 @@ uint64_t peek() { return tl_stats.n; }
 <tr><td><code>mov</code> + <code>lock or [rsp], 0</code></td><td>as <code>lock</code> RMW</td><td>as <code>lock</code> RMW</td><td>21.0</td></tr>
 </tbody>
 </table></div>
-<p>The measured <code>mfence</code> is much slower than Agner's figure, likely because of a later microcode update for this core, and it confirms why GCC avoids it. These are uncontended numbers. When several cores write the same line, each locked operation also waits for the line to arrive from another core's cache, which takes from tens to over a hundred nanoseconds depending on the topology (see <a href="#/sync/locked-rmw">Inside a Locked Instruction</a> and <a href="#/false-sharing">False Sharing</a>).</p>
+<p>The measured <code>mfence</code> is much slower than Agner's figure. We found no primary source that explains the gap (Agner measured a different stepping and microcode), so treat it as this machine's number. Either way it confirms why GCC avoids <code>mfence</code>. These are uncontended numbers. When several cores write the same line, each locked operation also waits for the line to arrive from another core's cache, which takes from tens to over a hundred nanoseconds depending on the topology (see <a href="#/sync/locked-rmw">Inside a Locked Instruction</a> and <a href="#/false-sharing">False Sharing</a>).</p>
 <p>The practical consequences:</p>
 <ul>
 <li>On x86, choosing <code>relaxed</code> for a <code>fetch_add</code> saves nothing, since every order is the same <code>lock add</code>. To make a hot counter cheap, take away the atomic RMW altogether: keep a per-thread plain counter and publish it now and then with a relaxed store, which is a <code>mov</code>.</li>
