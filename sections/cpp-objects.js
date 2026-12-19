@@ -8,7 +8,7 @@ addPages("cpph", [
   id: "cpp-objects",
   region: "cpph",
   title: "Objects and Calls",
-  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "valinit", label: "Default, Value and Zero Initialization" }, { id: "vexing", label: "The Most Vexing Parse" }, { id: "ilist", label: "How Braces Pick an initializer_list Constructor" }, { id: "explicit", label: "Converting Constructors and explicit" }, { id: "delegate", label: "Delegating Constructors" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
+  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "valinit", label: "Default, Value and Zero Initialization" }, { id: "vexing", label: "The Most Vexing Parse" }, { id: "ilist", label: "How Braces Pick an initializer_list Constructor" }, { id: "explicit", label: "Converting Constructors and explicit" }, { id: "delegate", label: "Delegating Constructors" }, { id: "implgen", label: "What the Implicit Copy and Move Constructors Compile To" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
   body: `
 <p>This page follows a C++ object through a call: how a member function finds its object, what name the linker sees, how references and return values travel through registers and memory, where the compiler plants constructor and destructor calls, and what a move actually does to the bytes. The next page, <a href="#/cpp-lifetime">Object Lifetime and RAII</a>, builds on it to explain why classes that own memory need the special member functions.</p>
 
@@ -1190,6 +1190,127 @@ Plain p("feed-b");
   caught handshake</code></pre>
 <p>The consequence is a technique. Write a private target constructor that only acquires the resource and records it in members, and have the public constructors delegate to it and then do the steps that can fail. If one of those steps throws, the destructor releases the resource, which an ordinary constructor can't rely on. The trap is a cycle. Two constructors that delegate to each other, <code>Loop() : Loop(0) {}</code> and <code>Loop(int) : Loop() {}</code>, are ill-formed with no diagnostic required, and GCC 15 compiles them without a word, even with <code>-Wall -Wextra</code>. The program segfaults from stack overflow at <code>-O0</code> and spins forever at <code>-O2</code>, where GCC turns the mutual calls into a loop. Clang 21 rejects the cycle with "constructor for 'Loop' creates a delegation cycle", a good reason to build with both compilers.</p>
 
+<h3 id="sec-implgen">What the Implicit Copy and Move Constructors Compile To</h3>
+<p>A struct with no special members can still be copied and moved, and in C++ every copy and every move is a constructor call. When the class doesn't declare them, the compiler writes them. Their behavior is fixed by the standard: a member-wise copy or move, the bases first and then the members in declaration order, each subobject copied or moved by its own constructor. That is the same order step 3 uses, for the same reason (<a href="#/cpp-objects/order">The Order of Bases and Members</a>). The rules for when the compiler writes them, and when it stops, are in the table on <a href="#/cpp-lifetime/implicit">What the Compiler Generates</a>. This section is about the code they turn into, because that code decides what a copy costs, whether a move is really a move, and even how an object is passed to a function.</p>
+<p>For a struct of scalars, member-wise copying of each <code>int64_t</code> and <code>char</code> is the same as copying the bytes. The standard calls such a type <em>trivially copyable</em> and lets the compiler copy it as one block, padding included, ignoring the field boundaries:</p>
+<pre><code>struct Fill { int64_t px; int32_t qty; uint16_t venue; char side; };   <span class="cm">// 15 B of fields, 16 B with padding</span>
+struct Snap { int64_t bid[4]; int64_t ask[4]; };                       <span class="cm">// 64 B</span>
+void copy_fill(Fill* d, const Fill&amp; s) { new (d) Fill(s); }
+void copy_snap(Snap* d, const Snap&amp; s) { new (d) Snap(s); }
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, endbr64 and directives trimmed</span>
+copy_fill(Fill*, Fill const&amp;):
+    movdqu  xmm0, XMMWORD PTR [rsi]     <span class="cm">// all four fields and the padding byte in one 16 B load</span>
+    movups  XMMWORD PTR [rdi], xmm0
+    ret
+copy_snap(Snap*, Snap const&amp;):
+    movdqu  xmm0, XMMWORD PTR [rsi]     <span class="cm">// four 16 B load and store pairs, like an inlined memcpy</span>
+    movups  XMMWORD PTR [rdi], xmm0
+    movdqu  xmm0, XMMWORD PTR 16[rsi]
+    movups  XMMWORD PTR 16[rdi], xmm0
+    movdqu  xmm0, XMMWORD PTR 32[rsi]
+    movups  XMMWORD PTR 32[rdi], xmm0
+    movdqu  xmm0, XMMWORD PTR 48[rsi]
+    movups  XMMWORD PTR 48[rdi], xmm0
+    ret</code></pre>
+<p>The implicit move constructor of these types compiles to the same instructions, since moving an <code>int64_t</code> copies it. Give the struct members that own memory and the generated code changes completely. Here is an order with a base class and two strings:</p>
+<pre><code>struct Base { int64_t id; };
+struct Order : Base {
+    std::string sym;     <span class="cm">// offset 8: pointer at 8, length at 16, inline buffer at 24..39</span>
+    int64_t px;          <span class="cm">// offset 40</span>
+    std::string acct;    <span class="cm">// offset 48: pointer at 48, length at 56, inline buffer at 64..79</span>
+};                       <span class="cm">// sizeof(Order) == 80</span>
+void copy_order(Order* d, const Order&amp; s) { new (d) Order(s); }
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, trimmed to the main path</span>
+copy_order(Order*, Order const&amp;):
+    ...
+    add     rdi, 24                     <span class="cm">// rdi = &amp;d-&gt;sym's inline buffer</span>
+    mov     rax, QWORD PTR [rsi]
+    mov     QWORD PTR -24[rdi], rax     <span class="cm">// 1. the base: d-&gt;id = s.id</span>
+    mov     r12, QWORD PTR 16[rsi]      <span class="cm">// 2. sym: its length</span>
+    mov     QWORD PTR 8[rbx], rdi       <span class="cm">//    point d-&gt;sym at its own inline buffer</span>
+    mov     rsi, QWORD PTR 8[rsi]
+    lea     rdx, 1[r12]                 <span class="cm">//    length + 1 for the terminator</span>
+    cmp     r12, 15
+    ja      .L58                        <span class="cm">//    longer than 15: operator new, then the copy</span>
+    ...
+    call    memcpy@PLT                  <span class="cm">//    copy the characters</span>
+    mov     QWORD PTR 16[rbx], r12
+    mov     rax, QWORD PTR 40[rbp]
+    lea     rdi, 64[rbx]
+    mov     QWORD PTR 48[rbx], rdi      <span class="cm">// 4. acct: point at its own inline buffer...</span>
+    mov     rsi, QWORD PTR 48[rbp]
+    mov     QWORD PTR 40[rbx], rax      <span class="cm">// 3. px</span>
+    ...                                 <span class="cm">//    ...and the same length test, operator new, memcpy</span>
+.L58:
+    ...
+    call    operator new(unsigned long)@PLT
+    ...                                 <span class="cm">// a landing pad frees sym's buffer if acct's allocation throws</span></code></pre>
+<p>The generated copy is the code you would write by hand: the base, then each member at its offset, in declaration order (GCC interleaves the <code>px</code> store with the start of <code>acct</code>, which changes nothing observable). Each string's copy is its own copy constructor inlined: point the new string at its own inline buffer, test the length against 15, call <code>operator new</code> for a longer string, and copy the characters. So copying an <code>Order</code> costs up to two allocations, one per string longer than 15 characters, and the compiler adds a landing pad so that if the second allocation throws, the first string is destroyed and nothing leaks. The implicit move constructor of the same class has no calls at all:</p>
+<pre><code>void move_order(Order* d, Order&amp; s) { new (d) Order(std::move(s)); }
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, main path for sym, acct is the same at +40</span>
+move_order(Order*, Order&amp;):
+    mov     rax, QWORD PTR [rsi]
+    lea     rcx, 24[rdi]
+    mov     QWORD PTR 8[rdi], rcx       <span class="cm">// d-&gt;sym points at its inline buffer, for now</span>
+    mov     rdx, QWORD PTR 8[rsi]       <span class="cm">// s.sym's pointer</span>
+    mov     QWORD PTR [rdi], rax        <span class="cm">// the base: d-&gt;id = s.id</span>
+    lea     rax, 24[rsi]
+    cmp     rdx, rax                    <span class="cm">// is s.sym using its inline buffer?</span>
+    je      .L35                        <span class="cm">//   yes: copy the bytes (a short string can't be stolen)</span>
+    mov     QWORD PTR 8[rdi], rdx       <span class="cm">//   no: steal the heap pointer</span>
+    mov     rdx, QWORD PTR 24[rsi]
+    mov     QWORD PTR 24[rdi], rdx      <span class="cm">//   and the capacity</span>
+    ...
+    mov     QWORD PTR 8[rsi], rax       <span class="cm">// leave s.sym empty: pointer back to its inline buffer,</span>
+    mov     QWORD PTR 16[rsi], 0        <span class="cm">// length 0,</span>
+    mov     BYTE PTR 24[rsi], 0         <span class="cm">// terminator</span>
+    ...
+    ret</code></pre>
+<p>That is a move: the base and <code>px</code> are copied, each long string's buffer changes owner, and the source is left as a valid empty string, which its destructor will still run on (<a href="#/cpp-objects/moves">Value Categories and What a Move Copies</a>). Now add one line, an empty destructor "for logging", <code>~LoggedOrder() {}</code>, to an otherwise identical class. A user-declared destructor means the compiler doesn't declare a move constructor at all, so <code>std::move(s)</code>, an rvalue of type <code>LoggedOrder</code>, finds only the copy constructor and binds to its <code>const LoggedOrder&amp;</code>. <code>new (d) LoggedOrder(std::move(s))</code> compiles to the same <code>cmp r12, 15</code>, <code>operator new</code> and <code>memcpy</code> sequence as <code>copy_order</code>, with no warning. Members that print their copy and move constructors make the difference visible:</p>
+<pre><code><span class="cm">// Base, sym and acct are Trace members that print. g++ -std=c++20 -O2 -Wall -Wextra, output</span>
+Order a = o;
+  copy Base
+  copy sym
+  copy acct
+Order b = std::move(o);
+  move Base
+  move sym
+  move acct
+LoggedOrder c = std::move(l);   <span class="cm">// asked for a move, every member copied</span>
+  copy Base
+  copy sym
+  copy acct</code></pre>
+<p>The trace also shows the order (base, then <code>sym</code>, then <code>acct</code>), and that the generated move calls each member's move constructor, so a member with no move of its own falls back to its copy without affecting the others. The same mechanism decides what <code>vector</code> does when it reallocates: it moves elements only if the move constructor is <code>noexcept</code>, and a class with no move constructor gets copied. The fix is to delete the empty destructor, or if the destructor has real work, to declare the moves back as <code>= default</code>, which <a href="#/cpp-lifetime/implicit">What the Compiler Generates</a> covers with a measured example.</p>
+<p>Whether the copy constructor is the compiler's or yours also changes how the object is passed. The Itanium ABI passes a class in registers only if its copy constructor, move constructor and destructor are all trivial. Otherwise it is "non-trivial for the purposes of calls" and goes in memory, as the <code>unique_ptr</code> practice problem below works through. A hand-written copy constructor that does exactly what the implicit one does is still user-provided, so it isn't trivial:</p>
+<pre><code>struct Quote  { int64_t bid, ask; };                                   <span class="cm">// implicit copy: trivial</span>
+struct QuoteU { QuoteU(const QuoteU&amp; o) : bid(o.bid), ask(o.ask) {}    <span class="cm">// same body, written by hand</span>
+                QuoteU(int64_t b, int64_t a) : bid(b), ask(a) {}
+                int64_t bid, ask; };
+void take(Quote q);    void call_take(int64_t b, int64_t a)  { take(Quote{b, a}); }
+void takeU(QuoteU q);  void call_takeU(int64_t b, int64_t a) { takeU(QuoteU{b, a}); }
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, endbr64 trimmed</span>
+call_take(long, long):
+    xchg    rdi, rsi                <span class="cm">// GCC 15 swaps the two registers...</span>
+    mov     rax, rsi
+    mov     rsi, rdi
+    mov     rdi, rax                <span class="cm">// ...and swaps them back: bid stays in rdi, ask in rsi</span>
+    jmp     take(Quote)@PLT         <span class="cm">// passed in two registers, and a tail call</span>
+call_takeU(long, long):
+    sub     rsp, 40
+    ...                             <span class="cm">// stack canary</span>
+    mov     QWORD PTR [rsp], rdi    <span class="cm">// build the parameter object in the caller's frame</span>
+    mov     rdi, rsp                <span class="cm">// pass its address</span>
+    mov     QWORD PTR 8[rsp], rsi
+    call    takeU(QuoteU)@PLT       <span class="cm">// no tail call: the object must outlive the call</span>
+    ...
+    add     rsp, 40
+    ret</code></pre>
+<p>Adding <code>QuoteU(const QuoteU&amp;) = default;</code> instead keeps the type trivially copyable and compiles exactly like <code>call_take</code>. So the rule that follows is to let the compiler write the copy and move constructors whenever member-wise is what you want, and to spell any you must declare as <code>= default</code>, so they stay trivial when the members are. To check a type, use <code>static_assert(std::is_trivially_copyable_v&lt;T&gt;)</code> for the register-passing and <code>memcpy</code> case, and <code>static_assert(std::is_nothrow_move_constructible_v&lt;T&gt;)</code> for the moves <code>vector</code> relies on. Both fail at compile time the day someone adds a destructor or a hand-written copy.</p>
+
 <h3 id="sec-rvo">Returning Objects: Return Slots and Elision</h3>
 <p>Returning a struct needs somewhere to put it. The System V x86-64 ABI, which the Itanium C++ ABI builds on, has two answers. An object of up to 16 B that is trivial for the purposes of calls (no user-provided copy constructor, move constructor or destructor) comes back in registers, <code>rax</code> and <code>rdx</code> (or <code>xmm0</code> and <code>xmm1</code> for floating-point members), which is free. A user-written copy assignment doesn't matter here, because returning never assigns. Anything larger, and any type that is "non-trivial for the purposes of calls" (it has a non-trivial copy constructor, move constructor or destructor), is returned in memory: the caller reserves space in its own frame and passes the address as a hidden first argument in <code>rdi</code>, the callee constructs the result at that address and returns the same address in <code>rax</code>. The visible arguments shift over by one register.</p>
 <p>The rule about non-trivial types follows from what registers can't do. An object with a user-written copy constructor or destructor may care about its own address (it might store a pointer to itself, or register itself in a list), and a register has no address. So once a type has such a member, the ABI keeps it in memory at a real address the whole time, even if it is only 16 B. The same 16 B struct goes either way depending on that one property:</p>
@@ -1276,7 +1397,7 @@ move_into(...):                           <span class="cm"># rdi = dst, rsi = sr
 <p>Eight instructions, no call to <code>operator new</code>, no loop. The copy constructor of the same vector calls <code>operator new</code> for <code>size() × 8 B</code> and then <code>memcpy</code>. Zeroing the source is not optional: the source's destructor will still run, and if it still pointed at the buffer it would free memory the destination now owns. A runtime check after <code>auto b = std::move(a)</code> on a 1000-element vector prints <code>b.data()</code> equal to the old buffer and <code>a.data() = nullptr</code>, <code>a.size() = 0</code>, <code>a.capacity() = 0</code>. The standard only promises that a moved-from library object is "valid but unspecified", but libstdc++'s vector and long strings are empty after a move, as the code shows.</p>
 <p>It follows that a move is cheaper than a copy only for types that own something through a pointer. Moving a <code>std::array&lt;uint64_t, 4&gt;</code> compiles to two 16 B loads and two 16 B stores, the same as copying it, because the elements are inside the object and have to be copied to get them to the new address. The same is true of a plain struct, an <code>int</code>, and a <code>std::string</code> short enough for its small buffer.</p>
 <p>Two rules about names trip people up, and both follow from "an lvalue is anything with a name". A named parameter of type <code>Order&amp;&amp;</code> is an lvalue inside the function, because it has a name and can be used again on the next line. Passing it on as <code>submit(o)</code> calls the copy overload, and you need <code>submit(std::move(o))</code> (or <code>std::forward</code> in a template) to keep moving. And <code>std::move</code> on a <code>const</code> object yields <code>const Order&amp;&amp;</code>, which can't bind to <code>Order&amp;&amp;</code>, so overload resolution silently falls back to the copy constructor. Writing move constructors and deciding when the compiler writes them for you is the subject of <a href="#/cpp-lifetime/move">Object Lifetime and RAII</a>.</p>
-<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.mem] (default member initializers), [dcl.init] (default, value and zero initialization), [dcl.fct.def.default] (user-provided), [dcl.ambig.res] (the vexing parse), [dcl.init.list] and [over.match.list] (initializer_list), [class.conv.ctor] (explicit), [except.ctor] (delegating constructors that throw), [class.copy.elision], [intro.object] (implicit object creation) · P0593R6, Implicit creation of objects for low-level object manipulation · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the constructor examples from Initializer Lists Versus Assignment in the Body onward also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings · the sections from Default, Value and Zero Initialization through Delegating Constructors compiled with -std=c++20 on GCC 15.2 and Clang 21.1.8 · GCC 15 manual (-Wnarrowing, -flifetime-dse) · libstdc++ 15 initializer_list header · timings on an i7-8565U under WSL2</p>
+<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.mem] (default member initializers), [dcl.init] (default, value and zero initialization), [dcl.fct.def.default] (user-provided), [dcl.ambig.res] (the vexing parse), [dcl.init.list] and [over.match.list] (initializer_list), [class.conv.ctor] (explicit), [except.ctor] (delegating constructors that throw), [class.copy.ctor] (implicit copy and move constructors), [class.copy.elision], [intro.object] (implicit object creation) · P0593R6, Implicit creation of objects for low-level object manipulation · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the constructor examples from Initializer Lists Versus Assignment in the Body onward also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings · the sections from Default, Value and Zero Initialization through What the Implicit Copy and Move Constructors Compile To compiled with -std=c++20 on GCC 15.2 and Clang 21.1.8 · GCC 15 manual (-Wnarrowing, -flifetime-dse) · libstdc++ 15 initializer_list header · timings on an i7-8565U under WSL2</p>
 `,
   practice: {
     guided: [
@@ -1368,6 +1489,24 @@ Session x{};        <span class="cm">// case 4</span></code></pre><p>Given:</p><
 <li><strong>Case 4, <code>Session x{};</code></strong> <code>Session()</code> is user-provided, so value-initialization only calls it. Its list sets <code>fills</code> to 0, and step 3 default-initializes the rest: <code>rejects</code>, <code>stats.msgs</code> and <code>stats.max_ns</code> keep 0xAB. This is the bug in the report: in production the storage holds whatever was there before, so <code>rejects</code> starts at a stale value.</li>
 <li><strong>The fix.</strong> Give the fields default member initializers, <code>uint64_t rejects = 0;</code> in <code>Session</code> and <code>uint64_t msgs = 0, max_ns = 0;</code> in <code>Stats</code>. Every constructor that doesn't name a member then uses its default, so the result no longer depends on how the class declares its constructor or how the caller spells the construction.</li>
 </ol>`
+      },
+      {
+        q: `<p>An order gateway keeps its execution acknowledgements in a <code>std::vector&lt;Ack&gt;</code>. Someone added an empty destructor to <code>Ack</code> to set a breakpoint. When the vector is full and one more <code>Ack</code> is pushed, how many calls to <code>operator new</code> and <code>operator delete</code> does that push make, and how many without the destructor?</p><pre><code>struct Ack {
+    ~Ack() { <span class="cm">/* log */</span> }
+    uint64_t seq;
+    std::string venue;     <span class="cm">// MIC code, such as "XNAS"</span>
+    std::string clordid;   <span class="cm">// FIX ClOrdID</span>
+    std::string text;      <span class="cm">// usually empty</span>
+};
+
+v.push_back(std::move(a));   <span class="cm">// v.size() == v.capacity() before this line</span></code></pre><p>Given:</p><ul><li><code>sizeof(Ack)</code> = 104 B</li><li>Before the push: size and capacity are both 4,096 elements</li><li>libstdc++ 15 doubles the capacity when it reallocates</li><li>In every element, including <code>a</code>:<ul><li><code>venue</code> is 4 characters</li><li><code>clordid</code> is 20 characters</li><li><code>text</code> is empty</li></ul></li><li>libstdc++'s <code>std::string</code> stores up to 15 characters inline, and a longer string allocates its buffer with <code>operator new</code></li><li>Count only the calls made inside this <code>push_back</code>, not the later destruction of <code>a</code></li></ul>`,
+        a: `<ol class="steps">
+<li><strong>What a "move" of Ack does.</strong> The user-declared destructor stops the compiler from declaring a move constructor. <code>std::move(a)</code> and every element <code>vector</code> relocates therefore bind to the implicit copy constructor, which copies <code>seq</code> and copy-constructs each string. Of the three strings, only <code>clordid</code> is longer than 15 characters, so each <code>Ack</code> copy makes exactly 1 allocation.</li>
+<li><strong>The new buffer.</strong> The vector is full, so it allocates a buffer of double the capacity. That is 1 call to <code>operator new</code>.<div class="math chain"><span>\\(\\displaystyle B = 2 \\times 4{,}096\\ \\text{elements} \\times \\frac{104\\ \\text{B}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = 851{,}968\\ \\text{B} \\)</span></div></li>
+<li><strong>The pushed element and the old elements.</strong> <code>a</code> is copied into slot 4,096, and the 4,096 existing elements are copied into the new buffer. Each copy allocates one <code>clordid</code> buffer.<div class="math chain"><span>\\(\\displaystyle A = (1 + 4{,}096)\\ \\text{copies} \\times \\frac{1\\ \\text{allocation}}{1\\ \\text{copy}} \\)</span><span>\\(\\displaystyle = 4{,}097\\ \\text{allocations} \\)</span></div>Adding the buffer from step 2 gives the total.<div class="math chain"><span>\\(\\displaystyle N_{\\text{new}} = 1\\ \\text{buffer} + 4{,}097\\ \\text{allocations} \\)</span><span>\\(\\displaystyle = \\mathbf{4{,}098}\\ \\textbf{calls} \\)</span></div></li>
+<li><strong>Destroying the old elements and buffer.</strong> The 4,096 originals are destroyed after copying, and each one frees its <code>clordid</code> buffer. Then the old element buffer is freed.<div class="math chain"><span>\\(\\displaystyle F = 4{,}096\\ \\text{elements} \\times \\frac{1\\ \\text{free}}{1\\ \\text{element}} \\)</span><span>\\(\\displaystyle = 4{,}096\\ \\text{frees} \\)</span></div><div class="math chain"><span>\\(\\displaystyle N_{\\text{delete}} = 4{,}096\\ \\text{frees} + 1\\ \\text{buffer} \\)</span><span>\\(\\displaystyle = \\mathbf{4{,}097}\\ \\textbf{calls} \\)</span></div></li>
+<li><strong>Without the destructor.</strong> Now <code>Ack</code> gets an implicit move constructor, and it is <code>noexcept</code> because <code>std::string</code>'s move constructor is. So <code>vector</code> moves the elements. A move steals <code>clordid</code>'s heap pointer and copies the short strings' bytes, with no allocation, and the moved-from strings own nothing when they are destroyed. Only the element buffers remain: <strong>1</strong> <code>operator new</code> (the 851,968 B buffer) and <strong>1</strong> <code>operator delete</code> (the old buffer). To keep the breakpoint, declare <code>Ack() = default;</code> and <code>Ack(Ack&amp;&amp;) noexcept = default;</code> alongside the destructor, which gives the same 1 and 1. Both are needed, because declaring the move constructor removes the implicit default constructor (and deletes the implicit copy, leaving <code>Ack</code> move-only).</li>
+</ol>`
       }
     ],
     interview: [
@@ -1453,8 +1592,29 @@ void on_quote(const Quote&amp; q) {
 <li><strong>Where the temporaries come from.</strong> <code>Symbol(const char*)</code> is not <code>explicit</code>, so each call converts the <code>const char*</code> by building a <code>Symbol</code> temporary in <code>on_quote</code>'s frame, passing its address, and destroying it at the end of the statement. Two calls per message make two temporaries, and each 21-character name is longer than the 15-character inline buffer, so each one allocates and frees a heap buffer. Every call therefore makes one allocation.<div class="math chain"><span>\\(\\displaystyle R = \\frac{5{,}000{,}000\\ \\text{messages}}{1\\ \\text{s}} \\times \\frac{2\\ \\text{calls}}{1\\ \\text{message}} \\)</span><span>\\(\\displaystyle = \\frac{10{,}000{,}000\\ \\text{calls}}{1\\ \\text{s}} \\)</span></div></li>
 <li><strong>Core share with <code>const Symbol&amp;</code>.</strong> Multiply the call rate R by the measured cost per call and divide by the nanoseconds in a second.<div class="math chain"><span>\\(\\displaystyle U_{\\text{Symbol}} = \\frac{10{,}000{,}000\\ \\text{calls}}{1\\ \\text{s}} \\times \\frac{18.0\\ \\text{ns}}{1\\ \\text{call}} \\)</span><span>\\(\\displaystyle = \\frac{180{,}000{,}000\\ \\text{ns}}{1{,}000{,}000{,}000\\ \\text{ns}} \\)</span><span>\\(\\displaystyle = 0.18 \\)</span></div></li>
 <li><strong>Core share with <code>std::string_view</code>.</strong> A <code>string_view</code> is a pointer and a length passed in two registers, built from the <code>const char*</code> by measuring its length, with no allocation and no destructor.<div class="math chain"><span>\\(\\displaystyle U_{\\text{view}} = \\frac{10{,}000{,}000\\ \\text{calls}}{1\\ \\text{s}} \\times \\frac{3.7\\ \\text{ns}}{1\\ \\text{call}} \\)</span><span>\\(\\displaystyle = \\frac{37{,}000{,}000\\ \\text{ns}}{1{,}000{,}000{,}000\\ \\text{ns}} \\)</span><span>\\(\\displaystyle = 0.037 \\)</span></div></li>
-<li><strong>The saving.</strong> The difference is the cost of the conversions alone.<div class="math chain"><span>\\(\\displaystyle \\Delta U = 0.18 - 0.037 \\)</span><span>\\(\\displaystyle = \\mathbf{0.143} \\)</span></div>So the two calls take <strong>18%</strong> of the core, of which <strong>14.3%</strong> is the temporaries themselves, which <code>string_view</code> removes, along with one allocation per call, 10,000,000 per second, removed, each of which could also miss the allocator's fast path. Marking the constructor <code>explicit</code> would have made both calls fail to compile, which is how the cost would have been noticed in review.</li>
+<li><strong>The saving.</strong> The difference is the cost of the conversions alone.<div class="math chain"><span>\\(\\displaystyle \\Delta U = 0.18 - 0.037 \\)</span><span>\\(\\displaystyle = \\mathbf{0.143} \\)</span></div>So the two calls take <strong>18%</strong> of the core, of which <strong>14.3%</strong> is the temporaries themselves. <code>string_view</code> removes that share along with the 10,000,000 allocations per second, each of which could also miss the allocator's fast path. Marking the constructor <code>explicit</code> would have made both calls fail to compile, which is how the cost would have been noticed in review.</li>
 </ol>`
+      },
+      {
+        q: `<p>A market-data library passes a 16 B quote by value on its hot path. Four engineers each propose one change to the struct. For each change, does the caller still pass the quote in registers, and what does the call look like if not?</p><pre><code>struct Quote {
+    Quote(int64_t b, int64_t a) : bid(b), ask(a) {}
+    int64_t bid, ask;
+};
+void on_quote(Quote q);
+void feed(int64_t b, int64_t a) { on_quote(Quote{b, a}); }
+
+<span class="cm">// change 1: add  Quote(const Quote&amp;) = default;</span>
+<span class="cm">// change 2: add  Quote(const Quote&amp; o) : bid(o.bid), ask(o.ask) {}</span>
+<span class="cm">// change 3: add  ~Quote() {}</span>
+<span class="cm">// change 4: add  ~Quote() = default;</span></code></pre><p>Given:</p><ul><li>x86-64 Linux, GCC 15 at <code>-O2</code>, Itanium C++ ABI and the System V psABI</li><li>Unchanged, <code>feed</code> compiles to a tail call, <code>jmp on_quote(Quote)</code>, with <code>bid</code> in <code>rdi</code> and <code>ask</code> in <code>rsi</code></li><li>Each change is applied on its own to the struct above</li><li><code>on_quote</code> is defined in another translation unit, so it can't be inlined into <code>feed</code></li></ul>`,
+        a: `<ul>
+<li><strong>The rule that decides it.</strong> The Itanium ABI passes a class by value in registers only if its copy constructor, move constructor and destructor are all trivial. If any is non-trivial, the class is non-trivial for the purposes of calls: the caller builds the parameter object in its own memory and passes its address, because a type with a user-written copy or destructor may depend on its address, and a register has none. A constructor that is not a copy or move constructor, like <code>Quote(int64_t, int64_t)</code>, plays no part in this, which is why the unchanged struct goes in registers.</li>
+<li><strong>Change 1, no change.</strong> A copy constructor defaulted on its first declaration is not user-provided, and for members that are all <code>int64_t</code> it is trivial. <code>Quote</code> stays trivially copyable, and <code>feed</code> still ends in <code>jmp on_quote(Quote)</code> with the fields in <code>rdi</code> and <code>rsi</code>.</li>
+<li><strong>Change 2, passed in memory.</strong> The body does exactly what the implicit copy does, but it is user-provided, so it is not trivial, whatever it contains. <code>feed</code> now reserves stack space (and with it a stack canary), stores <code>bid</code> and <code>ask</code> to <code>[rsp]</code> and <code>8[rsp]</code>, passes <code>rsp</code> in <code>rdi</code>, and makes a real <code>call</code>, since the object has to outlive the call and the frame can't be released first. On the other side, <code>on_quote</code> loads both fields from <code>[rdi]</code> and <code>8[rdi]</code> instead of using the registers directly.</li>
+<li><strong>Change 3, passed in memory.</strong> An empty user-provided destructor is still non-trivial, and the ABI makes the caller responsible for destroying the parameter after the call returns, so the object needs an address. The generated code is the same as for change 2. The destructor itself is empty and inlined to nothing, but the calling convention has already changed.</li>
+<li><strong>Change 4, no change.</strong> <code>~Quote() = default;</code> on its first declaration is trivial, so the struct stays in registers. It is still a user-declared destructor, though, so it removes the implicit move constructor. That costs nothing for two <code>int64_t</code>s, since the copy does the same work, but on a class with owning members it would turn every move into a copy.</li>
+<li><strong>How to keep it from regressing.</strong> Put <code>static_assert(std::is_trivially_copyable_v&lt;Quote&gt;);</code> next to the struct. It fails at compile time for changes 2 and 3 and passes for 1 and 4, which are exactly the cases that change the calling convention.</li>
+</ul>`
       }
     ]
   }
