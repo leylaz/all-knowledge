@@ -1875,7 +1875,7 @@ int get(int *arr, unsigned i) { return arr[i]; }
     mov    esi, esi                    <span class="cm">// zero-extend i to 64 bits</span>
     mov    eax, DWORD PTR [rdi+rsi*4]
     ret</code></pre>
-<p>With <code>size_t</code> the widening disappears, because the ABI already delivers a 64-bit value in <code>rsi</code>. With <code>unsigned</code> it is a 32-bit <code>mov esi, esi</code>, which looks like a no-op but isn't: x86-64 defines every write to a 32-bit register as zeroing the upper 32 bits, so copying the register to itself is the zero extension. AMD chose that rule so that 32-bit code would not carry a false dependency on stale upper bits. Clang writes the same thing as <code>mov eax, esi</code>, and either way it is nearly free, since the instruction that produced <code>i</code> has usually done it already, and the ABI doesn't promise that, which is why the callee repeats it. With <code>int</code>, the upper bits must be copies of the sign bit, which no 32-bit write produces, so it takes a real <code>movsxd</code>, one instruction per access in straight-line code like this.</p>
+<p>With <code>size_t</code> the widening disappears, because the ABI already delivers a 64-bit value in <code>rsi</code>. With <code>unsigned</code> it is a 32-bit <code>mov esi, esi</code>, which looks like a no-op but isn't: x86-64 defines every write to a 32-bit register as zeroing the upper 32 bits, so copying the register to itself is the zero extension. AMD chose that rule so that 32-bit code would not carry a false dependency on stale upper bits. Clang 21 writes the same zero extension as <code>mov eax, esi</code>, into a fresh register. Either way it is nearly free, because it is one register-to-register move with no memory access. The caller's own 32-bit write to <code>esi</code> has usually zeroed the upper half already, but the System V ABI leaves the upper 32 bits of a 32-bit argument undefined, so the callee can't rely on that and repeats the extension. With <code>int</code>, the upper bits must be copies of the sign bit, which no 32-bit write produces, so it takes a real <code>movsxd</code>, one instruction per access in straight-line code like this.</p>
 
 <h3 id="sec-signed">Signed Indices in Loops</h3>
 <p>In a loop, a signed <code>int</code> index is usually not a cost at all. Because signed overflow is undefined, the compiler assumes <code>i</code> never wraps, and a 32-bit <code>i</code> that never wraps takes exactly the same values as a 64-bit counter started from the sign-extended initial value. So the compiler may replace <code>i</code> with a 64-bit counter or a pointer, set up once before the loop. The sign extension then happens once per loop entry rather than once per iteration. And because the addresses the loop touches are now known to be contiguous and the trip count is computable, strength reduction and vectorization (both explained in the next section) stay available. The one-instruction cost seen in <code>get()</code> above therefore applies to straight-line code, and inside an optimized loop a signed index is almost always as fast as <code>size_t</code>.</p>
@@ -2006,7 +2006,7 @@ int get(int *arr, unsigned i) { return arr[i]; }
 <p>Intuition about where a program spends its time is wrong often enough that changing code before measuring usually optimizes something that didn't matter. A simulator's time is typically concentrated in a few functions (the scheduler's wakeup, the cache lookup), and a 2× gain anywhere else is invisible. The workflow is a sequence, because each step tells you where to look in the next:</p>
 <ol>
 <li>Build the way you'll run, with <code>-O2</code> or <code>-O3</code>, plus <code>-march=native</code> if the binary only runs on this host, because a profile of a <code>-O0</code> build or a baseline-x86-64 build (no AVX2, no BMI) measures code you won't ship. <code>-g</code> adds debug info without changing the generated code, so keep it on.</li>
-<li>Find the hot spots with <code>perf record -g ./sim</code> and <code>perf report</code> on Linux (see <a href="#/r/prof">Profiling with Perf</a>), or VTune. Then <code>perf stat -e cycles,instructions,branch-misses,cache-misses</code> on the hot region tells you whether it is limited by the front end, mispredictions, or memory (see <a href="#/perf-bounds">Bounds</a>), and that decides which of the sections below applies.</li>
+<li>Find the hot spots with <code>perf record -g ./sim</code> and <code>perf report</code> on Linux (see <a href="#/r/prof">Profiling with Perf</a>), or VTune. Then <code>perf stat -M TopdownL1</code> (Intel, or <code>-M PipelineL1</code> on AMD Zen 4) on the hot region tells you whether it is limited by the front end, mispredictions, or the back end such as memory, because the top-down counters charge every pipeline slot either to useful retiring work or to exactly one of those causes. Plain <code>-e cycles,instructions,branch-misses,cache-misses</code> gives IPC and miss counts but can't show a front-end limit (see <a href="#/perf-bounds">Bounding Each Stage</a>), and that decides which of the sections below applies.</li>
 <li>Read the assembly of the hot loop with <code>perf annotate</code> or Compiler Explorer, because the source doesn't show spills to <code>[rsp+N]</code>, calls that weren't inlined, or scalar code where you expected vectors.</li>
 <li>Ask the compiler what it didn't do: <code>-fopt-info-vec-missed</code> (GCC) and <code>-Rpass-missed=loop-vectorize</code> (Clang) say why a loop didn't vectorize, which usually points at an aliasing or index-type problem described below.</li>
 <li>Benchmark with care. Pin the thread (<code>taskset</code>) so it doesn't migrate and lose its caches, fix the frequency or report cycles rather than time so turbo changes don't masquerade as speedups, repeat runs to see the noise, and make sure the result is used, since the compiler deletes work whose result nothing reads.</li>
@@ -2025,14 +2025,15 @@ int get(int *arr, unsigned i) { return arr[i]; }
 
 <h3 id="sec-layout">Data Layout for the Cache</h3>
 <p>A hot loop that touches one field of many records wastes most of every cache line it loads if the records are stored whole. That is the choice between an <em>array of structs</em> (AoS) and a <em>struct of arrays</em> (SoA):</p>
-<pre><code>// AoS: one struct per cache block, all fields together
+<pre><code><span class="cm">// AoS: one struct per cache block, all fields together</span>
 struct Line { uint64_t tag; uint8_t valid, dirty, lru; uint32_t fill_cycle; };
 struct Line l2[SETS][WAYS];
 
-// SoA: each field in its own array, so a tag search reads only tags
+<span class="cm">// SoA: each field in its own array, so a tag search reads only tags</span>
 struct L2 {
     uint64_t tag[SETS][WAYS];
     uint8_t  valid[SETS][WAYS];
+    uint8_t  dirty[SETS][WAYS];
     uint8_t  lru[SETS][WAYS];
     uint32_t fill_cycle[SETS][WAYS];
 };</code></pre>
@@ -2041,16 +2042,16 @@ struct L2 {
 
 <h3 id="sec-branch">Branches</h3>
 <p>A predictable branch is nearly free, because the front end follows the prediction and keeps fetching without waiting for the condition. An unpredictable one costs a pipeline flush of 15 to 20 cycles on current big cores, since everything fetched after the wrong guess is thrown away and fetch restarts from the correct target. Data-dependent conditions in simulators (is this way valid, did this tag match, is this operand ready) are often unpredictable, because they depend on the simulated workload's data rather than on a pattern in the simulator's own control flow.</p>
-<pre><code>// branchy: one branch per element, mispredicts when cond is random
-for (i = 0; i &lt; n; i++) if (v[i] &lt; t) count++;
+<pre><code><span class="cm">// branchy: a store under the condition, so GCC keeps one jge per element</span>
+for (i = 0; i &lt; n; i++) if (v[i] &lt; t) out[k++] = i;
 
-// branchless: the comparison becomes data (cmp / setl / add), no branch to miss
-for (i = 0; i &lt; n; i++) count += v[i] &lt; t;
+<span class="cm">// branchless: store every time, advance k by the comparison (setl / add)</span>
+for (i = 0; i &lt; n; i++) { out[k] = i; k += v[i] &lt; t; }
 
-// select without a branch: cmov, or for two constants
-// arithmetic (GCC 15: cmp edi, 1 / sbb / and / add)
+<span class="cm">// select without a branch: cmov, or for two constants</span>
+<span class="cm">// arithmetic (GCC 15: cmp edi, 1 / sbb / and / add)</span>
 int lat = hit ? L1_LAT : MISS_LAT;</code></pre>
-<p>GCC 15 at <code>-O2</code> compiles the branchless count to <code>cmp</code>, <code>setl</code>, and <code>add</code> per element, and with <code>-march=haswell</code> it vectorizes it 8 elements at a time, which the branchy form can't be. Branchless isn't always faster, though. It turns a control dependency into a data dependency: the branchy code lets the core run ahead on a predicted outcome before the comparison's inputs arrive, while the branchless code must wait for them. When the branch is well predicted and the data comes from a cache miss, the branchy code wins.</p>
+<p>A plain count such as <code>if (v[i] &lt; t) count++;</code> needs no rewriting: GCC 15 at <code>-O2</code> if-converts it to <code>cmp</code>, <code>setg</code>, and <code>add</code> per element, and with <code>-march=haswell</code> vectorizes it 8 elements at a time, because the branch only guards an increment of a register. A conditional store is different. The compiler may not invent a store to <code>out[k]</code> on the path where the source doesn't store, so GCC 15 keeps a <code>jge</code> per element in the filter above, and that branch mispredicts whenever the condition is random. The branchless version stores on every iteration (so <code>out</code> needs room for <code>n</code> elements, since <code>k</code> never exceeds <code>i</code>) and turns the condition into data with <code>setl</code> and <code>add</code>. Branchless isn't always faster, though. It turns a control dependency into a data dependency: the branchy code lets the core run ahead on a predicted outcome before the comparison's inputs arrive, while the branchless code must wait for them. When the branch is well predicted and the data comes from a cache miss, the branchy code wins.</p>
 <p>Three other tools change how branches are laid out or remove them. <code>__builtin_expect(x, 0)</code> (C23 offers no standard spelling, and C++20 has <code>[[unlikely]]</code>) tells the compiler which path is cold, so it moves that path out of line and keeps the hot path as straight fall-through code. It changes code layout, not the hardware predictor, which learns from run-time history alone. A lookup table replaces a chain of <code>if</code>s or a <code>switch</code> with one load, which trades a possible misprediction for a load latency, a good trade when the table stays in L1. Bit tricks replace loops over flags, because one instruction does the whole scan: <code>__builtin_ctz(mask)</code> finds the first ready entry (<code>bsf</code>, or <code>tzcnt</code> with BMI), <code>__builtin_popcount(mask)</code> counts them (<code>popcnt</code> with <code>-mpopcnt</code> or <code>-march</code>), and <code>mask &amp;= mask - 1</code> clears the lowest set bit, so a loop over set bits runs once per set bit rather than once per position.</p>
 
 <h3 id="sec-arith">Arithmetic That Costs More Than It Looks</h3>
