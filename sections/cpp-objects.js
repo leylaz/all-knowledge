@@ -8,7 +8,7 @@ addPages("cpph", [
   id: "cpp-objects",
   region: "cpph",
   title: "Objects and Calls",
-  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
+  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "valinit", label: "Default, Value and Zero Initialization" }, { id: "vexing", label: "The Most Vexing Parse" }, { id: "ilist", label: "How Braces Pick an initializer_list Constructor" }, { id: "explicit", label: "Converting Constructors and explicit" }, { id: "delegate", label: "Delegating Constructors" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
   body: `
 <p>This page follows a C++ object through a call: how a member function finds its object, what name the linker sees, how references and return values travel through registers and memory, where the compiler plants constructor and destructor calls, and what a move actually does to the bytes. The next page, <a href="#/cpp-lifetime">Object Lifetime and RAII</a>, builds on it to explain why classes that own memory need the special member functions.</p>
 
@@ -921,6 +921,275 @@ int main() {
   bytes=65536 elem_=64 cap_=1024 head_=0 tail_=1 count_=1</code></pre>
 <p>Step 3 walks the six members in declaration order. <code>buf_</code>, <code>elem_</code> and <code>cap_</code> are in the list, so rule 1 applies, and the list is written in that same order, so there is no reorder warning. <code>head_</code>, <code>tail_</code> and <code>count_</code> are not, so rule 2 gives each its <code>= 0</code>. Now suppose someone deletes <code>elem_(elem_size)</code> from the list. <code>elem_</code> has no default, so rule 3 default-initializes it, and for a <code>std::size_t</code> that means its value is indeterminate. Nothing fails at construction: reading it later, as <code>push</code> does for the offset and the <code>memcpy</code> length, is undefined behavior. <code>buf_(elem_size * capacity)</code> would still be correct, because it reads the parameters, not <code>elem_</code>, which is the payoff of the rule of thumb from the previous section.</p>
 
+<h3 id="sec-valinit">Default, Value and Zero Initialization</h3>
+<p>C has one rule for a variable with no initializer: a local holds whatever bytes were in its stack slot, and a global or <code>static</code> is zero. C++ keeps both halves, but a class type adds a question C never had. When you write <code>T t{}</code> for a class whose constructor leaves a member out of its list, is that member zero or garbage? The answer depends on how the class declares its default constructor, not on what the constructor does, and getting it wrong costs in one of two directions. Either a struct you believed was zeroed carries stale fields into a calculation, or a hot path you believed was free pays for a zero-fill.</p>
+<p>The language has three kinds of initialization for this, and each of the three spellings below picks one:</p>
+<ul>
+<li><strong>Default-initialization</strong> is what <code>T t;</code> does, and what step 3 does to every member the list leaves out. It calls the default constructor, and for a scalar it does nothing at all, so the bytes stay as they were.</li>
+<li><strong>Value-initialization</strong> is what <code>T t{};</code> and <code>T t = T();</code> do for a class with a default constructor (since C++17 the second form initializes <code>t</code> directly, with no temporary). If the default constructor is <em>user-provided</em>, value-initialization just calls it. Otherwise it first zero-initializes the whole object and then calls the implicit constructor, which still has to run if some member has a constructor of its own.</li>
+<li><strong>Zero-initialization</strong> sets every scalar to 0 and every pointer to null. It is the first half of value-initialization, and it is also what every object with static storage gets before the program starts, which is why a global of a class type with a <code>constexpr</code> default constructor can sit in <code>.bss</code> (<a href="#/cpp-lifetime/handle">A Vector Is a Handle to Heap Memory</a>).</li>
+</ul>
+<p>The deciding word is user-provided: a constructor the user declared that is not defaulted or deleted <em>on its first declaration</em>. <code>InClass() = default;</code> inside the class is not user-provided, because the compiler sees at the declaration that the body is its own. <code>OutClass();</code> in the class with <code>OutClass::OutClass() = default;</code> in a .cpp file is user-provided, even though it generates the same empty body. The reason is what a caller can see. A translation unit that includes the header sees only the declaration, a promise of a body somewhere else that could do anything, so the compiler there can't decide to zero-fill on the strength of a body it has never read. The rule therefore keys on the first declaration, the one every caller sees. Four classes that differ only in that declaration show the effect, each constructed three ways in 0xAB-filled storage as in <a href="#/cpp-objects/listorder">the previous sections</a>:</p>
+<pre><code>struct NoCtor   { int64_t seq; int32_t qty; };                 <span class="cm">// no constructor at all</span>
+struct InClass  { InClass() = default; int64_t seq; int32_t qty; };
+struct OutClass { OutClass(); int64_t seq; int32_t qty; };
+OutClass::OutClass() = default;                                 <span class="cm">// defaulted outside the class</span>
+struct Empty    { Empty() {} int64_t seq; int32_t qty; };       <span class="cm">// empty body</span>
+
+template &lt;class T&gt; void show(const char* name) {
+    alignas(T) unsigned char s[sizeof(T)];
+    std::memset(s, 0xAB, sizeof s);
+    T* a = new (s) T;      <span class="cm">// initializes like T t;</span>
+    ...                    <span class="cm">// print, refill with 0xAB</span>
+    T* b = new (s) T{};    <span class="cm">// like T t{};</span>
+    ...
+    T* c = new (s) T();    <span class="cm">// like T t = T();</span>
+    ...
+}
+
+<span class="cm">// g++ -std=c++20 -O0 -Wall -Wextra valinit.cpp (no warnings, also clean under -fsanitize=address,undefined), output</span>
+  NoCtor    T t;        seq=0xabababababababab qty=0xabababab
+  NoCtor    T t{};      seq=0 qty=0
+  NoCtor    T t = T();  seq=0 qty=0
+  InClass   T t;        seq=0xabababababababab qty=0xabababab
+  InClass   T t{};      seq=0 qty=0
+  InClass   T t = T();  seq=0 qty=0
+  OutClass  T t;        seq=0xabababababababab qty=0xabababab
+  OutClass  T t{};      seq=0xabababababababab qty=0xabababab
+  OutClass  T t = T();  seq=0xabababababababab qty=0xabababab
+  Empty     T t;        seq=0xabababababababab qty=0xabababab
+  Empty     T t{};      seq=0xabababababababab qty=0xabababab
+  Empty     T t = T();  seq=0xabababababababab qty=0xabababab</code></pre>
+<p><code>T t;</code> leaves the bytes alone in every case, since default-initialization of a scalar does nothing. The braces zero <code>NoCtor</code> and <code>InClass</code>. (<code>NoCtor{}</code> is technically aggregate initialization, since a class with no user-declared constructor, no private members and no virtual functions is an aggregate, and a member the braces don't mention is initialized from <code>{}</code>, which is 0 for an integer. The result is the same.) <code>OutClass</code> and <code>Empty</code> stay 0xAB under every spelling, because their constructors are user-provided and value-initialization just calls them. <code>OutClass</code> is the trap: its source looks exactly like <code>InClass</code>, with one line moved to a .cpp file. The assembly shows the zero-fill as ordinary stores the caller emits before (or instead of) the constructor call:</p>
+<pre><code><span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, endbr64 and directives trimmed</span>
+in_default(InClass*):                 <span class="cm">// new (p) InClass;</span>
+    ret                                <span class="cm">// nothing: the implicit constructor is trivial</span>
+in_braces(InClass*):                  <span class="cm">// new (p) InClass{};</span>
+    pxor    xmm0, xmm0
+    movups  XMMWORD PTR [rdi], xmm0    <span class="cm">// zero all 16 B, padding included</span>
+    ret
+out_braces(OutClass*):                <span class="cm">// new (p) OutClass{};</span>
+    ret                                <span class="cm">// the user-provided (empty) constructor, inlined: no zeroing</span>
+str_braces(WithStr*):                 <span class="cm">// struct WithStr { WithStr() = default; int64_t seq; std::string sym; };</span>
+    pxor    xmm0, xmm0
+    lea     rax, 24[rdi]               <span class="cm">// &amp;sym's inline buffer</span>
+    mov     QWORD PTR 32[rdi], 0
+    movups  XMMWORD PTR [rdi], xmm0    <span class="cm">// zero-initialize all 40 B first...</span>
+    movups  XMMWORD PTR 16[rdi], xmm0
+    mov     QWORD PTR 8[rdi], rax      <span class="cm">// ...then std::string() points sym at its inline buffer</span>
+    ret
+book_braces(Book*):                   <span class="cm">// struct Book { int64_t px[512]; };  new (p) Book{};</span>
+    mov     ecx, 512
+    xor     eax, eax
+    rep stosq                          <span class="cm">// 512 stores of 8 B: all 4 KB zeroed</span>
+    ret</code></pre>
+<p><code>WithStr</code> shows the two halves of value-initialization in order. The whole object is zeroed, then the implicit default constructor runs <code>std::string()</code>, which overwrites the pointer field with the address of the string's own inline buffer (<a href="#/cpp-containers/sso">Short Strings</a>). Zeroing <code>seq</code> was the point, and zeroing the string's fields first is redundant work GCC doesn't remove. <code>Book</code> shows the cost scaling with size: the braces cost a 4 KB fill on every construction, and <code>new (p) Book;</code> costs nothing. So the choice follows from how the object is used. A buffer the next instruction overwrites in full should be default-initialized, and a struct that is read before every field is written should be value-initialized or given default member initializers (<a href="#/cpp-objects/nsdmi">Default Member Initializers</a>), which make the zero independent of how the caller spells the construction.</p>
+<p>One warning about reproducing the table above: build it at <code>-O2</code> and the <code>OutClass</code> and <code>Empty</code> rows print 0 instead of 0xAB. The memory wasn't zeroed. GCC's <code>-flifetime-dse</code> optimization, on by default when optimizing, treats an object's bytes as indeterminate from the moment its constructor starts, so the <code>memset</code> right before the placement new is a dead store, and GCC deletes it. The stack happened to hold zeros. Building with <code>-fno-lifetime-dse</code> brings the 0xAB rows back. It is the same lesson as the end of the previous section: reading an indeterminate value is undefined behavior, and the optimizer is entitled to make it print anything. To check a class yourself, compile a function that does <code>new (p) T{}</code> at <code>-O2 -S</code> and look for zeroing stores or a <code>memset</code> call, or test <code>std::is_trivially_default_constructible_v&lt;T&gt;</code>, which is false for any user-provided default constructor.</p>
+
+<h3 id="sec-vexing">The Most Vexing Parse</h3>
+<p>C++ inherited C's declaration grammar, and two pieces of it collide with constructor syntax. <code>int f();</code> declares a function, and a declarator may sit in redundant parentheses, so <code>int (x);</code> declares a variable <code>x</code>. A constructor call written with parentheses uses the same tokens, so some statements can be read either as an object definition or as a declaration. The standard settles every such case the same way: if a statement can be a declaration, it is one ([dcl.ambig.res]). The rule keeps every valid C declaration meaning what it meant in C, and the price is that some lines that look like they construct an object declare a function instead and construct nothing:</p>
+<pre><code>struct Timer  { Timer(); ~Timer(); void start(); };
+struct Buffer { Buffer() : bytes_(4096) {} std::size_t bytes_; };
+struct Ring   { explicit Ring(Buffer b) : bytes_(b.bytes_) {} std::size_t size() const; std::size_t bytes_; };
+
+int main() {
+    Timer t();               <span class="cm">// declares a function t() returning Timer</span>
+    Ring r(Buffer());        <span class="cm">// declares a function r taking a function pointer</span>
+    t.start();
+    std::printf("%zu\\n", r.size());
+}
+
+<span class="cm">// g++ -std=c++20 -O2 -Wall -Wextra -c vexing.cpp (notes trimmed)</span>
+vexing.cpp:20:12: warning: empty parentheses were disambiguated as a function declaration [-Wvexing-parse]
+   20 |     Timer t();
+      |            ^~
+vexing.cpp:21:11: warning: parentheses were disambiguated as a function declaration [-Wvexing-parse]
+   21 |     Ring r(Buffer());
+      |           ^~~~~~~~~~
+vexing.cpp:23:7: error: request for member ‘start’ in ‘t’, which is of non-class type ‘Timer()’
+   23 |     t.start();
+      |       ^~~~~
+vexing.cpp:24:28: error: request for member ‘size’ in ‘r’, which is of non-class type ‘Ring(Buffer (*)())’
+   24 |     std::printf("%zu\\n", r.size());
+      |                            ^~~~</code></pre>
+<p><code>Timer t();</code> is the simple case: a name, then an empty parameter list, which is a function declaration, exactly as in C. <code>Ring r(Buffer());</code> is the case that gave the parse its name. Inside a parameter list, <code>Buffer()</code> can be read as an unnamed parameter of type "function taking nothing and returning Buffer", and a parameter of function type is adjusted to a pointer, as an array parameter is in C. So <code>r</code> becomes a function taking a <code>Buffer (*)()</code> and returning <code>Ring</code>, which is exactly the type GCC prints in the error. Neither line emits a single instruction or calls a constructor, and the errors only appear because the next lines use <code>t</code> and <code>r</code> as objects.</p>
+<p>That makes the dangerous case the object you never use, such as a scope timer or a lock guard, whose whole job is its constructor and destructor. Then nothing fails to compile. A lock written with the redundant-parentheses form is the worst version:</p>
+<pre><code>std::mutex book_mtx;
+int64_t fills = 0;
+
+void on_fill() {
+    std::unique_lock&lt;std::mutex&gt;(book_mtx);   <span class="cm">// meant: lock book_mtx for this scope</span>
+    ++fills;
+}
+
+<span class="cm">// g++ -std=c++20 -O2 -Wall -Wextra -masm=intel -S (notes trimmed)</span>
+vexing_lock.cpp:8:33: warning: unnecessary parentheses in declaration of ‘book_mtx’ [-Wparentheses]
+on_fill():
+    add   QWORD PTR fills[rip], 1   <span class="cm">// the whole function: no lock, no unlock</span>
+    ret</code></pre>
+<p>The line reads as <code>std::unique_lock&lt;std::mutex&gt; book_mtx;</code> with parentheses around the name: a new local called <code>book_mtx</code> that shadows the global, built by <code>unique_lock</code>'s default constructor, which owns no mutex. The increment runs unlocked, and the generated code is one <code>add</code>. GCC reports it only under <code>-Wparentheses</code> (in <code>-Wall</code>), and Clang 21 under <code>-Wvexing-parse</code> ("parentheses were disambiguated as redundant parentheses around declaration of variable named 'book_mtx'"). <code>std::lock_guard</code> has no default constructor, so the same mistake with it fails to compile ("no matching function for call to ‘std::lock_guard&lt;std::mutex&gt;::lock_guard()’"), which is one reason to prefer it for a plain scoped lock. Giving the guard a name, <code>std::unique_lock&lt;std::mutex&gt; lk(book_mtx);</code>, is the fix.</p>
+<p>Braces end the ambiguity because no declarator can begin with <code>{</code>, so a braced initializer can only start an object definition. <code>Timer t{};</code> and <code>Ring r{Buffer{}};</code> both construct objects, and so does <code>Ring r((Buffer()));</code>, since a parameter declaration can't begin with a parenthesis either. The braces aren't a pure spelling change: <code>Timer t{}</code> value-initializes and <code>Timer t;</code> default-initializes, which by the previous section differ for a class whose default constructor isn't user-provided. The same ambiguity inside a class body is why a default member initializer can't use parentheses at all (<a href="#/cpp-objects/nsdmi">Default Member Initializers</a>). To catch both forms, build with <code>-Wall</code> (GCC's <code>-Wvexing-parse</code> is on by default and <code>-Wparentheses</code> is in <code>-Wall</code>) and treat the warnings as errors.</p>
+
+<h3 id="sec-ilist">How Braces Pick an initializer_list Constructor</h3>
+<p>C++11 made braces a uniform way to initialize anything, partly to end the vexing parse and to reject narrowing, and partly so a container could be written as its list of elements, <code>{100, 200, 300}</code>. The two goals collide in any class that has both a list constructor and ordinary ones, because <code>{10, 1}</code> could mean the list of 10 and 1 or the arguments 10 and 1. The everyday consequence, that <code>vector&lt;int&gt; v{10, 1}</code> is two elements and <code>v(10, 1)</code> is ten, is on <a href="#/stl-containers/declare">Declaring and Initializing</a>. This section covers the mechanism underneath it, because the same mechanism decides what a braced list costs.</p>
+<p>A <code>std::initializer_list&lt;E&gt;</code> is not a container. In libstdc++ it is two fields, <code>_M_array</code> (a pointer) and <code>_M_len</code>, 16 B in all. For a braced list, the compiler creates a hidden array of <code>const E</code>, the <em>backing array</em>, initializes each element from the braces, and passes the constructor a list object that points at it. Overload resolution for braces then runs in two phases ([over.match.list]):</p>
+<ol>
+<li>If the class has any constructor whose first parameter is a <code>std::initializer_list</code>, only those are considered, with the whole braced list as a single argument. If one is viable, it wins, even when an ordinary constructor would match the elements exactly.</li>
+<li>Only if no list constructor is viable are all constructors considered, with the elements as separate arguments.</li>
+</ol>
+<p>Empty braces are the exception: <code>{}</code> on a class with a default constructor value-initializes, by the first section above, and never reaches the list constructor. A class with three constructors shows each path:</p>
+<pre><code>struct Levels {
+    Levels();
+    Levels(int count, int px);
+    Levels(std::initializer_list&lt;double&gt; l);
+};
+
+<span class="cm">// each constructor prints its signature, output of g++ -std=c++20 -O2 -Wall -Wextra</span>
+Levels a(10, 1);    <span class="cm">//   Levels(int=10, int=1)                       parentheses never see the list constructor</span>
+Levels b{10, 1};    <span class="cm">//   Levels(initializer_list&lt;double&gt;), size 2     phase 1 wins, int converts to double</span>
+Levels c{};         <span class="cm">//   Levels()                                    empty braces: value-initialization</span>
+Levels d({});       <span class="cm">//   Levels(initializer_list&lt;double&gt;), size 0     an explicit empty list argument</span></code></pre>
+<p>Phase 1 doesn't back off when the list constructor is a bad fit. With <code>int</code> variables instead of constants, <code>Levels b{count, px}</code> still selects <code>initializer_list&lt;double&gt;</code>, and converting a non-constant <code>int</code> to <code>double</code> is narrowing, which is ill-formed inside braces. (A constant that fits exactly, like 10, is not narrowing.) The two compilers report it differently:</p>
+<pre><code><span class="cm">// g++ -std=c++20 -O2 -Wall -Wextra -c ilist_err.cpp: a warning, and the object file is built</span>
+ilist_err.cpp:12:14: warning: narrowing conversion of ‘count’ from ‘int’ to ‘double’ [-Wnarrowing]
+   12 |     Levels b{count, px};
+      |              ^~~~~
+
+<span class="cm">// clang++-21 -std=c++20 -Wall -Wextra -c ilist_err.cpp: an error</span>
+ilist_err.cpp:12:14: error: non-constant-expression cannot be narrowed from type 'int' to 'double' in initializer list [-Wc++11-narrowing]</code></pre>
+<p>GCC documents this split: narrowing a constant is an error, and narrowing a non-constant is only a warning. So code that builds with GCC can fail with Clang, and <code>-Werror=narrowing</code> makes GCC agree with Clang. Either way the ordinary <code>(int, int)</code> constructor is never chosen, so a class should add a list constructor only when braces of its element type really do mean "these elements".</p>
+<p>The backing array also explains what a list costs. Its elements are <code>const</code>, so a container can only copy out of it, never move, and the array is destroyed at the end of the full expression. With an element type that prints its constructors:</p>
+<pre><code>std::vector&lt;Sym&gt; v{"AAPL", "MSFT"};
+
+<span class="cm">// g++ -std=c++20 -O2 -Wall -Wextra ilist.cpp, output</span>
+  Sym(const char*=AAPL)       <span class="cm">// the backing array, element 0</span>
+  Sym(const char*=MSFT)       <span class="cm">// element 1</span>
+  Sym(const Sym&amp;) copy AAPL   <span class="cm">// vector copies each element into its heap buffer</span>
+  Sym(const Sym&amp;) copy MSFT
+  ~Sym() MSFT                 <span class="cm">// the backing array dies at the semicolon, in reverse</span>
+  ~Sym() AAPL
+end of scope
+  ~Sym() AAPL                 <span class="cm">// the vector's elements</span>
+  ~Sym() MSFT</code></pre>
+<p>Every element is built twice, even though <code>Sym</code> has a <code>noexcept</code> move constructor, and for a <code>std::string</code> longer than the inline buffer each copy is an allocation. The same rule makes a list of move-only elements impossible. <code>std::vector&lt;std::unique_ptr&lt;Req&gt;&gt; q{std::make_unique&lt;Req&gt;(), std::make_unique&lt;Req&gt;()};</code> fails inside libstdc++ with "use of deleted function ‘std::unique_ptr&lt;...&gt;::unique_ptr(const std::unique_ptr&lt;...&gt;&amp;)’", because copying out of the const array needs the copy constructor <code>unique_ptr</code> deletes. The fix in both cases is <code>reserve</code> followed by <code>emplace_back</code>, which builds each element once, in place. For trivially copyable elements the backing array costs nothing, because the compiler folds it into constants:</p>
+<pre><code>std::vector&lt;int64_t&gt; make_levels() { return {100250, 100275, 100300, 100325}; }
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, directives trimmed</span>
+make_levels():
+    push    rbx
+    mov     rbx, rdi                    <span class="cm">// the return slot</span>
+    mov     edi, 32
+    call    operator new(unsigned long)@PLT    <span class="cm">// 4 elements × 8 B</span>
+    movdqa  xmm0, XMMWORD PTR .LC0[rip]   <span class="cm">// {100250, 100275} from .rodata</span>
+    lea     rdx, 32[rax]
+    mov     QWORD PTR [rbx], rax        <span class="cm">// _M_start</span>
+    movups  XMMWORD PTR [rax], xmm0
+    movdqa  xmm0, XMMWORD PTR .LC1[rip]   <span class="cm">// {100300, 100325}</span>
+    mov     QWORD PTR 16[rbx], rdx      <span class="cm">// _M_end_of_storage</span>
+    movups  XMMWORD PTR 16[rax], xmm0
+    mov     rax, rbx
+    mov     QWORD PTR 8[rbx], rdx       <span class="cm">// _M_finish</span>
+    pop     rbx
+    ret</code></pre>
+<p>No list object, no loop and no constructor call survive. To check a class yourself, give its element type printing constructors as above, or compile at <code>-O2 -S</code> and count the copy-constructor calls between the list's construction and its destruction.</p>
+
+<h3 id="sec-explicit">Converting Constructors and explicit</h3>
+<p>In C, passing an <code>int</code> where a <code>double</code> is expected converts silently. C++ extends implicit conversion to class types: a constructor that can be called with one argument, and isn't marked <code>explicit</code>, is a <em>converting constructor</em>, and the compiler calls it on its own whenever that makes an argument's type match. That is what lets a string literal be passed where a <code>const std::string&amp;</code> is expected. It is also a cost nobody wrote and a type check nobody gets, and both are worth seeing in the generated code.</p>
+<p>The cost first. Passing a literal to a function that takes a class by const reference makes the caller build a temporary of that class in its own frame, pass its address, and destroy it at the end of the full expression:</p>
+<pre><code>struct Symbol {
+    Symbol(const char* s) : name_(s) {}    <span class="cm">// converting constructor</span>
+    std::string name_;
+};
+void route(const Symbol&amp; s);
+void route_aapl() { route("AAPL"); }
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S, canary and directives trimmed</span>
+route_aapl():
+    push    r14
+    push    rbx
+    sub     rsp, 56
+    ...
+    mov     rdi, rsp                         <span class="cm">// this = the temporary, at rsp</span>
+    lea     rbx, 16[rsp]                     <span class="cm">// its inline buffer</span>
+    mov     DWORD PTR 16[rsp], 1280328001    <span class="cm">// 0x4C504141, "AAPL" in little-endian order</span>
+    mov     QWORD PTR [rsp], rbx             <span class="cm">// pointer = inline buffer</span>
+    mov     QWORD PTR 8[rsp], 4              <span class="cm">// size = 4</span>
+    mov     BYTE PTR 20[rsp], 0              <span class="cm">// terminator</span>
+    call    route(Symbol const&amp;)@PLT
+    mov     rdi, QWORD PTR [rsp]             <span class="cm">// destroy the temporary:</span>
+    cmp     rdi, rbx                         <span class="cm">// heap buffer only if the pointer moved off the inline one</span>
+    je      .L1
+    ...
+    call    operator delete(void*, unsigned long)@PLT
+.L1:
+    ...                                      <span class="cm">// plus a landing pad that destroys it if route throws</span></code></pre>
+<p>"AAPL" fits in the string's inline buffer, so GCC builds the temporary with four stores and no allocation. A symbol longer than 15 characters doesn't fit, and then every call allocates the temporary's buffer, copies the characters, and frees the buffer after the call returns, all for a value the callee only reads. Taking <code>std::string_view</code> (two registers, no ownership) instead of <code>const Symbol&amp;</code> removes the temporary entirely when the function only reads the name.</p>
+<p>The type check is the bigger issue. Two wrapper types with converting constructors from <code>int64_t</code> look safer than raw integers, but the conversions let swapped arguments through:</p>
+<pre><code>struct Px  { Px(int64_t v) : v_(v) {} int64_t v_; };
+struct Qty { Qty(int64_t v) : v_(v) {} int64_t v_; };
+void submit(Px px, Qty qty);
+void on_signal(int64_t px, int64_t qty) { submit(qty, px); }    <span class="cm">// swapped, and it compiles</span>
+
+<span class="cm">// g++ -std=c++20 -O2 -masm=intel -S: no diagnostic</span>
+on_signal(long, long):
+    mov   rax, rdi
+    mov   rdi, rsi                  <span class="cm">// qty becomes the price</span>
+    mov   rsi, rax                  <span class="cm">// px becomes the quantity</span>
+    jmp   submit(Px, Qty)@PLT</code></pre>
+<p>Each wrapper is trivially copyable and 8 B, so it travels in a register and the conversions compile to nothing. The only trace of the bug is the register swap. Marking both constructors <code>explicit</code> removes them from implicit conversion, while leaving them usable when the code names the type:</p>
+<pre><code>struct Px  { explicit Px(int64_t v) : v_(v) {} int64_t v_; };
+struct Qty { explicit Qty(int64_t v) : v_(v) {} int64_t v_; };
+submit(Px{px}, Qty{qty});           <span class="cm">// fine: direct-initialization names the type</span>
+submit(qty, px);                    <span class="cm">// error: could not convert ‘qty’ from ‘int64_t’ {aka ‘long int’} to ‘Px’</span>
+Px p = px;                          <span class="cm">// error: conversion from ‘int64_t’ {aka ‘long int’} to non-scalar type ‘Px’ requested</span></code></pre>
+<p>The second error shows what <code>explicit</code> keys on. <code>Px p = px;</code> is copy-initialization, the form used for function arguments and return values, and an explicit constructor isn't a candidate there. <code>Px p{px}</code> and <code>Px p(px)</code> are direct-initialization, which can call it. The same keyword works on conversion functions, where it matters most for <code>operator bool</code>. An <code>explicit operator bool() const</code> on a handle still works in <code>if (h)</code>, <code>!h</code> and <code>h &amp;&amp; ...</code>, which the language calls contextual conversions, but <code>int n = h;</code> fails with "cannot convert ‘Handle’ to ‘int’ in initialization", where a plain <code>operator bool</code> would have converted <code>h</code> to 0 or 1 and kept going. The examples on this page mark their one-argument constructors <code>explicit</code> (Buffer, <code>Session(int)</code>, Ring) for this reason: a buffer size, a sequence number and a buffer are not interchangeable with what they are built from, so the conversion should be written where it happens. Leave a constructor implicit only when the two types really are the same value in different forms, as with <code>std::string</code> from a literal. clang-tidy's <code>google-explicit-constructor</code> check flags the rest.</p>
+
+<h3 id="sec-delegate">Delegating Constructors</h3>
+<p>Classes with several constructors share setup code. Before C++11 the usual answer was a private <code>init()</code> member function called from every constructor body, and the earlier sections show what that costs: by the time a body runs, step 3 has already default-constructed every member, so <code>init()</code> assigns over them (the double construction from <a href="#/cpp-objects/init">Initializer Lists Versus Assignment in the Body</a>), and const and reference members can't be set from it at all. A delegating constructor names another constructor of the same class as its whole initializer list, so the shared code runs as a real constructor, in step 3:</p>
+<pre><code>struct Conn {
+    Conn(const char* host, int port) : tag_(host), port_(port) {}   <span class="cm">// the target</span>
+    Conn(const char* host) : Conn(host, 443) { handshake(port_); }   <span class="cm">// delegates, then runs its own body</span>
+    ~Conn();
+    Tag tag_;
+    int port_;
+};</code></pre>
+<p>The target constructor runs completely, steps 1 to 4, building every member in declaration order and running its own body. Only then does the delegating constructor's body run. Since every member is already constructed when the target returns, there is nothing left for the delegating constructor's list to do, and the language forbids it to add anything. GCC rejects <code>Conn(const char* host) : Conn(host, 443), retries_(3) {}</code> with "mem-initializer for ‘Conn::retries_’ follows constructor delegation", and Clang 21 says "an initializer for a delegating constructor must appear alone". In the assembly the delegation is an ordinary call with the same <code>this</code>:</p>
+<pre><code><span class="cm">// g++ -std=c++20 -O2 -fno-inline -S, raw symbols, directives trimmed (-masm=intel for the instructions)</span>
+_ZN4ConnC2EPKc:                        <span class="cm">// Conn::Conn(const char*)</span>
+    push  r14
+    mov   edx, 443                       <span class="cm">// the delegated argument; rdi (this) and rsi (host) pass through</span>
+    push  rbx
+    mov   rbx, rdi
+    sub   rsp, 8
+    call  _ZN4ConnC1EPKci                <span class="cm">// Conn::Conn(const char*, int), the whole target</span>
+    mov   edi, DWORD PTR 8[rbx]          <span class="cm">// the body: handshake(port_)</span>
+    call  _Z9handshakei@PLT
+    add   rsp, 8
+    pop   rbx
+    pop   r14
+    ret
+_ZN4ConnC2EPKc.cold:                   <span class="cm">// landing pad, reached if handshake throws</span>
+    mov   rdi, rbx
+    call  _ZN4ConnD1Ev                   <span class="cm">// Conn::~Conn(), the whole destructor</span>
+    mov   rdi, r14
+    call  _Unwind_Resume@PLT</code></pre>
+<p>The call goes to the target's C1 symbol, which GCC defines as an alias of C2 since <code>Conn</code> has no virtual bases (<a href="#/cpp-objects/ctor">A Constructor Fills In Reserved Storage</a>). Without <code>-fno-inline</code>, GCC inlines the target and the call disappears. The landing pad is the interesting part. A non-delegating constructor's pad destroys only the members built so far, as in the <code>Engine</code> practice problem at the end of this page. This one calls the complete destructor, <code>~Conn()</code>, because the standard says an object counts as constructed once any constructor of it, here the target, has completed. If the delegating body then throws, the object's destructor runs. A trace with <code>Tag</code> members that print shows the difference:</p>
+<pre><code><span class="cm">// Conn's delegating body throws, Plain's ordinary body throws. g++ -std=c++20 -O2 -Wall -Wextra</span>
+<span class="cm">// -fsanitize=address,undefined delegate.cpp, output</span>
+Conn c("feed-a");
+  build feed-a
+  target body: port 443
+  delegating body: handshake fails, throw
+  ~Conn body, port 443          <span class="cm">// the destructor body runs</span>
+  destroy feed-a
+  caught handshake
+Plain p("feed-b");
+  build feed-b
+  body: handshake fails, throw
+  destroy feed-b                <span class="cm">// members only, ~Plain's body never runs</span>
+  caught handshake</code></pre>
+<p>The consequence is a technique. Write a private target constructor that only acquires the resource and records it in members, and have the public constructors delegate to it and then do the steps that can fail. If one of those steps throws, the destructor releases the resource, which an ordinary constructor can't rely on. The trap is a cycle. Two constructors that delegate to each other, <code>Loop() : Loop(0) {}</code> and <code>Loop(int) : Loop() {}</code>, are ill-formed with no diagnostic required, and GCC 15 compiles them without a word, even with <code>-Wall -Wextra</code>. The program segfaults from stack overflow at <code>-O0</code> and spins forever at <code>-O2</code>, where GCC turns the mutual calls into a loop. Clang 21 rejects the cycle with "constructor for 'Loop' creates a delegation cycle", a good reason to build with both compilers.</p>
+
 <h3 id="sec-rvo">Returning Objects: Return Slots and Elision</h3>
 <p>Returning a struct needs somewhere to put it. The System V x86-64 ABI, which the Itanium C++ ABI builds on, has two answers. An object of up to 16 B that is trivial for the purposes of calls (no user-provided copy constructor, move constructor or destructor) comes back in registers, <code>rax</code> and <code>rdx</code> (or <code>xmm0</code> and <code>xmm1</code> for floating-point members), which is free. A user-written copy assignment doesn't matter here, because returning never assigns. Anything larger, and any type that is "non-trivial for the purposes of calls" (it has a non-trivial copy constructor, move constructor or destructor), is returned in memory: the caller reserves space in its own frame and passes the address as a hidden first argument in <code>rdi</code>, the callee constructs the result at that address and returns the same address in <code>rax</code>. The visible arguments shift over by one register.</p>
 <p>The rule about non-trivial types follows from what registers can't do. An object with a user-written copy constructor or destructor may care about its own address (it might store a pointer to itself, or register itself in a list), and a register has no address. So once a type has such a member, the ABI keeps it in memory at a real address the whole time, even if it is only 16 B. The same 16 B struct goes either way depending on that one property:</p>
@@ -1007,7 +1276,7 @@ move_into(...):                           <span class="cm"># rdi = dst, rsi = sr
 <p>Eight instructions, no call to <code>operator new</code>, no loop. The copy constructor of the same vector calls <code>operator new</code> for <code>size() × 8 B</code> and then <code>memcpy</code>. Zeroing the source is not optional: the source's destructor will still run, and if it still pointed at the buffer it would free memory the destination now owns. A runtime check after <code>auto b = std::move(a)</code> on a 1000-element vector prints <code>b.data()</code> equal to the old buffer and <code>a.data() = nullptr</code>, <code>a.size() = 0</code>, <code>a.capacity() = 0</code>. The standard only promises that a moved-from library object is "valid but unspecified", but libstdc++'s vector and long strings are empty after a move, as the code shows.</p>
 <p>It follows that a move is cheaper than a copy only for types that own something through a pointer. Moving a <code>std::array&lt;uint64_t, 4&gt;</code> compiles to two 16 B loads and two 16 B stores, the same as copying it, because the elements are inside the object and have to be copied to get them to the new address. The same is true of a plain struct, an <code>int</code>, and a <code>std::string</code> short enough for its small buffer.</p>
 <p>Two rules about names trip people up, and both follow from "an lvalue is anything with a name". A named parameter of type <code>Order&amp;&amp;</code> is an lvalue inside the function, because it has a name and can be used again on the next line. Passing it on as <code>submit(o)</code> calls the copy overload, and you need <code>submit(std::move(o))</code> (or <code>std::forward</code> in a template) to keep moving. And <code>std::move</code> on a <code>const</code> object yields <code>const Order&amp;&amp;</code>, which can't bind to <code>Order&amp;&amp;</code>, so overload resolution silently falls back to the copy constructor. Writing move constructors and deciding when the compiler writes them for you is the subject of <a href="#/cpp-lifetime/move">Object Lifetime and RAII</a>.</p>
-<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.mem] (default member initializers), [dcl.init] (default initialization), [class.copy.elision], [intro.object] (implicit object creation) · P0593R6, Implicit creation of objects for low-level object manipulation · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the constructor examples from Initializer Lists Versus Assignment in the Body onward also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings</p>
+<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.mem] (default member initializers), [dcl.init] (default, value and zero initialization), [dcl.fct.def.default] (user-provided), [dcl.ambig.res] (the vexing parse), [dcl.init.list] and [over.match.list] (initializer_list), [class.conv.ctor] (explicit), [except.ctor] (delegating constructors that throw), [class.copy.elision], [intro.object] (implicit object creation) · P0593R6, Implicit creation of objects for low-level object manipulation · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the constructor examples from Initializer Lists Versus Assignment in the Body onward also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings · the sections from Default, Value and Zero Initialization through Delegating Constructors compiled with -std=c++20 on GCC 15.2 and Clang 21.1.8 · GCC 15 manual (-Wnarrowing, -flifetime-dse) · libstdc++ 15 initializer_list header · timings on an i7-8565U under WSL2</p>
 `,
   practice: {
     guided: [
@@ -1064,6 +1333,41 @@ int main() {
 <li><strong>No destructor body.</strong> <code>Engine</code>'s lifetime would have begun only when its constructor completed. It didn't, so there is no <code>Engine</code> to destroy, and <code>~Engine body</code> is not printed. Running it would be wrong anyway, since it could touch <code>risk</code> and <code>log</code>, which don't exist.</li>
 <li><strong>The handler.</strong> The exception reaches <code>main</code>'s <code>catch</code>, which prints <code>caught risk</code>. The full output is <code>build Feed</code>, <code>build book</code>, <code>throw in risk</code>, <code>destroy book</code>, <code>destroy Feed</code>, <code>caught risk</code>. The design lesson: a resource acquired in <code>Engine()</code>'s body would leak if a later step threw, so each resource belongs in its own member whose destructor releases it.</li>
 </ol>`
+      },
+      {
+        q: `<p>A trading gateway's per-session counters sometimes start with huge reject counts. For each of the four constructions below, which fields start at 0 and which keep the 0xAB fill, and why does the same <code>Stats</code> member come out differently in cases 1 and 3?</p><pre><code>struct Stats {                 <span class="cm">// stats.h</span>
+    Stats();
+    uint64_t msgs;
+    uint64_t max_ns;
+};
+Stats::Stats() = default;      <span class="cm">// stats.cpp</span>
+
+struct Counters {
+    Counters() = default;
+    uint64_t fills;
+    uint64_t rejects;
+    Stats stats;
+};
+
+struct Session {
+    Session() : fills(0) {}
+    uint64_t fills;
+    uint64_t rejects;
+    Stats stats;
+};
+
+Stats s{};          <span class="cm">// case 1</span>
+Counters c;         <span class="cm">// case 2</span>
+Counters c{};       <span class="cm">// case 3</span>
+Session x{};        <span class="cm">// case 4</span></code></pre><p>Given:</p><ul><li>Each object is built with placement new in 64 B of storage filled with 0xAB just before, and the four lines show the declaration each placement new is equivalent to</li><li>Built with GCC 15 at <code>-O0</code>, so the fill is not removed as a dead store</li><li>Standard C++20 initialization rules</li></ul>`,
+        a: `<ol class="steps">
+<li><strong>Classify the default constructors.</strong> <code>Stats()</code> is declared without <code>= default</code> and defaulted later in stats.cpp, so its first declaration is not defaulted and it is user-provided. <code>Counters() = default;</code> is defaulted on its first declaration, so it is not user-provided. It is still non-trivial, because it has to call <code>Stats()</code>. <code>Session()</code> has a body, so it is user-provided.</li>
+<li><strong>Case 1, <code>Stats s{};</code></strong> Value-initialization of a class with a user-provided default constructor only calls that constructor. <code>Stats()</code> has no list and an empty body, so <code>msgs</code> and <code>max_ns</code> both keep 0xABABABABABABABAB.</li>
+<li><strong>Case 2, <code>Counters c;</code></strong> Default-initialization calls the implicit constructor. Step 3 default-initializes <code>fills</code> and <code>rejects</code>, which for scalars does nothing, and calls <code>Stats()</code>, which writes nothing either. Every field keeps the fill. (In the standard these fields have indeterminate values and reading them is undefined behavior. 0xAB is what this <code>-O0</code> build shows.)</li>
+<li><strong>Case 3, <code>Counters c{};</code></strong> The default constructor is not user-provided, so value-initialization first zero-initializes the whole <code>Counters</code> object, including the bytes of its <code>stats</code> member, and only then calls the implicit constructor. That calls <code>Stats()</code>, which writes nothing, so the zeros survive: all four fields are 0. This answers the second question. The zero-fill belongs to the enclosing object's value-initialization and covers everything inside it. Whether <code>Stats</code> has a user-provided constructor only matters when a <code>Stats</code> is itself the object being value-initialized, as in case 1.</li>
+<li><strong>Case 4, <code>Session x{};</code></strong> <code>Session()</code> is user-provided, so value-initialization only calls it. Its list sets <code>fills</code> to 0, and step 3 default-initializes the rest: <code>rejects</code>, <code>stats.msgs</code> and <code>stats.max_ns</code> keep 0xAB. This is the bug in the report: in production the storage holds whatever was there before, so <code>rejects</code> starts at a stale value.</li>
+<li><strong>The fix.</strong> Give the fields default member initializers, <code>uint64_t rejects = 0;</code> in <code>Session</code> and <code>uint64_t msgs = 0, max_ns = 0;</code> in <code>Stats</code>. Every constructor that doesn't name a member then uses its default, so the result no longer depends on how the class declares its constructor or how the caller spells the construction.</li>
+</ol>`
       }
     ],
     interview: [
@@ -1116,6 +1420,40 @@ submit(std::move(c));            <span class="cm">// 6</span></code></pre><p>Giv
 <li><strong>Call 4, <code>const Order&amp;</code>.</strong> Inside <code>forward_it</code>, <code>o</code> has type <code>Order&amp;&amp;</code> but is a name, so the expression <code>o</code> is an lvalue and the copy overload runs.</li>
 <li><strong>Call 5, <code>Order&amp;&amp;</code>.</strong> <code>std::move(o)</code> restores the rvalue category.</li>
 <li><strong>Call 6, <code>const Order&amp;</code>, the bug.</strong> <code>std::move(c)</code> has type <code>const Order&amp;&amp;</code>. It can't bind to <code>Order&amp;&amp;</code>, since that would let the callee modify a const object, but it can bind to <code>const Order&amp;</code>. So the code reads as a move and silently copies the string (and allocates, if it is longer than 15 characters). The same thing happens with <code>std::move</code> on a member inside a <code>const</code> member function. Running the program prints, in order, <code>const Order&amp;</code>, <code>Order&amp;&amp;</code>, <code>Order&amp;&amp;</code>, <code>const Order&amp;</code>, <code>Order&amp;&amp;</code>, <code>const Order&amp;</code>.</li>
+</ol>`
+      },
+      {
+        q: `<p>A matching engine's fill counter loses increments when several threads report fills at once, even though the function looks locked. What did the compiler build from the locking line, why did it compile without a diagnostic, and what would have made it fail the build?</p><pre><code>std::mutex book_mtx;
+int64_t fills = 0;
+
+void on_fill() {
+    std::unique_lock&lt;std::mutex&gt;(book_mtx);
+    ++fills;
+}</code></pre><p>Given:</p><ul><li>4 order-entry threads call <code>on_fill</code> concurrently on an x86-64 machine</li><li>The project builds with <code>g++ -std=c++20 -O2</code> (GCC 15) and no warning flags</li></ul>`,
+        a: `<ul>
+<li><strong>The line is a declaration.</strong> C++ resolves a statement that can be read as a declaration as one, and C's grammar allows redundant parentheses around a declarator, as in <code>int (x);</code>. So the line means <code>std::unique_lock&lt;std::mutex&gt; book_mtx;</code>: a new local named <code>book_mtx</code> that shadows the global, built by <code>unique_lock</code>'s default constructor, which owns no mutex. Its constructor and destructor never touch the real mutex, and at <code>-O2</code> the whole function compiles to <code>add QWORD PTR fills[rip], 1</code>.</li>
+<li><strong>Why increments are lost.</strong> Without a <code>lock</code> prefix, an <code>add</code> to memory is a separate load and store inside the core, and another core's store to the same line can land between them, so two threads can both read the same old value and both write old + 1. In C++ terms the unsynchronized writes are a data race, which is undefined behavior.</li>
+<li><strong>Why nothing warned.</strong> The program is valid C++, so no error is required. GCC flags this form only under <code>-Wparentheses</code> ("unnecessary parentheses in declaration of ‘book_mtx’"), which <code>-Wall</code> enables and the default build does not. <code>-Wshadow</code>, which is in neither <code>-Wall</code> nor <code>-Wextra</code>, also catches it ("declaration of ‘book_mtx’ shadows a global declaration").</li>
+<li><strong>How to make it fail the build.</strong> Build with <code>-Wall -Werror</code>, so the warning stops the build. Use <code>std::lock_guard</code> for plain scoped locks: it has no default constructor, so the same typo is a hard error ("no matching function for call to ‘std::lock_guard&lt;std::mutex&gt;::lock_guard()’"). And always name the guard, <code>std::lock_guard&lt;std::mutex&gt; lk(book_mtx);</code>, which can only be read as an object that locks the global mutex. Braces are not a fix here: <code>std::unique_lock&lt;std::mutex&gt;{book_mtx};</code> does lock, but it builds an unnamed temporary that unlocks at the semicolon, before <code>++fills</code> runs. libstdc++ 15 marks that constructor <code>[[nodiscard]]</code>, so GCC warns about it even without <code>-Wall</code>. For a counter alone, <code>std::atomic&lt;int64_t&gt;</code> with <code>fetch_add</code> needs no lock at all.</li>
+</ul>`
+      },
+      {
+        q: `<p>A US equity options feed handler passes the raw symbol from each quote message to two functions that take <code>const Symbol&amp;</code>. How much of one core do the two calls take at the market open, and how much of that is the hidden temporaries, which changing both parameters to <code>std::string_view</code> removes?</p><pre><code>struct Symbol {
+    Symbol(const char* s) : name_(s) {}     <span class="cm">// converting constructor</span>
+    std::string name_;
+};
+void route(const Symbol&amp; s);
+void risk_check(const Symbol&amp; s);
+
+void on_quote(const Quote&amp; q) {
+    route(q.occ_symbol);                    <span class="cm">// const char*</span>
+    risk_check(q.occ_symbol);
+}</code></pre><p>Given:</p><ul><li>Message rate at the open: 5,000,000 quote messages/s, all on one handler core</li><li><code>q.occ_symbol</code> is a NUL-terminated <code>const char*</code></li><li>Every OCC option symbol is 21 characters: a 6-character padded root, a 6-digit expiry, C or P, and an 8-digit strike</li><li>libstdc++'s <code>std::string</code> stores up to 15 characters inline, and a longer string allocates its buffer on the heap</li><li>Measured on an i7-8565U with GCC 15 at <code>-O2</code>, for a callee that does no work:<ul><li>a call through <code>const Symbol&amp;</code> from a 21-character <code>const char*</code>, including building and destroying the temporary: 18.0 ns/call</li><li>the same call taking <code>std::string_view</code>, including building the view from the pointer: 3.7 ns/call</li></ul></li><li>Assume <code>route</code> and <code>risk_check</code> only read the symbol and the core does nothing else</li></ul>`,
+        a: `<ol class="steps">
+<li><strong>Where the temporaries come from.</strong> <code>Symbol(const char*)</code> is not <code>explicit</code>, so each call converts the <code>const char*</code> by building a <code>Symbol</code> temporary in <code>on_quote</code>'s frame, passing its address, and destroying it at the end of the statement. Two calls per message make two temporaries, and each 21-character name is longer than the 15-character inline buffer, so each one allocates and frees a heap buffer. Every call therefore makes one allocation.<div class="math chain"><span>\\(\\displaystyle R = \\frac{5{,}000{,}000\\ \\text{messages}}{1\\ \\text{s}} \\times \\frac{2\\ \\text{calls}}{1\\ \\text{message}} \\)</span><span>\\(\\displaystyle = \\frac{10{,}000{,}000\\ \\text{calls}}{1\\ \\text{s}} \\)</span></div></li>
+<li><strong>Core share with <code>const Symbol&amp;</code>.</strong> Multiply the call rate R by the measured cost per call and divide by the nanoseconds in a second.<div class="math chain"><span>\\(\\displaystyle U_{\\text{Symbol}} = \\frac{10{,}000{,}000\\ \\text{calls}}{1\\ \\text{s}} \\times \\frac{18.0\\ \\text{ns}}{1\\ \\text{call}} \\)</span><span>\\(\\displaystyle = \\frac{180{,}000{,}000\\ \\text{ns}}{1{,}000{,}000{,}000\\ \\text{ns}} \\)</span><span>\\(\\displaystyle = 0.18 \\)</span></div></li>
+<li><strong>Core share with <code>std::string_view</code>.</strong> A <code>string_view</code> is a pointer and a length passed in two registers, built from the <code>const char*</code> by measuring its length, with no allocation and no destructor.<div class="math chain"><span>\\(\\displaystyle U_{\\text{view}} = \\frac{10{,}000{,}000\\ \\text{calls}}{1\\ \\text{s}} \\times \\frac{3.7\\ \\text{ns}}{1\\ \\text{call}} \\)</span><span>\\(\\displaystyle = \\frac{37{,}000{,}000\\ \\text{ns}}{1{,}000{,}000{,}000\\ \\text{ns}} \\)</span><span>\\(\\displaystyle = 0.037 \\)</span></div></li>
+<li><strong>The saving.</strong> The difference is the cost of the conversions alone.<div class="math chain"><span>\\(\\displaystyle \\Delta U = 0.18 - 0.037 \\)</span><span>\\(\\displaystyle = \\mathbf{0.143} \\)</span></div>So the two calls take <strong>18%</strong> of the core, of which <strong>14.3%</strong> is the temporaries themselves, which <code>string_view</code> removes, along with one allocation per call, 10,000,000 per second, removed, each of which could also miss the allocator's fast path. Marking the constructor <code>explicit</code> would have made both calls fail to compile, which is how the cost would have been noticed in review.</li>
 </ol>`
       }
     ]
