@@ -8,7 +8,7 @@ addPages("cpph", [
   id: "cpp-objects",
   region: "cpph",
   title: "Objects and Calls",
-  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "valinit", label: "Default, Value and Zero Initialization" }, { id: "direct", label: "Parentheses Convert Arguments Silently" }, { id: "narrow", label: "Braces Reject Narrowing Conversions" }, { id: "vexing", label: "The Most Vexing Parse" }, { id: "ilist", label: "How Braces Pick an initializer_list Constructor" }, { id: "explicit", label: "Converting Constructors and explicit" }, { id: "delegate", label: "Delegating Constructors" }, { id: "implgen", label: "What the Implicit Copy and Move Constructors Compile To" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
+  sections: [{ id: "this", label: "Member Functions Take a Hidden Pointer" }, { id: "bytes", label: "What a Class Costs in Bytes" }, { id: "mangle", label: "Names: Mangling and Overloading" }, { id: "refs", label: "References Are Pointers" }, { id: "ctor", label: "A Constructor Fills In Reserved Storage" }, { id: "life", label: "Where Constructors and Destructors Run" }, { id: "order", label: "The Order of Bases and Members" }, { id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "valinit", label: "Default, Value and Zero Initialization" }, { id: "direct", label: "Parentheses Convert Arguments Silently" }, { id: "narrow", label: "Braces Reject Narrowing Conversions" }, { id: "vexing", label: "The Most Vexing Parse" }, { id: "ilist", label: "How Braces Pick an initializer_list Constructor" }, { id: "explicit", label: "Converting Constructors and explicit" }, { id: "delegate", label: "Delegating Constructors" }, { id: "funcnot", label: "Functional Notation: Temporaries and Guaranteed Copy Elision" }, { id: "member", label: "A Member Built by Its Owner's Initializer List" }, { id: "implgen", label: "What the Implicit Copy and Move Constructors Compile To" }, { id: "rvo", label: "Returning Objects: Return Slots and Elision" }, { id: "moves", label: "Value Categories and What a Move Copies" }],
   body: `
 <p>This page follows a C++ object through a call: how a member function finds its object, what name the linker sees, how references and return values travel through registers and memory, where the compiler plants constructor and destructor calls, and what a move actually does to the bytes. The next page, <a href="#/cpp-lifetime">Object Lifetime and RAII</a>, builds on it to explain why classes that own memory need the special member functions.</p>
 
@@ -202,7 +202,7 @@ main:
     ...
     call  _Unwind_Resume@PLT</code></pre>
 </details>
-<p><code>malloc</code> is storage with no lifetime started. For a plain struct of scalars that is enough: since C++20 (P0593R6), <code>malloc</code> implicitly creates objects of implicit-lifetime types in the block it returns, which made the usual C idiom well defined. A class with a non-trivial constructor that isn't an aggregate gets no such object. <code>(Book*)malloc(sizeof(Book))</code> for a class whose private member is a <code>std::vector&lt;int&gt;</code> points at 24 B of whatever the heap held, and no vector exists there. Calling <code>push_back</code> on it is undefined behavior even if the bytes happen to be zero, because the compiler may assume a live vector's invariants. Start the lifetime with placement new and end it explicitly, in reverse (<a href="#/cpp-heap/placement">Placement new</a>):</p>
+<p><code>malloc</code> is storage with no lifetime started. For a plain struct of scalars that is enough: since C++20 (P0593R6), <code>malloc</code> implicitly creates objects of implicit-lifetime types in the block it returns, which made the usual C idiom well defined. A class with a non-trivial constructor that isn't an aggregate gets no such object. <code>(Book*)malloc(sizeof(Book))</code> for a class whose private member is a <code>std::vector&lt;int&gt;</code> points at 24 B of whatever the heap held, and no vector exists there. Calling <code>push_back</code> on it is undefined behavior even if the bytes happen to be zero, because the compiler may assume a live vector's invariants. Start the lifetime with placement new and end it explicitly, in reverse (<a href="#/cpp-heap/placement">Placement new</a>, and <a href="#/cpp-heap/rawobj">malloc Gives Storage, Not an Object</a> for what each step releases):</p>
 <pre><code>void* mem = std::malloc(sizeof(Book));
 Book* p = new (mem) Book;     <span class="cm">// constructor on existing storage, lifetime begins</span>
 p-&gt;add(7);
@@ -1580,6 +1580,200 @@ Plain p("feed-b");
   caught handshake</code></pre>
 <p>The consequence is a technique. Write a private target constructor that only acquires the resource and records it in members, and have the public constructors delegate to it and then do the steps that can fail. If one of those steps throws, the destructor releases the resource, which an ordinary constructor can't rely on. The trap is a cycle. Two constructors that delegate to each other, <code>Loop() : Loop(0) {}</code> and <code>Loop(int) : Loop() {}</code>, are ill-formed with no diagnostic required, and GCC 15 compiles them without a word, even with <code>-Wall -Wextra</code>. The program segfaults from stack overflow at <code>-O0</code> and spins forever at <code>-O2</code>, where GCC turns the mutual calls into a loop. Clang 21 rejects the cycle with "constructor for 'Loop' creates a delegation cycle", a good reason to build with both compilers.</p>
 
+<h3 id="sec-funcnot">Functional Notation: Temporaries and Guaranteed Copy Elision</h3>
+<p><code>T a = T(5);</code> reads as two objects: an unnamed <code>T</code> built from 5, and then <code>a</code> copied from it. Until C++14 that was the official meaning, and only the compiler's freedom to skip the copy kept it cheap. The difference matters in two ways. For a type that owns a heap buffer, the copy is an allocation, a <code>memcpy</code> and a free. For a type that can't be copied at all, such as <code>std::mutex</code>, the line wouldn't compile. C++17 fixed both by changing what the expression means, so the second object never exists, rather than by promising a better optimizer.</p>
+<p><code>T(5)</code> is <em>functional notation</em>: a type name followed by arguments in parentheses. It calls the same constructor as <code>T t(5)</code>, but the object it makes has no name. Written as a statement on its own, it creates a <em>temporary</em>, and a temporary is destroyed at the end of the full-expression that created it, which is the semicolon (<a href="#/cpp-objects/life">Where Constructors and Destructors Run</a>). So <code>Tracer(1);</code> prints the constructor and then the destructor before the next statement runs. That is the bug in a scope guard written as a temporary: <code>std::lock_guard&lt;std::mutex&gt;{m}; ++counter;</code> compiles at <code>-O2</code> to <code>pthread_mutex_lock</code>, <code>pthread_mutex_unlock</code>, and only then the increment, outside the lock. GCC 15 warns about it, because libstdc++ marks that constructor <code>[[nodiscard]]</code> (<code>-Wunused-result</code>, on by default).</p>
+<p>The C++17 change is in the value category. <code>T(5)</code> is a prvalue (<a href="#/cpp-objects/moves">Value Categories</a>), and since C++17 a prvalue is not an object. It is a recipe for initializing one, and it becomes a real object, a step the standard calls <em>temporary materialization</em>, only when the program needs something with an address: when it is bound to a reference, when one of its members is accessed, or when it is discarded, as in <code>Tracer(1);</code>. When the recipe initializes an object of the same type, it runs directly in that object's storage. <code>Tracer a = Tracer(5);</code> calls <code>Tracer(int)</code> once, with <code>this = &amp;a</code>. No temporary exists and no copy constructor is called. Nesting changes nothing: <code>Tracer(Tracer(3))</code> is a prvalue of type <code>Tracer</code> initialized from another prvalue of the same type, so the rule applies again at each layer, and <code>Tracer a = Tracer(Tracer(Tracer(3)));</code> still compiles to one constructor call on <code>a</code>.</p>
+<p>This is a language rule, not an optimization. It holds at <code>-O0</code>, and <code>-fno-elide-constructors</code> can't turn it off, because there is no copy left to elide. The flag still matters for the cases that remain optional, such as NRVO (<a href="#/cpp-objects/rvo">Returning Objects</a>), and under C++14, where it shows what the language meant before the change. Without the flag, GCC skips the copies under C++14 too, even at <code>-O0</code>, so the plain C++14 build prints the same lines as C++17. The same program under both rules:</p>
+<pre><code>struct Tracer {
+    int id;
+    Tracer(int i) : id(i) { std::printf("  Tracer(int) id=%d\\n", id); }
+    Tracer(const Tracer&amp; o) : id(o.id) { std::printf("  Tracer(const Tracer&amp;) id=%d\\n", id); }
+    ~Tracer() { std::printf("  ~Tracer() id=%d\\n", id); }
+};
+int main() {
+    std::puts("Tracer(1);");
+    Tracer(1);
+    std::puts("Tracer a = Tracer(5);");
+    Tracer a = Tracer(5);
+    std::puts("Tracer b = Tracer(Tracer(Tracer(3)));");
+    Tracer b = Tracer(Tracer(Tracer(3)));
+    std::puts("end of main");
+}</code></pre>
+<div class="tbl"><table>
+<thead><tr><th>Output, <code>g++ -std=c++17 -O0</code> (identical with <code>-fno-elide-constructors</code>, under <code>-std=c++20 -O2</code>, and under <code>-std=c++14</code> without the flag)</th><th>Output, <code>g++ -std=c++14 -O0 -fno-elide-constructors</code></th></tr></thead>
+<tbody><tr><td><pre><code>Tracer(1);
+  Tracer(int) id=1
+  ~Tracer() id=1
+Tracer a = Tracer(5);
+  Tracer(int) id=5
+Tracer b = Tracer(Tracer(Tracer(3)));
+  Tracer(int) id=3
+end of main
+  ~Tracer() id=3
+  ~Tracer() id=5</code></pre></td><td><pre><code>Tracer(1);
+  Tracer(int) id=1
+  ~Tracer() id=1
+Tracer a = Tracer(5);
+  Tracer(int) id=5
+  Tracer(const Tracer&amp;) id=5
+  ~Tracer() id=5
+Tracer b = Tracer(Tracer(Tracer(3)));
+  Tracer(int) id=3
+  Tracer(const Tracer&amp;) id=3
+  Tracer(const Tracer&amp;) id=3
+  Tracer(const Tracer&amp;) id=3
+  ~Tracer() id=3
+  ~Tracer() id=3
+  ~Tracer() id=3
+end of main
+  ~Tracer() id=3
+  ~Tracer() id=5</code></pre></td></tr></tbody>
+</table></div>
+<p>The right column is the C++14 meaning, written out. <code>Tracer(int)</code> builds the innermost temporary, and each of the three layers of functional notation is a copy into a new object: two more temporaries, and finally <code>b</code>. A version of the program that also prints <code>this</code> and the source address shows each copy reading the object the previous line built. All three temporaries belong to the same full-expression, so they are destroyed together at the semicolon, in reverse order of construction, before <code>end of main</code>. In the left column, the <code>this</code> printed by <code>Tracer(int)</code> is <code>&amp;b</code> itself.</p>
+<p>The assembly shows where the difference lives. Here <code>Tracer</code>'s members are only declared, so the calls stay visible, and <code>main</code> is <code>Tracer a = Tracer(5); use(a);</code>:</p>
+<div class="tbl"><table>
+<thead><tr><th>C++17, <code>-O0</code>: one constructor, on <code>a</code></th><th>C++14 with <code>-fno-elide-constructors</code>, <code>-O0</code>: temporary, copy, destroy</th></tr></thead>
+<tbody><tr><td><pre><code>lea  rax, -28[rbp]     <span class="cm">// &amp;a</span>
+mov  esi, 5
+mov  rdi, rax          <span class="cm">// this = &amp;a</span>
+call Tracer::Tracer(int)
+lea  rax, -28[rbp]
+mov  rdi, rax
+call use(Tracer&amp;)
+lea  rax, -28[rbp]
+mov  rdi, rax
+call Tracer::~Tracer()  <span class="cm">// a</span></code></pre></td><td><pre><code>lea  rax, -28[rbp]     <span class="cm">// &amp;temp</span>
+mov  esi, 5
+mov  rdi, rax          <span class="cm">// this = &amp;temp</span>
+call Tracer::Tracer(int)
+lea  rdx, -28[rbp]
+lea  rax, -32[rbp]     <span class="cm">// &amp;a</span>
+mov  rsi, rdx          <span class="cm">// other = &amp;temp</span>
+mov  rdi, rax          <span class="cm">// this = &amp;a</span>
+call Tracer::Tracer(Tracer const&amp;)
+lea  rax, -28[rbp]
+mov  rdi, rax
+call Tracer::~Tracer()  <span class="cm">// temp, at the ;</span>
+lea  rax, -32[rbp]
+mov  rdi, rax
+call use(Tracer&amp;)
+lea  rax, -32[rbp]
+mov  rdi, rax
+call Tracer::~Tracer()  <span class="cm">// a</span></code></pre></td></tr></tbody>
+</table></div>
+<p>In the C++17 column <code>&amp;a</code> goes straight to <code>Tracer(int)</code> as <code>this</code>. In the C++14 column the temporary gets its own 4 B slot at <code>-28[rbp]</code> and <code>a</code> moves to <code>-32[rbp]</code>. The copy constructor is called with <code>rdi = &amp;a</code>, the object being built, and <code>rsi = &amp;temp</code>, its <code>const Tracer&amp;</code> parameter, which is passed as a pointer like every reference (<a href="#/cpp-objects/refs">References Are Pointers</a>). The C++14 build also gets a second landing pad, since the temporary and <code>a</code> each need their own cleanup if a later call throws. Both listings are GCC 15.2 with <code>-masm=intel -S</code>, prologue and landing pads trimmed. Dropping the flag from the C++14 build gives the left column back.</p>
+<p>For <code>Tracer</code> the saved copy is a 4 B load and store. For a type that owns a heap buffer, each copy that no longer happens is a whole <code>operator new[]</code>, a <code>memcpy</code> of the contents, and the temporary's <code>delete[]</code>. The allocation and free alone cost 9 ns to 31 ns per pair on the machine measured in <a href="#/cpp-heap/new">From new to malloc and Back</a>. The function that would have run is the copy constructor, <code>T(const T&amp; other)</code>. Its parameter is a reference because taking the source by value would need a copy to create the parameter, which would call the copy constructor again, forever. It is <code>const</code> because copying must not change the source, and because only a <code>const T&amp;</code> can bind to a temporary. What the compiler writes when the class doesn't declare one is the next section.</p>
+
+<h3 id="sec-member">A Member Built by Its Owner's Initializer List</h3>
+<p>A typed ring buffer is usually split in two. A non-template core holds the bytes and the indices, and works in units of <code>elem_size</code>, so its code is compiled once. A thin class template on top supplies the type, so each <code>Ring&lt;T&gt;</code> adds almost no code of its own. The template has to build its core from a value only it knows, <code>sizeof(T)</code>. By the time a constructor body runs, every member is already constructed (step 3 in <a href="#/cpp-objects/init">Initializer Lists Versus Assignment in the Body</a>), and <code>RingCore</code> has no default constructor to run there anyway. So the initializer list is the only place to pass the arguments. This is the core from <a href="#/cpp-objects/listorder">Declaration Order Decides When</a>, with <code>buf_</code> declared after <code>elem_</code> and <code>cap_</code>, the fix that section recommends:</p>
+<pre><code>class RingCore {
+public:
+    RingCore(std::size_t elem_size, std::size_t capacity)
+        : elem_(elem_size), cap_(capacity), buf_(elem_size * capacity) {}
+    bool push(const void* e);            <span class="cm">// memcpy(buf_.data() + tail_ * elem_, e, elem_), as before</span>
+private:
+    std::size_t elem_, cap_;             <span class="cm">// offsets 0 and 8</span>
+    std::size_t head_ = 0, tail_ = 0, count_ = 0;   <span class="cm">// offsets 16, 24, 32</span>
+    std::vector&lt;unsigned char&gt; buf_;     <span class="cm">// offset 40, three 8 B pointers</span>
+};
+
+template &lt;class T&gt;
+class Ring {
+public:
+    explicit Ring(std::size_t capacity) : core_(sizeof(T), capacity) {}
+    bool push(const T&amp; v) { return core_.push(&amp;v); }
+private:
+    RingCore core_;
+};
+
+struct Quote { std::int64_t px; std::uint32_t qty; std::uint32_t venue; };   <span class="cm">// 16 B</span>
+Ring&lt;Quote&gt; r(1024);</code></pre>
+<p><code>core_(sizeof(T), capacity)</code> direct-initializes the member in place: <code>RingCore</code>'s constructor is called with <code>this</code> pointing inside the storage of the <code>Ring</code> being built. It is construction nested inside construction, and the order follows from the rules on this page:</p>
+<ol>
+<li>The storage for <code>r</code>, 64 B, already exists, reserved by <code>main</code>'s prologue, before any constructor runs.</li>
+<li><code>Ring&lt;Quote&gt;::Ring(1024)</code> is called with <code>this = &amp;r</code>. Before its body, it builds its members. The only one is <code>core_</code>, at offset 0, so <code>RingCore(16, 1024)</code> is called with <code>this = &amp;r + 0</code>.</li>
+<li>Inside <code>RingCore</code>, the members are built in declaration order. <code>elem_</code> and <code>cap_</code> come from the list. <code>head_</code>, <code>tail_</code> and <code>count_</code> aren't in the list, so they get their <code>= 0</code> default member initializers. <code>buf_</code> is built by the vector count constructor, <code>vector(size_type n)</code>, which makes one heap allocation of 16 B × 1024 slots = 16384 B and value-initializes every byte to zero.</li>
+<li><code>RingCore</code>'s body runs, then <code>Ring</code>'s body.</li>
+</ol>
+<p>Destruction runs the same nesting inside out (<a href="#/cpp-objects/order">The Order of Bases and Members</a>): <code>~Ring</code>'s body, then <code>core_</code> is destroyed, which means <code>~RingCore</code>'s body and then <code>buf_</code>'s destructor, which frees the 16384 B. A traced build (<code>g++ -std=c++20 -O0</code>, prints added to each body) shows that every <code>this</code> is the same address:</p>
+<pre><code>  RingCore body: this=0x7ffc77f4bdc0 elem_=16 cap_=1024 buf_.size()=16384
+  Ring body: this=0x7ffc77f4bdc0 &amp;core_=0x7ffc77f4bdc0
+  &amp;r=0x7ffc77f4bdc0 sizeof(r)=64
+  ~Ring body
+  ~RingCore body</code></pre>
+<p>The layout explains the shared address. <code>sizeof(RingCore)</code> is 5 × 8 B of <code>size_t</code> plus 24 B of vector = 64 B, and <code>sizeof(Ring&lt;Quote&gt;)</code> is also 64 B, checked with <code>static_assert</code>. A class whose only member is <code>core_</code> has exactly the core's layout, so wrapping costs no bytes. At <code>-O2</code> it costs no calls either: <code>Ring</code>'s, <code>RingCore</code>'s and the vector's constructors all inline into <code>main</code>, which is left with <code>operator new</code>, a <code>memset</code> that zeroes the buffer, the call to <code>consume</code>, and the sized <code>operator delete</code>. <code>sizeof(T)</code> is a compile-time constant: <code>Quote</code> is 8 B + 4 B + 4 B = 16 B with no padding, and it reaches the core as the immediate in <code>mov esi, 16</code>.</p>
+<pre><code><span class="cm">// g++ -std=c++17 -O0 -masm=intel -S, endbr64, directives and the canary check trimmed</span>
+Ring&lt;Quote&gt;::Ring(unsigned long):
+    push  rbp
+    mov   rbp, rsp
+    sub   rsp, 16
+    mov   QWORD PTR -8[rbp], rdi      <span class="cm">// spill this</span>
+    mov   QWORD PTR -16[rbp], rsi     <span class="cm">// spill capacity</span>
+    mov   rax, QWORD PTR -8[rbp]
+    mov   rdx, QWORD PTR -16[rbp]     <span class="cm">// 3rd argument: capacity</span>
+    mov   esi, 16                     <span class="cm">// 2nd argument: sizeof(Quote), an immediate</span>
+    mov   rdi, rax                    <span class="cm">// 1st argument: this of core_ = this + 0</span>
+    call  RingCore::RingCore(unsigned long, unsigned long)
+    leave
+    ret
+
+RingCore::RingCore(unsigned long, unsigned long):
+    push  rbp
+    mov   rbp, rsp
+    push  rbx
+    sub   rsp, 72
+    mov   QWORD PTR -56[rbp], rdi     <span class="cm">// spill this</span>
+    mov   QWORD PTR -64[rbp], rsi     <span class="cm">// spill elem_size</span>
+    mov   QWORD PTR -72[rbp], rdx     <span class="cm">// spill capacity, rdx is free from here on</span>
+    ...                               <span class="cm">// canary to -24[rbp]</span>
+    mov   rax, QWORD PTR -56[rbp]
+    mov   rdx, QWORD PTR -64[rbp]     <span class="cm">// rdx = elem_size, used as scratch</span>
+    mov   QWORD PTR [rax], rdx        <span class="cm">// elem_ = elem_size</span>
+    mov   rax, QWORD PTR -56[rbp]
+    mov   rdx, QWORD PTR -72[rbp]
+    mov   QWORD PTR 8[rax], rdx       <span class="cm">// cap_ = capacity</span>
+    mov   rax, QWORD PTR -56[rbp]
+    mov   QWORD PTR 16[rax], 0        <span class="cm">// head_ = 0, the default member initializer</span>
+    mov   rax, QWORD PTR -56[rbp]
+    mov   QWORD PTR 24[rax], 0        <span class="cm">// tail_ = 0</span>
+    mov   rax, QWORD PTR -56[rbp]
+    mov   QWORD PTR 32[rax], 0        <span class="cm">// count_ = 0</span>
+    mov   rax, QWORD PTR -56[rbp]
+    lea   rcx, 40[rax]                <span class="cm">// &amp;buf_ = this + 40, no memory access</span>
+    lea   rax, -33[rbp]               <span class="cm">// the default allocator argument, a 1 B temporary</span>
+    mov   QWORD PTR -32[rbp], rax
+    mov   rax, QWORD PTR -64[rbp]
+    imul  rax, QWORD PTR -72[rbp]     <span class="cm">// elem_size * capacity</span>
+    lea   rdx, -33[rbp]               <span class="cm">// 3rd argument: const allocator&amp;</span>
+    mov   rsi, rax                    <span class="cm">// 2nd argument: n</span>
+    mov   rdi, rcx                    <span class="cm">// 1st argument: this of buf_</span>
+    call  std::vector&lt;unsigned char&gt;::vector(unsigned long, std::allocator&lt;unsigned char&gt; const&amp;)
+    lea   rax, -33[rbp]
+    mov   rdi, rax
+    call  std::__new_allocator&lt;unsigned char&gt;::~__new_allocator()   <span class="cm">// the allocator temporary dies</span>
+    ...</code></pre>
+<p>Five habits make this readable:</p>
+<ul>
+<li>At <code>-O0</code> GCC spills every incoming argument register to a stack slot and reloads it on each use (<a href="#/cpp-objects/ctor">A Constructor Fills In Reserved Storage</a>), using <code>rax</code> and <code>rdx</code> as scratch. That is why <code>rdx</code> holds <code>elem_size</code> a few lines after it arrived holding <code>capacity</code>: the capacity is safe in <code>-72[rbp]</code>, so the register is free.</li>
+<li>System V passes integer and pointer arguments in <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>rcx</code>, <code>r8</code>, <code>r9</code>, and <code>this</code> is always the first, because a member function is compiled as a free function with <code>this</code> as an extra first parameter. <code>RingCore(this, elem_size, capacity)</code> arrives in <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, and the vector constructor gets <code>&amp;buf_</code>, <code>n</code> and the allocator's address in the same three.</li>
+<li>A member's <code>this</code> is its owner's <code>this</code> plus the member's offset. For <code>core_</code> the offset is 0, so <code>Ring</code> passes its own <code>this</code> through. For <code>buf_</code> it is 40, hence <code>lea rcx, 40[rax]</code>. <code>lea</code> (load effective address) computes an address with the addressing hardware and stores it in a register without touching memory, so it is plain pointer arithmetic.</li>
+<li><code>imul rax, QWORD PTR -72[rbp]</code> multiplies <code>rax</code> by an operand loaded from memory, here <code>elem_size * capacity</code> with the capacity read from its spill slot.</li>
+<li>The vector constructor is declared <code>vector(size_type n, const allocator_type&amp; a = allocator_type())</code>. A default argument is filled in by the caller, so <code>RingCore</code>'s constructor builds an empty <code>std::allocator&lt;unsigned char&gt;</code> temporary in a 1 B slot at <code>-33[rbp]</code>, passes its address, and destroys it once the member's initialization is done. <code>std::allocator</code> is empty, so this is free at <code>-O2</code>.</li>
+</ul>
+<p>The frames themselves are worth one look. <code>main</code> is <code>Ring&lt;Quote&gt; r(1024); consume(r);</code>, with <code>consume</code> defined in another file. Its prologue is <code>push rbp</code>, <code>push rbx</code>, <code>sub rsp, 88</code>, which puts <code>rsp</code> 8 B + 88 B = 96 B below <code>rbp</code>, a multiple of 16 B, so the stack stays 16 B aligned at each call:</p>
+<div class="tbl"><table>
+<thead><tr><th>Bytes below <code>rbp</code></th><th>Size (B)</th><th>Contents</th><th>Why it is there</th></tr></thead>
+<tbody>
+<tr><td>1 to 8 (<code>-8[rbp]</code>)</td><td>8</td><td>Saved <code>rbx</code></td><td><code>rbx</code> is callee-saved, and <code>main</code> uses it on the cleanup path: if <code>consume</code> throws, the landing pad keeps the in-flight exception pointer in <code>rbx</code> while it calls <code>~Ring()</code>, then passes it to <code>_Unwind_Resume</code>.</td></tr>
+<tr><td>9 to 16</td><td>8</td><td>Unused</td><td>Left empty by GCC's frame layout.</td></tr>
+<tr><td>17 to 24 (<code>-24[rbp]</code>)</td><td>8</td><td>Stack canary, copied from <code>fs:40</code></td><td>Ubuntu's GCC enables <code>-fstack-protector-strong</code> by default, and it guards any function that takes a local's address, as <code>main</code> does with <code>&amp;r</code>. It isn't in the code.</td></tr>
+<tr><td>25 to 32</td><td>8</td><td>Unused</td><td>Left empty by GCC's frame layout.</td></tr>
+<tr><td>33 to 96 (<code>-96[rbp]</code>)</td><td>64</td><td><code>r</code>, with <code>core_</code> at offset 0 and <code>buf_</code>'s three pointers at offsets 40 to 63</td><td><code>lea rax, -96[rbp]</code> passes it as <code>this</code> to <code>Ring(1024)</code>, <code>consume</code> and <code>~Ring()</code>.</td></tr>
+</tbody>
+</table></div>
+<p><code>RingCore</code>'s constructor has a frame of its own, 80 B below its <code>rbp</code>: saved <code>rbx</code> at <code>-8[rbp]</code>, its canary at <code>-24[rbp]</code> (it takes the allocator temporary's address), a copy of that temporary's address at <code>-32[rbp]</code> that nothing reads, the 1 B allocator at <code>-33[rbp]</code>, and the three spilled arguments at <code>-56[rbp]</code>, <code>-64[rbp]</code> and <code>-72[rbp]</code>. Its <code>rbx</code> plays the same part: if the vector's allocation throws, the landing pad holds the exception in <code>rbx</code> while it destroys the allocator temporary. To check all of this yourself, compile the snippet with <code>g++ -std=c++17 -O0 -masm=intel -S</code> and pipe it through <code>c++filt</code>.</p>
+
 <h3 id="sec-implgen">What the Implicit Copy and Move Constructors Compile To</h3>
 <p>A struct with no special members can still be copied and moved, and in C++ every copy and every move is a constructor call. When the class doesn't declare them, the compiler writes them. Their behavior is fixed by the standard: a member-wise copy or move, the bases first and then the members in declaration order, each subobject copied or moved by its own constructor. That is the same order steps 2 and 3 use, for the same reason (<a href="#/cpp-objects/order">The Order of Bases and Members</a>). The rules for when the compiler writes them, and when it stops, are in the table on <a href="#/cpp-lifetime/implicit">What the Compiler Generates</a>. This section is about the code they turn into, because that code decides what a copy costs, whether a move is really a move, and even how an object is passed to a function.</p>
 <p>For a struct of scalars, member-wise copying of each <code>int64_t</code> and <code>char</code> is the same as copying the bytes. The standard calls such a type <em>trivially copyable</em> and lets the compiler copy it as one block, padding included, ignoring the field boundaries:</p>
@@ -1787,7 +1981,7 @@ move_into(...):                           <span class="cm"># rdi = dst, rsi = sr
 <p>Eight instructions, no call to <code>operator new</code>, no loop. The copy constructor of the same vector calls <code>operator new</code> for <code>size() × 8 B</code> and then <code>memcpy</code>. Zeroing the source is not optional: the source's destructor will still run, and if it still pointed at the buffer it would free memory the destination now owns. A runtime check after <code>auto b = std::move(a)</code> on a 1000-element vector prints <code>b.data()</code> equal to the old buffer and <code>a.data() = nullptr</code>, <code>a.size() = 0</code>, <code>a.capacity() = 0</code>. The standard only promises that a moved-from library object is "valid but unspecified", but libstdc++'s vector and long strings are empty after a move, as the code shows.</p>
 <p>It follows that a move is cheaper than a copy only for types that own something through a pointer. Moving a <code>std::array&lt;uint64_t, 4&gt;</code> compiles to two 16 B loads and two 16 B stores, the same as copying it, because the elements are inside the object and have to be copied to get them to the new address. The same is true of a plain struct, an <code>int</code>, and a <code>std::string</code> short enough for its small buffer.</p>
 <p>Two rules about names trip people up, and both follow from "an lvalue is anything with a name". A named parameter of type <code>Order&amp;&amp;</code> is an lvalue inside the function, because it has a name and can be used again on the next line. Passing it on as <code>submit(o)</code> calls the copy overload, and you need <code>submit(std::move(o))</code> (or <code>std::forward</code> in a template) to keep moving. And <code>std::move</code> on a <code>const</code> object yields <code>const Order&amp;&amp;</code>, which can't bind to <code>Order&amp;&amp;</code>, so overload resolution silently falls back to the copy constructor. Writing move constructors and deciding when the compiler writes them for you is the subject of <a href="#/cpp-lifetime/move">Object Lifetime and RAII</a>.</p>
-<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.mem] (default member initializers), [dcl.init] (default, value and zero initialization), [dcl.fct.def.default] (user-provided), [dcl.ambig.res] (the vexing parse), [dcl.init.list] and [over.match.list] (initializer_list), [class.conv.ctor] (explicit), [except.ctor] (delegating constructors that throw), [class.copy.ctor] (implicit copy and move constructors), [class.copy.elision], [intro.object] (implicit object creation), [stmt.ranged] (range-based for), [over.match.list] (explicit constructors in copy-list-initialization), [over.match.class.deduct] (class template argument deduction) · P0593R6, Implicit creation of objects for low-level object manipulation · P2795R5, Erroneous behaviour for uninitialized reads (C++26) · P2752R3, Static storage for braced initializers · P1957R2, Converting from T* to bool should be considered narrowing · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the constructor examples from Initializer Lists Versus Assignment in the Body onward also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings · the sections from Default, Value and Zero Initialization through What the Implicit Copy and Move Constructors Compile To compiled with -std=c++20 on GCC 15.2 and Clang 21.1.8 · GCC 15 manual (-Wnarrowing, -flifetime-dse) · libstdc++ 15 initializer_list header · timings on an i7-8565U under WSL2</p>
+<p class="refs">References: Itanium C++ ABI (mangling, return values, non-trivial for the purposes of calls) · System V x86-64 psABI (classification of aggregates) · Lippman, Inside the C++ Object Model (member functions, constructor and destructor placement) · ISO C++20 [class.temporary], [class.base.init], [class.mem] (default member initializers), [dcl.init] (default, value and zero initialization), [dcl.fct.def.default] (user-provided), [dcl.ambig.res] (the vexing parse), [dcl.init.list] and [over.match.list] (initializer_list), [class.conv.ctor] (explicit), [except.ctor] (delegating constructors that throw), [class.copy.ctor] (implicit copy and move constructors), [class.copy.elision], [basic.lval] and [conv.rval] (prvalues and temporary materialization), [intro.object] (implicit object creation), [stmt.ranged] (range-based for), [over.match.list] (explicit constructors in copy-list-initialization), [over.match.class.deduct] (class template argument deduction) · P0593R6, Implicit creation of objects for low-level object manipulation · P2795R5, Erroneous behaviour for uninitialized reads (C++26) · P2752R3, Static storage for braced initializers · P1957R2, Converting from T* to bool should be considered narrowing · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the constructor examples from Initializer Lists Versus Assignment in the Body onward also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings · the sections from Default, Value and Zero Initialization through What the Implicit Copy and Move Constructors Compile To compiled with -std=c++20 on GCC 15.2 and Clang 21.1.8 · GCC 15 manual (-Wnarrowing, -flifetime-dse) · libstdc++ 15 initializer_list header · Functional Notation and A Member Built by Its Owner's Initializer List compiled with GCC 15.2 at -std=c++14 and -std=c++17 -O0 (with and without -fno-elide-constructors) and -std=c++20 -O2 -fsanitize=address,undefined, sizes checked with static_assert · timings on an i7-8565U under WSL2</p>
 `,
   practice: {
     guided: [
