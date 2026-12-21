@@ -322,7 +322,8 @@ const SIDE_STAR = ' <span class="side-flag" aria-label="flagged">★</span>';
 let SEC_FLAGS = [], SEC_FLAG_SAVE = Promise.resolve(), SEC_NOTE_TIMER = null;
 try { SEC_FLAGS = JSON.parse(localStorage.getItem(SEC_FLAG_KEY) || "[]"); } catch (e) { SEC_FLAGS = []; }
 if (!Array.isArray(SEC_FLAGS)) SEC_FLAGS = [];
-/* Subsections that moved to another page keep their flags. Old key → new key. */
+/* Subsections that moved to another page keep their flags, and links to their
+   old place (route() below) go to the new one. Old key → new key. */
 const SEC_FLAG_MOVES = {
   "renaming/rat-hardware": "rat-design/rat-hardware",
   "renaming/rat-ports": "rat-design/rat-ports",
@@ -338,7 +339,24 @@ const SEC_FLAG_MOVES = {
   "sync/read-mostly": "lock-hazards/read-mostly",
   "sync/deadlock": "lock-hazards/deadlock",
   "sync/inversion": "lock-hazards/inversion",
-  "sync/perf": "lock-hazards/perf"
+  "sync/perf": "lock-hazards/perf",
+  "cpp-objects/init": "cpp-member-init/init",
+  "cpp-objects/mustinit": "cpp-member-init/mustinit",
+  "cpp-objects/refassign": "cpp-member-init/refassign",
+  "cpp-objects/listorder": "cpp-member-init/listorder",
+  "cpp-objects/nsdmi": "cpp-member-init/nsdmi",
+  "cpp-objects/delegate": "cpp-member-init/delegate",
+  "cpp-objects/member": "cpp-member-init/member",
+  "cpp-objects/valinit": "cpp-init-forms/valinit",
+  "cpp-objects/direct": "cpp-init-forms/direct",
+  "cpp-objects/narrow": "cpp-init-forms/narrow",
+  "cpp-objects/vexing": "cpp-init-forms/vexing",
+  "cpp-objects/ilist": "cpp-init-forms/ilist",
+  "cpp-objects/explicit": "cpp-init-forms/explicit",
+  "cpp-objects/funcnot": "cpp-copies/funcnot",
+  "cpp-objects/implgen": "cpp-copies/implgen",
+  "cpp-objects/rvo": "cpp-copies/rvo",
+  "cpp-objects/moves": "cpp-copies/moves"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
@@ -1677,6 +1695,9 @@ function route() {
     const r = REGIONS.find(x => x.id === parts[1]);
     if (r) { renderRegion(r, parts[2]); goToSection(parts[2]); return; }
   }
+  /* A link to a subsection that moved to another page goes to its new place. */
+  const moved = SEC_FLAG_MOVES[parts[0] + "/" + parts[1]];
+  if (moved) { location.replace("#/" + moved); return; }
   const n = NOTES.find(x => x.id === parts[0]);
   if (n) { renderNote(n, parts[1]); goToSection(parts[1]); return; }
   const tabId = parts[1] === "stl" ? "c" : parts[1]; /* the old C++ tab merged into C and C++ */

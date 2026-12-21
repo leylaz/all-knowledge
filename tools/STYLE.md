@@ -37,7 +37,7 @@ The reader is a senior engineer with strong C and microarchitecture background. 
 
 ## Mechanics
 
-- HTML conventions: `<h3 id="sec-...">`, `.tbl` tables, `<pre><code>` with `<span class="cm">` comments, `p.refs` references, internal links like `#/cpp-objects/moves`.
+- HTML conventions: `<h3 id="sec-...">`, `.tbl` tables, `<pre><code>` with `<span class="cm">` comments, `p.refs` references, internal links like `#/cpp-copies/moves`.
 - Escape `<`, `>` and `&` inside code as `&lt;`, `&gt;`, `&amp;`.
 - Bodies are template literals: a backslash or backtick must be escaped, and `${` must not appear. Write files with backslashes using the Write or Edit tool, not a shell heredoc (heredocs here eat backslashes).
 - Keep existing section ids stable (flags and links key on them). Add new ids freely.
