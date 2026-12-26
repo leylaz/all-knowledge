@@ -353,9 +353,9 @@ const SEC_FLAG_MOVES = {
   "cpp-objects/vexing": "cpp-parens/vexing",
   "cpp-objects/ilist": "cpp-braces/ilist",
   "cpp-objects/explicit": "cpp-explicit/explicit",
-  "cpp-objects/funcnot": "cpp-copies/funcnot",
+  "cpp-objects/funcnot": "cpp-elision/funcnot",
   "cpp-objects/implgen": "cpp-copies/implgen",
-  "cpp-objects/rvo": "cpp-copies/rvo",
+  "cpp-objects/rvo": "cpp-elision/rvo",
   "cpp-objects/moves": "cpp-copies/moves",
   "cpp-objects/ctor": "cpp-ctor/ctor",
   "cpp-objects/life": "cpp-ctor/life",
@@ -368,7 +368,9 @@ const SEC_FLAG_MOVES = {
   "cpp-init-forms/narrow": "cpp-parens/narrow",
   "cpp-init-forms/vexing": "cpp-parens/vexing",
   "cpp-init-forms/ilist": "cpp-braces/ilist",
-  "cpp-init-forms/explicit": "cpp-explicit/explicit"
+  "cpp-init-forms/explicit": "cpp-explicit/explicit",
+  "cpp-copies/funcnot": "cpp-elision/funcnot",
+  "cpp-copies/rvo": "cpp-elision/rvo"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
