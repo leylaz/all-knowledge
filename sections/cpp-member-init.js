@@ -1,23 +1,27 @@
 /* Page of the region C++ Under the Hood (cpph), registered with addPages().
-   Member Initializer Lists: initializer lists, members that must be initialized, declaration order, default member initializers, delegation, nested members.
-   Sizes and layouts are for GCC 15 and libstdc++ on x86-64 Linux (Itanium
-   C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
+   Member Initializer Lists: initializer lists versus assignment, members that must be initialized, reference members.
+   Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
+   (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
 addPages("cpph", [
 {
   id: "cpp-member-init",
   region: "cpph",
   title: "Member Initializer Lists",
-  sections: [{ id: "init", label: "Initializer Lists Versus Assignment in the Body" }, { id: "mustinit", label: "Members That Can't Be Assigned in the Body" }, { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }, { id: "listorder", label: "Declaration Order Decides When, the List Decides How" }, { id: "nsdmi", label: "Default Member Initializers" }, { id: "delegate", label: "Delegating Constructors" }, { id: "member", label: "A Member Built by Its Owner's Initializer List" }],
+  sections: [
+    { id: "init", label: "Initializer Lists Versus Assignment in the Body" },
+    { id: "mustinit", label: "Members That Can't Be Assigned in the Body" },
+    { id: "refassign", label: "Assigning to a Reference Member Writes Through It" }
+  ],
   body: `
-<p>A constructor builds every base and every member before its body runs, so the body can only change members, never create them. This page follows from that one rule: why the initializer list, not the body, is where members get their values, which members can't be given one any other way, why the declaration order and not the list's order decides when each member is built, how default member initializers and delegating constructors share setup code, and how a member's constructor runs nested inside its owner's. It builds on <a href="#/cpp-ctor/ctor">A Constructor Fills In Reserved Storage</a> and <a href="#/cpp-ctor/order">The Order of Bases and Members</a>. The next page, <a href="#/cpp-init-forms">Initialization Forms</a>, works out what each spelling of an initializer does.</p>
+<p>A constructor builds every base and every member before its body runs, so the body can only change members, never create them. This page follows from that one rule: why the initializer list, not the body, is where members get their values, and which members can't be given one any other way. It builds on <a href="#/cpp-ctor/ctor">A Constructor Fills In Reserved Storage</a> and <a href="#/cpp-ctor/order">The Order of Bases and Members</a>. The next page, <a href="#/cpp-member-order">Member Order and Default Initializers</a>, covers when each member is built.</p>
 
 <h3 id="sec-init">Initializer Lists Versus Assignment in the Body</h3>
 <p>Every member is already constructed when the first statement of a constructor body runs, so the body can only change members, never create them. The rest of this page refers to the parts of a constructor call by number, so here they are in the order they run:</p>
 <ol>
 <li>The caller reserves the storage and passes its address as <code>this</code>. It may be a stack slot, a heap block, or a member's place inside an enclosing object.</li>
 <li>Code the compiler inserted constructs the base classes, in the order of the class head (<a href="#/cpp-ctor/order">The Order of Bases and Members</a>).</li>
-<li>The same inserted code constructs each member, in declaration order. A member named in the <em>member initializer list</em>, <code>Ctor(args) : m1_(x), m2_(y) { body }</code>, is built with the list's arguments. Any other member gets its default member initializer (<code>uint64_t next = 0;</code>) if it has one, and is default-initialized otherwise (the full rule is in <a href="#/cpp-member-init/nsdmi">Default Member Initializers</a>).</li>
+<li>The same inserted code constructs each member, in declaration order. A member named in the <em>member initializer list</em>, <code>Ctor(args) : m1_(x), m2_(y) { body }</code>, is built with the list's arguments. Any other member gets its default member initializer (<code>uint64_t next = 0;</code>) if it has one, and is default-initialized otherwise (the full rule is in <a href="#/cpp-member-order/nsdmi">Default Member Initializers</a>).</li>
 <li>The body runs, on an object whose bases and members are all alive.</li>
 </ol>
 <p>Step 3 is the one place that chooses which constructor builds each member, and the list is how you take part in it. Writing <code>t_ = 9001;</code> in the body is therefore two operations: a default construction in step 3, then <code>operator=</code> in step 4.</p>
@@ -328,492 +332,34 @@ _ZN11FeedHandler7swap_inER4Ring:       <span class="cm">// FeedHandler::swap_in(
     call  _ZN4RingaSERKS_               <span class="cm">// Ring::operator=(Ring const&amp;) with this = that pointer</span>
     add   rsp, 8
     ret</code></pre>
-<p>The function loads the hidden pointer from <code>this+8</code> and passes it as the <code>this</code> of <code>Ring::operator=</code>, with <code>other</code> left in <code>rsi</code> as its argument. In the symbol, <code>aS</code> is the Itanium code for <code>operator=</code> and <code>RKS_</code> is its parameter: <code>R</code> reference, <code>K</code> const, <code>S_</code> the first name already spelled out in the symbol, which is <code>Ring</code>, so a <code>const Ring&amp;</code>. No instruction writes to <code>8[rdi]</code>, and there is no source syntax that would produce one: every expression naming <code>ring_</code> means the referent. The only code that ever stores that pointer is step 3, so a reference member can only be bound there, through the list (or a default member initializer, below). The same fact is why the compiler defines <code>FeedHandler</code>'s implicit copy assignment as deleted: GCC rejects <code>x = y</code> on two such objects with "non-static reference member 'Ring&amp; F::r_', cannot use default assignment operator", since the generated operator could neither rebind <code>ring_</code> nor assign the const <code>venue_id_</code>. A class that needs a re-pointable handle stores a <code>Ring*</code> instead.</p>
+<p>The function loads the hidden pointer from <code>this+8</code> and passes it as the <code>this</code> of <code>Ring::operator=</code>, with <code>other</code> left in <code>rsi</code> as its argument. In the symbol, <code>aS</code> is the Itanium code for <code>operator=</code> and <code>RKS_</code> is its parameter: <code>R</code> reference, <code>K</code> const, <code>S_</code> the first name already spelled out in the symbol, which is <code>Ring</code>, so a <code>const Ring&amp;</code>. No instruction writes to <code>8[rdi]</code>, and there is no source syntax that would produce one: every expression naming <code>ring_</code> means the referent. The only code that ever stores that pointer is step 3, so a reference member can only be bound there, through the list (or a <a href="#/cpp-member-order/nsdmi">default member initializer</a>). The same fact is why the compiler defines <code>FeedHandler</code>'s implicit copy assignment as deleted: GCC rejects <code>x = y</code> on two such objects with "non-static reference member 'Ring&amp; F::r_', cannot use default assignment operator", since the generated operator could neither rebind <code>ring_</code> nor assign the const <code>venue_id_</code>. A class that needs a re-pointable handle stores a <code>Ring*</code> instead.</p>
 
-<h3 id="sec-listorder">Declaration Order Decides When, the List Decides How</h3>
-<p>The initializer list reads like a sequence of statements, but it isn't one. Declaration order decides <em>when</em> each member is constructed, and the list only decides <em>how</em>, meaning with which arguments. It helps to think of the list as a lookup table: step 3 walks the member declarations from top to bottom, and for each member looks up its name in the list to find its arguments. The order the entries are written in is never consulted. (Why the language insists on declaration order, one destructor that must undo any constructor, is in <a href="#/cpp-ctor/order">The Order of Bases and Members</a>.)</p>
-<p>That model predicts the bug. An initializer that reads another member reads it at the moment its own member is constructed. If the member it reads is declared later, it hasn't been constructed yet, and reading it is undefined behavior: for a scalar it holds whatever bytes were in the storage. A ring buffer for orders shows it. Its <code>Buffer</code> is declared first, and its list sizes the buffer from <code>elem_ * cap_</code>, two members declared after it:</p>
-<pre><code>#include &lt;cstddef&gt;
-#include &lt;cstdio&gt;
-#include &lt;cstring&gt;
-#include &lt;new&gt;
-
-<span class="cm">// This Buffer only records its size, so a garbage size prints instead of throwing.</span>
-struct Buffer {
-    explicit Buffer(std::size_t bytes) : bytes_(bytes) {
-        std::printf("  Buffer(size_t=%zu) = %#zx\\n", bytes, bytes);
-    }
-    std::size_t bytes_;
-};
-
-class OrderRing {
-public:
-    OrderRing(std::size_t elem_size, std::size_t capacity)
-        : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-        std::printf("  body: elem_=%zu cap_=%zu\\n", elem_, cap_);
-    }
-private:
-    Buffer buf_;          <span class="cm">// declared first, so constructed first</span>
-    std::size_t elem_;    <span class="cm">// offset 8</span>
-    std::size_t cap_;     <span class="cm">// offset 16</span>
-};
-
-int main() {
-    alignas(OrderRing) unsigned char storage[sizeof(OrderRing)];
-    std::memset(storage, 0xAB, sizeof storage);      <span class="cm">// make "not yet written" visible</span>
-    OrderRing* q = new (storage) OrderRing(64, 1024);
-    q-&gt;~OrderRing();
-}
-
-<span class="cm">// g++ -std=c++17 -Wall orderring.cpp (warnings below), output</span>
-  Buffer(size_t=16879089975265584185) = 0xea3e92e73b8fe439
-  body: elem_=64 cap_=1024</code></pre>
-<p><code>main</code> makes the uninitialized bytes visible on purpose. A plain local OrderRing would read whatever the stack held, which is often zero, and zero times anything is a plausible-looking empty buffer that hides the bug. So the program fills a byte array with <code>0xAB</code> and constructs the object in it with placement new, <code>new (storage) OrderRing(64, 1024)</code>, which runs the constructor on storage that already exists, then ends the lifetime with an explicit destructor call (both are introduced in <a href="#/cpp-ctor/life">Where Constructors and Destructors Run</a>). <code>alignas(OrderRing)</code> gives the array OrderRing's alignment, 8 B here. Without it an <code>unsigned char</code> array only needs 1 B alignment, and constructing an object at an address that isn't a multiple of its alignment is itself undefined behavior.</p>
-<p>The printed size is no random number. When <code>buf_</code> is constructed, <code>elem_</code> and <code>cap_</code> each still hold eight <code>0xAB</code> bytes, and their product modulo 2<sup>64</sup> is 0xABABABABABABABAB × 0xABABABABABABABAB mod 2<sup>64</sup> = 0xEA3E92E73B8FE439 = 16879089975265584185, exactly what Buffer received. The body then prints the right values, 64 and 1024, because by step 4 both members have been constructed. That is why stepping through the constructor body in a debugger won't catch this: every member looks correct there, and the damage is already inside <code>buf_</code>. The <code>-O0</code> assembly shows the order directly:</p>
-<pre><code><span class="cm">// g++ -std=c++17 -O0 -masm=intel -S, directives trimmed</span>
-_ZN9OrderRingC2Emm:                    <span class="cm">// OrderRing::OrderRing(unsigned long, unsigned long)</span>
-    push  rbp
-    mov   rbp, rsp
-    sub   rsp, 32
-    mov   QWORD PTR -8[rbp], rdi        <span class="cm">// spill this</span>
-    mov   QWORD PTR -16[rbp], rsi       <span class="cm">// spill elem_size</span>
-    mov   QWORD PTR -24[rbp], rdx       <span class="cm">// spill capacity</span>
-    mov   rax, QWORD PTR -8[rbp]        <span class="cm">// rax = this, Buffer's this (buf_ is at offset 0)</span>
-    mov   rdx, QWORD PTR -8[rbp]
-    mov   rcx, QWORD PTR 8[rdx]         <span class="cm">// load elem_ from this+8: not written yet</span>
-    mov   rdx, QWORD PTR -8[rbp]
-    mov   rdx, QWORD PTR 16[rdx]        <span class="cm">// load cap_ from this+16: not written yet</span>
-    imul  rdx, rcx
-    mov   rsi, rdx
-    mov   rdi, rax
-    call  _ZN6BufferC1Em                <span class="cm">// buf_ constructed first, from garbage</span>
-    mov   rax, QWORD PTR -8[rbp]
-    mov   rdx, QWORD PTR -16[rbp]
-    mov   QWORD PTR 8[rax], rdx         <span class="cm">// elem_ = elem_size, only now</span>
-    mov   rax, QWORD PTR -8[rbp]
-    mov   rdx, QWORD PTR -24[rbp]
-    mov   QWORD PTR 16[rax], rdx        <span class="cm">// cap_ = capacity</span>
-    ...                                 <span class="cm">// the body's printf</span>
-    leave
-    ret</code></pre>
-<p>Both compilers warn about this program, and the warnings divide the work:</p>
-<pre><code><span class="cm">// g++ -std=c++17 -Wall orderring.cpp (paths trimmed)</span>
-orderring.cpp: In constructor ‘OrderRing::OrderRing(std::size_t, std::size_t)’:
-orderring.cpp:23:17: warning: ‘OrderRing::cap_’ will be initialized after [-Wreorder]
-   23 |     std::size_t cap_;     // offset 16
-      |                 ^~~~
-orderring.cpp:21:12: warning:   ‘Buffer OrderRing::buf_’ [-Wreorder]
-   21 |     Buffer buf_;          // declared first, so constructed first
-      |            ^~~~
-orderring.cpp:16:5: warning:   when initialized here [-Wreorder]
-   16 |     OrderRing(std::size_t elem_size, std::size_t capacity)
-      |     ^~~~~~~~~
-orderring.cpp:17:50: warning: member ‘OrderRing::elem_’ is used uninitialized [-Wuninitialized]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |                                                  ^~~~~
-orderring.cpp:17:58: warning: member ‘OrderRing::cap_’ is used uninitialized [-Wuninitialized]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |                                                          ^~~~
-orderring.cpp: In constructor ‘OrderRing::OrderRing(std::size_t, std::size_t)’:
-orderring.cpp:17:50: warning: ‘*this.OrderRing::elem_’ is used uninitialized [-Wuninitialized]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |                                                  ^~~~~
-orderring.cpp:17:58: warning: ‘*this.OrderRing::cap_’ is used uninitialized [-Wuninitialized]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |                                                          ^~~~
-
-<span class="cm">// clang++-21 -std=c++17 -Wall orderring.cpp (paths trimmed)</span>
-orderring.cpp:17:29: warning: field 'cap_' will be initialized after field 'buf_' [-Wreorder-ctor]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |           ~~~~~~~~~~~~~~~~  ^~~~~~~~~~~~~~  ~~~~~~~~~~~~~~~~~~
-      |           buf_(elem_ * cap_)elem_(elem_size)cap_(capacity)
-orderring.cpp:17:50: warning: field 'elem_' is uninitialized when used here [-Wuninitialized]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |                                                  ^
-orderring.cpp:17:58: warning: field 'cap_' is uninitialized when used here [-Wuninitialized]
-   17 |         : elem_(elem_size), cap_(capacity), buf_(elem_ * cap_) {
-      |                                                          ^
-3 warnings generated.</code></pre>
-<p>The reorder warning (<code>-Wreorder</code> in GCC, <code>-Wreorder-ctor</code> in Clang, both in <code>-Wall</code>) fires whenever the list's order differs from the declaration order, even when no initializer reads a member. It flags the misleading text, and Clang's fix-it line prints the list rewritten in the order it actually runs. <code>-Wuninitialized</code> catches the actual bad read. GCC reports it twice, once from the front end ("member ... is used uninitialized") and once from its later analysis pass ("*this.OrderRing::elem_"). Many codebases build with <code>-Werror</code>, which turns every warning into an error, so in practice the reorder warning alone fails the build.</p>
-<p>There are two fixes, and the second is better. The first is to declare the members in dependency order, <code>elem_</code> and <code>cap_</code> before <code>buf_</code>. It works, but correctness then rests on the declaration order, which sits far from the constructor and which the next person may change to remove padding (<a href="#/cpp-objects/bytes">What a Class Costs in Bytes</a>) without knowing a constructor depends on it. The second is to initialize from the constructor's parameters rather than from other members: <code>buf_(elem_size * capacity)</code> reads nothing that step 3 builds, so it is correct in any declaration order, and RingCore in the next section does exactly that. The rule of thumb that follows is to write the list in declaration order, so it reads the way it runs and the reorder warning stays quiet, and to read parameters rather than members in it.</p>
-<p>A sequence ring makes a good check of the model. It keeps its capacity and an index mask, and its constructor derives the capacity from the mask:</p>
-<pre><code>#include &lt;cstddef&gt;
-#include &lt;cstdio&gt;
-#include &lt;cstring&gt;
-#include &lt;new&gt;
-
-class SeqRing {
-public:
-    explicit SeqRing(std::size_t capacity) : mask_(capacity - 1), cap_(mask_ + 1) {}
-    void dump() const { std::printf("  cap_=%#zx mask_=%#zx\\n", cap_, mask_); }
-private:
-    std::size_t cap_;     <span class="cm">// declared first, so cap_(mask_ + 1) runs first</span>
-    std::size_t mask_;
-};
-
-int main() {
-    alignas(SeqRing) unsigned char storage[sizeof(SeqRing)];
-    std::memset(storage, 0xAB, sizeof storage);
-    SeqRing* s = new (storage) SeqRing(4096);
-    s-&gt;dump();
-    s-&gt;~SeqRing();
-}
-
-<span class="cm">// g++ -std=c++17 -Wall seqring.cpp: -Wreorder and -Wuninitialized warnings, no errors. Output:</span>
-  cap_=0xabababababababac mask_=0xfff</code></pre>
-<p><code>void dump() const</code> is a const member function: the <code>const</code> after the parameter list makes <code>this</code> a <code>const SeqRing*</code>, so <code>dump</code> can read the members but not change them (<a href="#/cpp-objects/this">Member Functions Take a Hidden Pointer</a>). The program compiles, with warnings only, and step 3 runs like this:</p>
-<ol>
-<li>Step 3 takes the first declared member, <code>cap_</code>, and finds its entry <code>cap_(mask_ + 1)</code>. <code>mask_</code> hasn't been constructed and still holds 0xABABABABABABABAB, so <code>cap_</code> becomes 0xABABABABABABABAC.</li>
-<li>It takes <code>mask_</code> and finds <code>mask_(capacity - 1)</code>, which reads the parameter: 4096 − 1 = 4095 = 0xfff.</li>
-<li>The empty body runs, and <code>dump()</code> prints one correct member and one garbage member.</li>
-</ol>
-<p>Garbage is the usual result, but it is not a promise. The read is undefined behavior, so an optimizing compiler may assume it never happens and generate anything, and a different build may print something else or nothing useful at all. The fix reads only the parameter, in declaration order: <code>: cap_(capacity), mask_(capacity - 1)</code>, which prints <code>cap_=0x1000 mask_=0xfff</code> with no warnings.</p>
-<p>Taken together, the last four sections come down to four facts. The body can't create members, because step 3 has already default-initialized every member the list leaves out, so assigning there is a second operation and sometimes a wasted allocation. That makes the list mandatory for const members, reference members and members with no default constructor, which have no usable default state. Assigning to a reference writes through it to the referent, so binding happens only in step 3. And step 3 runs in declaration order whatever order the list is written in, so an initializer should read parameters, not other members.</p>
-
-<h3 id="sec-nsdmi">Default Member Initializers</h3>
-<p>A class with several constructors has a maintenance problem: a member that should start at 0 has to appear in every constructor's list, and a constructor added later that forgets it leaves the member indeterminate. A <em>default member initializer</em> states the default once, at the declaration: <code>std::size_t orders_ = 0;</code> or <code>Tracer next_seq_{1};</code>. The braces are brace (list) initialization, which here calls <code>Tracer(int)</code> with 1, and which unlike <code>=</code> also rejects narrowing conversions such as a <code>double</code> into an <code>int</code>.</p>
-<p>It is not a separate step that runs before or after the list. It plugs into step 3 as a fallback. For each member, in declaration order, step 3 now decides like this:</p>
-<ol>
-<li>If this constructor's list names the member, the list's arguments are used, and the default member initializer is never executed.</li>
-<li>Otherwise, if the member has a default member initializer, it is used.</li>
-<li>Otherwise, the member is default-initialized: a scalar is left indeterminate, a class type gets its default constructor, and a class with none (or a const or reference member) is a compile error, as in <a href="#/cpp-member-init/mustinit">Members That Can't Be Assigned in the Body</a>.</li>
-</ol>
-<p>Only the <code>=</code> and <code>{}</code> forms are allowed inside a class. Parentheses fail, with an error that looks unrelated:</p>
-<pre><code>struct Tracer {
-    Tracer(int x) : v_(x) {}
-    int v_;
-};
-
-class Session {
-    Tracer next_seq_(1);          <span class="cm">// parentheses are not allowed here</span>
-};
-
-int main() { Session s; }
-
-<span class="cm">// g++ -std=c++17 -Wall -c session_paren.cpp (paths trimmed)</span>
-session_paren.cpp:7:22: error: expected identifier before numeric constant
-    7 |     Tracer next_seq_(1);          // parentheses are not allowed here
-      |                      ^
-session_paren.cpp:7:22: error: expected ‘,’ or ‘...’ before numeric constant</code></pre>
-<p>The parser reads <code>Tracer next_seq_(</code> as the start of a member function declaration, like <code>Tracer next_seq_(int);</code>, because inside a class a name followed by parentheses is a function declarator. So it expects a parameter declaration and finds the number 1. C++11 allowed only <code>=</code> and braces for default member initializers to avoid that ambiguity. The same ambiguity outside a class, where a declaration that looks like it constructs an object declares a function, is known as the most vexing parse and gets its own section later.</p>
-<p>A session object with a default constructor and a constructor that sets the starting sequence number shows the fallback at work. <code>Tracer</code> prints its constructor and its <code>operator=</code>, so any double construction would show:</p>
-<pre><code>#include &lt;cstddef&gt;
-#include &lt;cstdio&gt;
-
-struct Tracer {
-    Tracer(int x) : v_(x) { std::printf("  Tracer(int=%d)\\n", x); }
-    Tracer&amp; operator=(int x) { std::printf("  operator=(int=%d)\\n", x); v_ = x; return *this; }
-    int v_;
-};
-
-class Session {
-public:
-    Session() {}                                            <span class="cm">// no list at all</span>
-    explicit Session(int start_seq) : next_seq_(start_seq) {}
-    void dump(const char* name) const {
-        std::printf("  %s: orders_=%zu next_seq_=%d\\n", name, orders_, next_seq_.v_);
-    }
-private:
-    std::size_t orders_ = 0;      <span class="cm">// default member initializer, = form</span>
-    Tracer next_seq_{1};          <span class="cm">// default member initializer, {} form</span>
-};
-
-int main() {
-    std::puts("Session a;");
-    Session a;
-    std::puts("Session b(500);");
-    Session b(500);
-    a.dump("a");
-    b.dump("b");
-}
-
-<span class="cm">// g++ -std=c++17 -Wall session.cpp (no warnings), output</span>
-Session a;
-  Tracer(int=1)
-Session b(500);
-  Tracer(int=500)
-  a: orders_=0 next_seq_=1
-  b: orders_=0 next_seq_=500</code></pre>
-<p><code>a</code> uses the default, <code>Tracer(int=1)</code>. <code>b</code> prints only <code>Tracer(int=500)</code>: no <code>Tracer(int=1)</code> followed by an <code>operator=</code>, because rule 1 skips the default entirely when the list names the member. <code>orders_</code> is 0 in both, since neither list names it. The assembly shows how this works:</p>
-<details class="ex"><summary>Example: both Session constructors in assembly and in C</summary>
-<pre><code><span class="cm">// session_asm.cpp: the same Session, with Tracer's constructor only declared</span>
-struct Tracer { Tracer(int x); int v_; };
-Session::Session() {}
-Session::Session(int start_seq) : next_seq_(start_seq) {}
-
-<span class="cm">// session_asm.c: what it means, written in C</span>
-struct Tracer { int v_; };
-void Tracer_ctor(struct Tracer* this_, int x);
-struct Session { size_t orders_; struct Tracer next_seq_; };
-void Session_ctor(struct Session* this_) {                     <span class="cm">/* Session() */</span>
-    this_-&gt;orders_ = 0;                                         <span class="cm">/* copied from = 0 */</span>
-    Tracer_ctor(&amp;this_-&gt;next_seq_, 1);                          <span class="cm">/* copied from {1} */</span>
-}
-void Session_ctor_int(struct Session* this_, int start_seq) {  <span class="cm">/* Session(int) */</span>
-    this_-&gt;orders_ = 0;                                         <span class="cm">/* copied from = 0 */</span>
-    Tracer_ctor(&amp;this_-&gt;next_seq_, start_seq);                  <span class="cm">/* the list wins */</span>
-}</code></pre>
-<pre><code><span class="cm">// g++ -std=c++17 -O1 -fno-inline -masm=intel -S, directives trimmed.</span>
-<span class="cm">// gcc -O1 -fno-inline on the C file emits the same instructions.</span>
-_ZN7SessionC2Ev:                       <span class="cm">// Session::Session()</span>
-    sub   rsp, 8
-    mov   QWORD PTR [rdi], 0            <span class="cm">// orders_ = 0, copied from the default</span>
-    add   rdi, 8                        <span class="cm">// Tracer's this = this+8</span>
-    mov   esi, 1                        <span class="cm">// the 1 from next_seq_{1}</span>
-    call  _ZN6TracerC1Ei@PLT            <span class="cm">// Tracer::Tracer(int)</span>
-    add   rsp, 8
-    ret
-_ZN7SessionC2Ei:                       <span class="cm">// Session::Session(int), start_seq in esi</span>
-    sub   rsp, 8
-    mov   QWORD PTR [rdi], 0            <span class="cm">// orders_ = 0, still from the default</span>
-    add   rdi, 8
-    call  _ZN6TracerC1Ei@PLT            <span class="cm">// start_seq is already in esi, no 1 anywhere</span>
-    add   rsp, 8
-    ret</code></pre>
-</details>
-<p>The compiler copies each default into every constructor that doesn't override it, as if you had written it in that constructor's list. <code>Session()</code> stores 0 into <code>orders_</code> and passes 1 to Tracer's constructor. <code>Session(int)</code> still stores the 0, but the constant 1 doesn't appear in it at all, because the default for <code>next_seq_</code> is never evaluated there. The cost is zero beyond what the list version would generate, and unlike assignment in the body there is no double construction. The symbols end in the parameter lists, <code>Ev</code> for none and <code>Ei</code> for one <code>int</code>. Since a default only fills in step 3, the ordering rules of the previous section still apply to it: a default runs at its member's place in declaration order, so <code>std::size_t mask_ = cap_ - 1;</code> declared above <code>cap_</code> reads an unconstructed <code>cap_</code>, and GCC's <code>-Wuninitialized</code> reports that <code>cap_</code> "is used uninitialized".</p>
-<p>One declaration can introduce several members, and the defaults then need careful reading. In <code>std::size_t elem_, cap_, head_ = 0, tail_ = 0, count_ = 0;</code> each <code>= 0</code> belongs only to the name right before it, exactly as in C's <code>int a, b = 0;</code>, where only <code>b</code> is initialized. So <code>head_</code>, <code>tail_</code> and <code>count_</code> have defaults, and <code>elem_</code> and <code>cap_</code> have none and must come from every constructor's list.</p>
-<p>A ring buffer core puts the pieces together. Its size fields come from the list, its indices from the defaults, and its buffer from the parameters. <code>= delete</code> on Buffer's copy operations declares them and makes any use a compile error, which rules out the shallow copy seen earlier:</p>
-<pre><code>#include &lt;cstddef&gt;
-#include &lt;cstdio&gt;
-#include &lt;cstring&gt;
-
-struct Buffer {
-    explicit Buffer(std::size_t bytes) : data_(new char[bytes]), bytes_(bytes) {}
-    ~Buffer() { delete[] data_; }
-    Buffer(const Buffer&amp;) = delete;
-    Buffer&amp; operator=(const Buffer&amp;) = delete;
-    char* data_;
-    std::size_t bytes_;
-};
-
-class RingCore {
-public:
-    RingCore(std::size_t elem_size, std::size_t capacity)
-        : buf_(elem_size * capacity), elem_(elem_size), cap_(capacity) {}
-    bool push(const void* elem) {
-        if (count_ == cap_) return false;
-        std::memcpy(buf_.data_ + tail_ * elem_, elem, elem_);
-        tail_ = (tail_ + 1) % cap_;
-        ++count_;
-        return true;
-    }
-    void dump() const {
-        std::printf("  bytes=%zu elem_=%zu cap_=%zu head_=%zu tail_=%zu count_=%zu\\n",
-                    buf_.bytes_, elem_, cap_, head_, tail_, count_);
-    }
-private:
-    Buffer buf_;
-    std::size_t elem_, cap_, head_ = 0, tail_ = 0, count_ = 0;
-};
-
-int main() {
-    RingCore r(64, 1024);
-    r.dump();
-    char msg[64] = "order 1";
-    r.push(msg);
-    r.dump();
-}
-
-<span class="cm">// g++ -std=c++17 -Wall ringcore.cpp (no warnings, also clean under -fsanitize=address,undefined), output</span>
-  bytes=65536 elem_=64 cap_=1024 head_=0 tail_=0 count_=0
-  bytes=65536 elem_=64 cap_=1024 head_=0 tail_=1 count_=1</code></pre>
-<p>Step 3 walks the six members in declaration order. <code>buf_</code>, <code>elem_</code> and <code>cap_</code> are in the list, so rule 1 applies, and the list is written in that same order, so there is no reorder warning. <code>head_</code>, <code>tail_</code> and <code>count_</code> are not, so rule 2 gives each its <code>= 0</code>. Now suppose someone deletes <code>elem_(elem_size)</code> from the list. <code>elem_</code> has no default, so rule 3 default-initializes it, and for a <code>std::size_t</code> that means its value is indeterminate. Nothing fails at construction: reading it later, as <code>push</code> does for the offset and the <code>memcpy</code> length, is undefined behavior. <code>buf_(elem_size * capacity)</code> would still be correct, because it reads the parameters, not <code>elem_</code>, which is the payoff of the rule of thumb from the previous section.</p>
-
-<h3 id="sec-delegate">Delegating Constructors</h3>
-<p>Classes with several constructors share setup code. Before C++11 the usual answer was a private <code>init()</code> member function called from every constructor body, and the earlier sections show what that costs: by the time a body runs, step 3 has already default-constructed every member, so <code>init()</code> assigns over them (the double construction from <a href="#/cpp-member-init/init">Initializer Lists Versus Assignment in the Body</a>), and const and reference members can't be set from it at all. A delegating constructor names another constructor of the same class as its whole initializer list, so the shared code runs as a real constructor, in place of steps 2 and 3:</p>
-<pre><code>struct Conn {
-    Conn(const char* host, int port) : tag_(host), port_(port) {}   <span class="cm">// the target</span>
-    Conn(const char* host) : Conn(host, 443) { handshake(port_); }   <span class="cm">// delegates, then runs its own body</span>
-    ~Conn();
-    Tag tag_;
-    int port_;
-};</code></pre>
-<p>The target constructor runs completely, steps 2 to 4 on the storage the caller already reserved, building every base and member in declaration order and running its own body. Only then does the delegating constructor's body run. Since every member is already constructed when the target returns, there is nothing left for the delegating constructor's list to do, and the language forbids it to add anything. GCC rejects <code>Conn(const char* host) : Conn(host, 443), retries_(3) {}</code> with "mem-initializer for ‘Conn::retries_’ follows constructor delegation", and Clang 21 says "an initializer for a delegating constructor must appear alone". In the assembly the delegation is an ordinary call with the same <code>this</code>:</p>
-<pre><code><span class="cm">// g++ -std=c++20 -O2 -fno-inline -S, raw symbols, directives trimmed (-masm=intel for the instructions)</span>
-_ZN4ConnC2EPKc:                        <span class="cm">// Conn::Conn(const char*)</span>
-    push  r14
-    mov   edx, 443                       <span class="cm">// the delegated argument; rdi (this) and rsi (host) pass through</span>
-    push  rbx
-    mov   rbx, rdi
-    sub   rsp, 8
-    call  _ZN4ConnC1EPKci                <span class="cm">// Conn::Conn(const char*, int), the whole target</span>
-    mov   edi, DWORD PTR 8[rbx]          <span class="cm">// the body: handshake(port_)</span>
-    call  _Z9handshakei@PLT
-    add   rsp, 8
-    pop   rbx
-    pop   r14
-    ret
-.L7:                                   <span class="cm">// landing pad, reached if handshake throws</span>
-    mov   r14, rax                       <span class="cm">// save the exception object pointer</span>
-    mov   rdi, rbx
-    call  _ZN4ConnD1Ev@PLT               <span class="cm">// Conn::~Conn(), the whole destructor</span>
-    mov   rdi, r14
-    call  _Unwind_Resume@PLT</code></pre>
-<p>The call goes to the target's C1 symbol, which GCC defines as an alias of C2 since <code>Conn</code> has no virtual bases (<a href="#/cpp-ctor/ctor">A Constructor Fills In Reserved Storage</a>). Without <code>-fno-inline</code>, GCC inlines the target and the call disappears. The landing pad is the interesting part. A non-delegating constructor's pad destroys only the members built so far, as in the <code>Engine</code> practice problem on <a href="#/cpp-ctor/practice">Constructors and Destructors</a>. This one calls the complete destructor, <code>~Conn()</code>, because the standard says an object counts as constructed once any constructor of it, here the target, has completed. If the delegating body then throws, the object's destructor runs. A trace with <code>Tag</code> members that print shows the difference:</p>
-<pre><code><span class="cm">// Conn's delegating body throws, Plain's ordinary body throws. g++ -std=c++20 -O2 -Wall -Wextra</span>
-<span class="cm">// -fsanitize=address,undefined delegate.cpp, output</span>
-Conn c("feed-a");
-  build feed-a
-  target body: port 443
-  delegating body: handshake fails, throw
-  ~Conn body, port 443          <span class="cm">// the destructor body runs</span>
-  destroy feed-a
-  caught handshake
-Plain p("feed-b");
-  build feed-b
-  body: handshake fails, throw
-  destroy feed-b                <span class="cm">// members only, ~Plain's body never runs</span>
-  caught handshake</code></pre>
-<p>The consequence is a technique. Write a private target constructor that only acquires the resource and records it in members, and have the public constructors delegate to it and then do the steps that can fail. If one of those steps throws, the destructor releases the resource, which an ordinary constructor can't rely on. The trap is a cycle. Two constructors that delegate to each other, <code>Loop() : Loop(0) {}</code> and <code>Loop(int) : Loop() {}</code>, are ill-formed with no diagnostic required, and GCC 15 compiles them without a word, even with <code>-Wall -Wextra</code>. The program segfaults from stack overflow at <code>-O0</code> and spins forever at <code>-O2</code>, where GCC turns the mutual calls into a loop. Clang 21 rejects the cycle with "constructor for 'Loop' creates a delegation cycle", a good reason to build with both compilers.</p>
-
-<h3 id="sec-member">A Member Built by Its Owner's Initializer List</h3>
-<p>A typed ring buffer is usually split in two. A non-template core holds the bytes and the indices, and works in units of <code>elem_size</code>, so its code is compiled once. A thin class template on top supplies the type, so each <code>Ring&lt;T&gt;</code> adds almost no code of its own. The template has to build its core from a value only it knows, <code>sizeof(T)</code>. By the time a constructor body runs, every member is already constructed (step 3 in <a href="#/cpp-member-init/init">Initializer Lists Versus Assignment in the Body</a>), and <code>RingCore</code> has no default constructor to run there anyway. So the initializer list is the only place to pass the arguments. This is the core from <a href="#/cpp-member-init/listorder">Declaration Order Decides When</a>, with <code>buf_</code> declared after <code>elem_</code> and <code>cap_</code>, the fix that section recommends:</p>
-<pre><code>class RingCore {
-public:
-    RingCore(std::size_t elem_size, std::size_t capacity)
-        : elem_(elem_size), cap_(capacity), buf_(elem_size * capacity) {}
-    bool push(const void* e);            <span class="cm">// memcpy(buf_.data() + tail_ * elem_, e, elem_), as before</span>
-private:
-    std::size_t elem_, cap_;             <span class="cm">// offsets 0 and 8</span>
-    std::size_t head_ = 0, tail_ = 0, count_ = 0;   <span class="cm">// offsets 16, 24, 32</span>
-    std::vector&lt;unsigned char&gt; buf_;     <span class="cm">// offset 40, three 8 B pointers</span>
-};
-
-template &lt;class T&gt;
-class Ring {
-public:
-    explicit Ring(std::size_t capacity) : core_(sizeof(T), capacity) {}
-    bool push(const T&amp; v) { return core_.push(&amp;v); }
-private:
-    RingCore core_;
-};
-
-struct Quote { std::int64_t px; std::uint32_t qty; std::uint32_t venue; };   <span class="cm">// 16 B</span>
-Ring&lt;Quote&gt; r(1024);</code></pre>
-<p><code>core_(sizeof(T), capacity)</code> direct-initializes the member in place: <code>RingCore</code>'s constructor is called with <code>this</code> pointing inside the storage of the <code>Ring</code> being built. It is construction nested inside construction, and the order follows from the rules on this page:</p>
-<ol>
-<li>The storage for <code>r</code>, 64 B, already exists, reserved by <code>main</code>'s prologue, before any constructor runs.</li>
-<li><code>Ring&lt;Quote&gt;::Ring(1024)</code> is called with <code>this = &amp;r</code>. Before its body, it builds its members. The only one is <code>core_</code>, at offset 0, so <code>RingCore(16, 1024)</code> is called with <code>this = &amp;r + 0</code>.</li>
-<li>Inside <code>RingCore</code>, the members are built in declaration order. <code>elem_</code> and <code>cap_</code> come from the list. <code>head_</code>, <code>tail_</code> and <code>count_</code> aren't in the list, so they get their <code>= 0</code> default member initializers. <code>buf_</code> is built by the vector count constructor, <code>vector(size_type n)</code>, which makes one heap allocation of 16 B × 1024 slots = 16384 B and value-initializes every byte to zero.</li>
-<li><code>RingCore</code>'s body runs, then <code>Ring</code>'s body.</li>
-</ol>
-<p>Destruction runs the same nesting inside out (<a href="#/cpp-ctor/order">The Order of Bases and Members</a>): <code>~Ring</code>'s body, then <code>core_</code> is destroyed, which means <code>~RingCore</code>'s body and then <code>buf_</code>'s destructor, which frees the 16384 B. A traced build (<code>g++ -std=c++20 -O0</code>, prints added to each body) shows that every <code>this</code> is the same address:</p>
-<pre><code>  RingCore body: this=0x7ffc77f4bdc0 elem_=16 cap_=1024 buf_.size()=16384
-  Ring body: this=0x7ffc77f4bdc0 &amp;core_=0x7ffc77f4bdc0
-  &amp;r=0x7ffc77f4bdc0 sizeof(r)=64
-  ~Ring body
-  ~RingCore body</code></pre>
-<p>The layout explains the shared address. <code>sizeof(RingCore)</code> is 5 × 8 B of <code>size_t</code> plus 24 B of vector = 64 B, and <code>sizeof(Ring&lt;Quote&gt;)</code> is also 64 B, checked with <code>static_assert</code>. A class whose only member is <code>core_</code> has exactly the core's layout, so wrapping costs no bytes. At <code>-O2</code> it costs no calls either: <code>Ring</code>'s, <code>RingCore</code>'s and the vector's constructors all inline into <code>main</code>, which is left with <code>operator new</code>, a <code>memset</code> that zeroes the buffer, the call to <code>consume</code>, and the sized <code>operator delete</code>. <code>sizeof(T)</code> is a compile-time constant: <code>Quote</code> is 8 B + 4 B + 4 B = 16 B with no padding, and it reaches the core as the immediate in <code>mov esi, 16</code>.</p>
-<pre><code><span class="cm">// g++ -std=c++17 -O0 -masm=intel -S, endbr64, directives and the canary check trimmed</span>
-Ring&lt;Quote&gt;::Ring(unsigned long):
-    push  rbp
-    mov   rbp, rsp
-    sub   rsp, 16
-    mov   QWORD PTR -8[rbp], rdi      <span class="cm">// spill this</span>
-    mov   QWORD PTR -16[rbp], rsi     <span class="cm">// spill capacity</span>
-    mov   rax, QWORD PTR -8[rbp]
-    mov   rdx, QWORD PTR -16[rbp]     <span class="cm">// 3rd argument: capacity</span>
-    mov   esi, 16                     <span class="cm">// 2nd argument: sizeof(Quote), an immediate</span>
-    mov   rdi, rax                    <span class="cm">// 1st argument: this of core_ = this + 0</span>
-    call  RingCore::RingCore(unsigned long, unsigned long)
-    leave
-    ret
-
-RingCore::RingCore(unsigned long, unsigned long):
-    push  rbp
-    mov   rbp, rsp
-    push  rbx
-    sub   rsp, 72
-    mov   QWORD PTR -56[rbp], rdi     <span class="cm">// spill this</span>
-    mov   QWORD PTR -64[rbp], rsi     <span class="cm">// spill elem_size</span>
-    mov   QWORD PTR -72[rbp], rdx     <span class="cm">// spill capacity, rdx is free from here on</span>
-    ...                               <span class="cm">// canary to -24[rbp]</span>
-    mov   rax, QWORD PTR -56[rbp]
-    mov   rdx, QWORD PTR -64[rbp]     <span class="cm">// rdx = elem_size, used as scratch</span>
-    mov   QWORD PTR [rax], rdx        <span class="cm">// elem_ = elem_size</span>
-    mov   rax, QWORD PTR -56[rbp]
-    mov   rdx, QWORD PTR -72[rbp]
-    mov   QWORD PTR 8[rax], rdx       <span class="cm">// cap_ = capacity</span>
-    mov   rax, QWORD PTR -56[rbp]
-    mov   QWORD PTR 16[rax], 0        <span class="cm">// head_ = 0, the default member initializer</span>
-    mov   rax, QWORD PTR -56[rbp]
-    mov   QWORD PTR 24[rax], 0        <span class="cm">// tail_ = 0</span>
-    mov   rax, QWORD PTR -56[rbp]
-    mov   QWORD PTR 32[rax], 0        <span class="cm">// count_ = 0</span>
-    mov   rax, QWORD PTR -56[rbp]
-    lea   rcx, 40[rax]                <span class="cm">// &amp;buf_ = this + 40, no memory access</span>
-    lea   rax, -33[rbp]               <span class="cm">// the default allocator argument, a 1 B temporary</span>
-    mov   QWORD PTR -32[rbp], rax
-    mov   rax, QWORD PTR -64[rbp]
-    imul  rax, QWORD PTR -72[rbp]     <span class="cm">// elem_size * capacity</span>
-    lea   rdx, -33[rbp]               <span class="cm">// 3rd argument: const allocator&amp;</span>
-    mov   rsi, rax                    <span class="cm">// 2nd argument: n</span>
-    mov   rdi, rcx                    <span class="cm">// 1st argument: this of buf_</span>
-    call  std::vector&lt;unsigned char&gt;::vector(unsigned long, std::allocator&lt;unsigned char&gt; const&amp;)
-    lea   rax, -33[rbp]
-    mov   rdi, rax
-    call  std::__new_allocator&lt;unsigned char&gt;::~__new_allocator()   <span class="cm">// the allocator temporary dies</span>
-    ...</code></pre>
-<p>Five habits make this readable:</p>
-<ul>
-<li>At <code>-O0</code> GCC spills every incoming argument register to a stack slot and reloads it on each use (<a href="#/cpp-ctor/ctor">A Constructor Fills In Reserved Storage</a>), using <code>rax</code> and <code>rdx</code> as scratch. That is why <code>rdx</code> holds <code>elem_size</code> a few lines after it arrived holding <code>capacity</code>: the capacity is safe in <code>-72[rbp]</code>, so the register is free.</li>
-<li>System V passes integer and pointer arguments in <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>rcx</code>, <code>r8</code>, <code>r9</code>, and <code>this</code> is always the first, because a member function is compiled as a free function with <code>this</code> as an extra first parameter. <code>RingCore(this, elem_size, capacity)</code> arrives in <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, and the vector constructor gets <code>&amp;buf_</code>, <code>n</code> and the allocator's address in the same three.</li>
-<li>A member's <code>this</code> is its owner's <code>this</code> plus the member's offset. For <code>core_</code> the offset is 0, so <code>Ring</code> passes its own <code>this</code> through. For <code>buf_</code> it is 40, hence <code>lea rcx, 40[rax]</code>. <code>lea</code> (load effective address) computes an address with the addressing hardware and stores it in a register without touching memory, so it is plain pointer arithmetic.</li>
-<li><code>imul rax, QWORD PTR -72[rbp]</code> multiplies <code>rax</code> by an operand loaded from memory, here <code>elem_size * capacity</code> with the capacity read from its spill slot.</li>
-<li>The vector constructor is declared <code>vector(size_type n, const allocator_type&amp; a = allocator_type())</code>. A default argument is filled in by the caller, so <code>RingCore</code>'s constructor builds an empty <code>std::allocator&lt;unsigned char&gt;</code> temporary in a 1 B slot at <code>-33[rbp]</code>, passes its address, and destroys it once the member's initialization is done. <code>std::allocator</code> is empty, so this is free at <code>-O2</code>.</li>
-</ul>
-<p>The frames themselves are worth one look. <code>main</code> is <code>Ring&lt;Quote&gt; r(1024); consume(r);</code>, with <code>consume</code> defined in another file. Its prologue is <code>push rbp</code>, <code>push rbx</code>, <code>sub rsp, 88</code>, which puts <code>rsp</code> 8 B + 88 B = 96 B below <code>rbp</code>, a multiple of 16 B, so the stack stays 16 B aligned at each call:</p>
-<div class="tbl"><table>
-<thead><tr><th>Bytes below <code>rbp</code></th><th>Size (B)</th><th>Contents</th><th>Why it is there</th></tr></thead>
-<tbody>
-<tr><td>1 to 8 (<code>-8[rbp]</code>)</td><td>8</td><td>Saved <code>rbx</code></td><td><code>rbx</code> is callee-saved, and <code>main</code> uses it on the cleanup path: if <code>consume</code> throws, the landing pad keeps the in-flight exception pointer in <code>rbx</code> while it calls <code>~Ring()</code>, then passes it to <code>_Unwind_Resume</code>.</td></tr>
-<tr><td>9 to 16</td><td>8</td><td>Unused</td><td>Left empty by GCC's frame layout.</td></tr>
-<tr><td>17 to 24 (<code>-24[rbp]</code>)</td><td>8</td><td>Stack canary, copied from <code>fs:40</code></td><td>Ubuntu's GCC enables <code>-fstack-protector-strong</code> by default, and it guards any function that takes a local's address, as <code>main</code> does with <code>&amp;r</code>. It isn't in the code.</td></tr>
-<tr><td>25 to 32</td><td>8</td><td>Unused</td><td>Left empty by GCC's frame layout.</td></tr>
-<tr><td>33 to 96 (<code>-96[rbp]</code>)</td><td>64</td><td><code>r</code>, with <code>core_</code> at offset 0 and <code>buf_</code>'s three pointers at offsets 40 to 63</td><td><code>lea rax, -96[rbp]</code> passes it as <code>this</code> to <code>Ring(1024)</code>, <code>consume</code> and <code>~Ring()</code>.</td></tr>
-</tbody>
-</table></div>
-<p><code>RingCore</code>'s constructor has a frame of its own, 80 B below its <code>rbp</code>: saved <code>rbx</code> at <code>-8[rbp]</code>, its canary at <code>-24[rbp]</code> (it takes the allocator temporary's address), a copy of that temporary's address at <code>-32[rbp]</code> that nothing reads, the 1 B allocator at <code>-33[rbp]</code>, and the three spilled arguments at <code>-56[rbp]</code>, <code>-64[rbp]</code> and <code>-72[rbp]</code>. Its <code>rbx</code> plays the same part: if the vector's allocation throws, the landing pad holds the exception in <code>rbx</code> while it destroys the allocator temporary. To check all of this yourself, compile the snippet with <code>g++ -std=c++17 -O0 -masm=intel -S</code> and pipe it through <code>c++filt</code>.</p>
-
-<p class="refs">References: ISO C++20 [class.base.init], [class.mem] (default member initializers), [except.ctor] (delegating constructors that throw) · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the examples also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings · Delegating Constructors and A Member Built by Its Owner's Initializer List also compiled with -std=c++20 on Clang 21.1.8, and A Member Built by Its Owner's Initializer List with GCC 15.2 at -std=c++14 and -std=c++17 -O0 (with and without -fno-elide-constructors) and -std=c++20 -O2 -fsanitize=address,undefined, sizes checked with static_assert</p>
+<p class="refs">References: ISO C++20 [class.base.init] · libstdc++ 15 bits/stl_vector.h · all code compiled with GCC 15.2 (Ubuntu 15.2.0-16ubuntu1), -std=c++20 -O2, x86-64, runnable programs checked with -fsanitize=address,undefined on glibc 2.43 · the examples also compiled with -std=c++17 -Wall (run at -O0, assembly at -O1 -fno-inline or -O0 as labeled), and Clang 21.1.8 for its warnings</p>
 `,
   practice: {
     guided: [
       {
-        q: `<p>A FIX session object is built from three fields that print when they are built and destroyed. What does the program print, which default member initializers run, and what does GCC warn about?</p><pre><code>struct Field {
-    const char* name;
-    long v;
-    Field(const char* n, long x) : name(n), v(x) { std::printf("  build %s = %ld\\n", n, x); }
-    ~Field() { std::printf("  destroy %s\\n", name); }
+        q: `<p>A latency recorder builds its histogram in the constructor body. How many heap allocations does constructing one recorder make, how many bytes of counters does it zero, and what do both numbers become with an initializer list?</p><pre><code>struct Histogram {
+    std::vector&lt;std::uint32_t&gt; counts;
+    Histogram() : counts(1024) {}
+    explicit Histogram(std::size_t buckets) : counts(buckets) {}
 };
-class FixSession {
-    Field next_seq_{"next_seq", 1};
-    Field resend_ms_;                          <span class="cm">// no default member initializer</span>
-    Field heartbeat_s_{"heartbeat_s", 30};
+class LatencyRecorder {
+    Histogram hist_;
 public:
-    explicit FixSession(long hb_s)
-        : heartbeat_s_("heartbeat_s", hb_s), resend_ms_("resend_ms", 2 * hb_s * 1000) {
-        std::puts("  FixSession(long) body");
-    }
-    FixSession() : FixSession(10) { std::puts("  FixSession() body"); }
-};
-int main() {
-    std::puts("start");
-    { FixSession s; }
-    std::puts("end");
-}</code></pre><p>Given:</p><ul><li>FIX's common default heartbeat interval of 30 s is the default member initializer of <code>heartbeat_s_</code></li><li>The test harness uses a 10 s heartbeat, passed by the default constructor</li><li>The resend timeout is 2 heartbeat intervals, stored in ms</li><li>Build: GCC 15.2, <code>-std=c++20 -O2 -Wall</code></li></ul>`,
+    explicit LatencyRecorder(std::size_t buckets) { hist_ = Histogram(buckets); }
+};</code></pre><p>Given:</p><ul><li>One recorder is built with 50,000 buckets, one per ns up to 50 µs</li><li><code>uint32_t</code> is 4 B</li><li><code>std::vector(n)</code> makes one allocation of n elements and sets every element to zero</li><li><code>Histogram</code> declares no copy or move operations, so it has the implicit ones</li><li>Moving a <code>std::vector</code> takes over the source's buffer, and move assignment frees the buffer the target held before</li><li>Count calls to <code>operator new</code> while the constructor runs, and assume the recorder is used afterwards, so the compiler doesn't optimize any allocation away</li></ul>`,
         a: `<ol class="steps">
-<li><strong>Which constructor does the work.</strong> <code>FixSession s;</code> calls <code>FixSession()</code>, which delegates to <code>FixSession(10)</code>. A delegating constructor's list can't name members (<a href="#/cpp-member-init/delegate">Delegating Constructors</a>), so every member is built by the target, with <code>hb_s</code> = 10 s.</li>
-<li><strong>The order is the declaration order.</strong> The target builds <code>next_seq_</code>, <code>resend_ms_</code>, <code>heartbeat_s_</code>, top to bottom in the class, whatever order the list is written in. For each member, step 3 takes the list's initializer if the list names it, else its default member initializer, else default-initializes it.</li>
-<li><strong><code>next_seq_</code>.</strong> The list doesn't name it, so its default member initializer runs and prints <code>build next_seq = 1</code>.</li>
-<li><strong><code>resend_ms_</code>.</strong> The list names it, and its argument reads the parameter <code>hb_s</code>, not the member <code>heartbeat_s_</code>, which hasn't been built yet. Reading <code>heartbeat_s_.v</code> here would read a member that doesn't exist yet. The value is 2 heartbeat intervals in ms:
-<div class="math chain"><span>\\(\\displaystyle t_{\\text{resend}} = 2 \\times 10\\ \\text{s} \\times \\frac{1000\\ \\text{ms}}{1\\ \\text{s}} \\)</span><span>\\(\\displaystyle = 20000\\ \\text{ms} \\)</span></div>
-It prints <code>build resend_ms = 20000</code>.</li>
-<li><strong><code>heartbeat_s_</code>.</strong> The list names it, so it prints <code>build heartbeat_s = 10</code>. Its default member initializer, 30 s, never runs. It isn't built as 30 and then overwritten: the compiler copies a default member initializer only into constructors that don't name the member, so there are 3 <code>Field</code> constructor calls, not 4.</li>
-<li><strong>The bodies.</strong> The target's body prints <code>FixSession(long) body</code>, and only then does the delegating constructor's body print <code>FixSession() body</code>.</li>
-<li><strong>Destruction.</strong> At the closing brace, <code>FixSession</code>'s implicit destructor destroys the members in reverse declaration order: <code>destroy heartbeat_s</code>, <code>destroy resend_ms</code>, <code>destroy next_seq</code>. The full output is <code>start</code>, <code>build next_seq = 1</code>, <code>build resend_ms = 20000</code>, <code>build heartbeat_s = 10</code>, <code>FixSession(long) body</code>, <code>FixSession() body</code>, <code>destroy heartbeat_s</code>, <code>destroy resend_ms</code>, <code>destroy next_seq</code>, <code>end</code>.</li>
-<li><strong>The warning.</strong> <code>-Wall</code> includes <code>-Wreorder</code>, and GCC reports that <code>heartbeat_s_</code> "will be initialized after" <code>resend_ms_</code>, pointing at the list. Here it is harmless, since neither initializer reads the other member. Writing the list in declaration order, <code>resend_ms_</code> first, silences it and keeps the text honest about what runs first.</li>
+<li><strong>Before the body: a default histogram.</strong> The list doesn't name <code>hist_</code>, and every member is built before the body runs, so step 3 calls <code>Histogram()</code>. That is the first allocation, all of it zeroed:
+<div class="math chain"><span>\\(\\displaystyle B_{\\text{default}} = 1024\\ \\text{buckets} \\times \\frac{4\\ \\text{B}}{1\\ \\text{bucket}} \\)</span><span>\\(\\displaystyle = 4096\\ \\text{B} \\)</span></div></li>
+<li><strong>In the body: the histogram you wanted.</strong> <code>Histogram(buckets)</code> builds a temporary, which is the second allocation, also zeroed:
+<div class="math chain"><span>\\(\\displaystyle B_{\\text{wanted}} = 50{,}000\\ \\text{buckets} \\times \\frac{4\\ \\text{B}}{1\\ \\text{bucket}} \\)</span><span>\\(\\displaystyle = 200{,}000\\ \\text{B} \\)</span></div></li>
+<li><strong>The assignment.</strong> The temporary is an rvalue and <code>Histogram</code> has an implicit move assignment, so <code>hist_</code> takes over the 200,000 B buffer and frees its own 4,096 B one. No third allocation happens and no counters are copied. The first buffer was allocated, zeroed and freed without ever being used.</li>
+<li><strong>Total for the body version.</strong> There are <strong>2 allocations</strong> and 1 free, and the zeroed bytes are:
+<div class="math chain"><span>\\(\\displaystyle B_{\\text{body}} = 1024 \\times 4\\ \\text{B} + 50{,}000 \\times 4\\ \\text{B} \\)</span><span>\\(\\displaystyle = \\mathbf{204{,}096}\\ \\textbf{B} \\)</span></div></li>
+<li><strong>With the initializer list.</strong> <code>explicit LatencyRecorder(std::size_t buckets) : hist_(buckets) {}</code> gives step 3 the constructor to call. <code>hist_</code> is built once, in place, with <strong>1 allocation</strong> and no free inside the constructor:
+<div class="math chain"><span>\\(\\displaystyle B_{\\text{list}} = 50{,}000\\ \\text{buckets} \\times \\frac{4\\ \\text{B}}{1\\ \\text{bucket}} \\)</span><span>\\(\\displaystyle = \\mathbf{200{,}000}\\ \\textbf{B} \\)</span></div></li>
+<li><strong>What to take from it.</strong> The waste is whatever the member's default constructor does. Here it is an allocation and 4,096 B of zeroing. A plain <code>std::vector</code> member would waste only three pointer stores, and a member with no default constructor wouldn't compile this way at all. The list version is right in all three cases, so there is no need to know which case you are in.</li>
 </ol>`
       }
     ],
