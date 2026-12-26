@@ -356,7 +356,10 @@ const SEC_FLAG_MOVES = {
   "cpp-objects/funcnot": "cpp-copies/funcnot",
   "cpp-objects/implgen": "cpp-copies/implgen",
   "cpp-objects/rvo": "cpp-copies/rvo",
-  "cpp-objects/moves": "cpp-copies/moves"
+  "cpp-objects/moves": "cpp-copies/moves",
+  "cpp-objects/ctor": "cpp-ctor/ctor",
+  "cpp-objects/life": "cpp-ctor/life",
+  "cpp-objects/order": "cpp-ctor/order"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
