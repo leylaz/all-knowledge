@@ -386,7 +386,12 @@ const SEC_FLAG_MOVES = {
   "cpp-containers/nodes": "cpp-nodes/nodes",
   "cpp-containers/hash": "cpp-nodes/hash",
   "cpp-containers/pq": "cpp-nodes/pq",
-  "cpp-containers/deque": "cpp-nodes/deque"
+  "cpp-containers/deque": "cpp-nodes/deque",
+  "cpp-dispatch/templates": "cpp-templates/templates",
+  "cpp-dispatch/crtp": "cpp-templates/crtp",
+  "cpp-dispatch/lambdas": "cpp-templates/lambdas",
+  "cpp-dispatch/function": "cpp-templates/function",
+  "cpp-dispatch/variant": "cpp-templates/variant"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();

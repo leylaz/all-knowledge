@@ -38,7 +38,7 @@ addPages("cpph", [
 <tr><td><code>queue&lt;T&gt;</code>, <code>stack&lt;T&gt;</code></td><td>80 B</td><td>a <code>deque&lt;T&gt;</code></td><td>the deque's chunks</td></tr>
 <tr><td><code>optional&lt;T&gt;</code></td><td>sizeof(T) + 1 B, rounded up to alignof(T) (16 B for <code>double</code>)</td><td>the value and an engaged flag</td><td>inside the object</td></tr>
 <tr><td><code>unique_ptr&lt;T&gt;</code>, <code>shared_ptr&lt;T&gt;</code></td><td>8 B, 16 B</td><td>see <a href="#/cpp-smart">Smart Pointers</a></td><td>the owned object (and a control block)</td></tr>
-<tr><td><code>function&lt;Sig&gt;</code></td><td>32 B</td><td>16 B buffer, manager pointer, invoker pointer</td><td>the buffer, or the heap when the callable doesn't fit (<a href="#/cpp-dispatch/function">details</a>)</td></tr>
+<tr><td><code>function&lt;Sig&gt;</code></td><td>32 B</td><td>16 B buffer, manager pointer, invoker pointer</td><td>the buffer, or the heap when the callable doesn't fit (<a href="#/cpp-templates/function">details</a>)</td></tr>
 </tbody>
 </table></div>
 <p>The handle is only half the cost. Each heap block also pays glibc's malloc overhead: a chunk carries an 8 B size header, is rounded up to a multiple of 16 B, and is never smaller than 32 B (<a href="#/cpp-malloc/chunks">why</a>). So a request of n B occupies max(32, round16(n + 8)) B of heap. For a contiguous container that overhead is paid once and vanishes per element. For a node container it is paid on every element, and it often costs more than the element itself. The node sizes below were logged from a replaced <code>operator new</code>, and the chunk size from <code>malloc_usable_size</code> + 8 B.</p>
