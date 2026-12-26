@@ -33,7 +33,7 @@ addPages("cpph", [
 <tr><td><code>function&lt;Sig&gt;</code></td><td>32 B</td><td>16 B buffer, manager pointer, invoker pointer</td><td>the buffer, or the heap when the callable doesn't fit (<a href="#/cpp-dispatch/function">details</a>)</td></tr>
 </tbody>
 </table></div>
-<p>The handle is only half the cost. Each heap block also pays glibc's malloc overhead: a chunk carries an 8 B size header, is rounded up to a multiple of 16 B, and is never smaller than 32 B (<a href="#/cpp-heap/chunks">why</a>). So a request of n B occupies max(32, round16(n + 8)) B of heap. For a contiguous container that overhead is paid once and vanishes per element. For a node container it is paid on every element, and it often costs more than the element itself. The node sizes below were logged from a replaced <code>operator new</code>, and the chunk size from <code>malloc_usable_size</code> + 8 B.</p>
+<p>The handle is only half the cost. Each heap block also pays glibc's malloc overhead: a chunk carries an 8 B size header, is rounded up to a multiple of 16 B, and is never smaller than 32 B (<a href="#/cpp-malloc/chunks">why</a>). So a request of n B occupies max(32, round16(n + 8)) B of heap. For a contiguous container that overhead is paid once and vanishes per element. For a node container it is paid on every element, and it often costs more than the element itself. The node sizes below were logged from a replaced <code>operator new</code>, and the chunk size from <code>malloc_usable_size</code> + 8 B.</p>
 <div class="tbl"><table>
 <thead><tr><th>Container and element</th><th>Bytes requested per element</th><th>malloc chunk per element</th><th>Heap bytes per element, all in</th><th>Cache lines touched to visit one element</th></tr></thead>
 <tbody>
@@ -110,7 +110,7 @@ return (int)first;                       <span class="cm">// reads the freed blo
 <p>When code must keep handles to elements across growth, store indices into the vector instead of pointers (an index survives reallocation because it is relative to <code>_M_start</code>), <code>reserve</code> the final size first, or use a container whose elements don't move.</p>
 
 <h3 id="sec-sso">Short Strings</h3>
-<p>Most strings in real programs are short: symbols, field names, counter names. If every <code>std::string</code> put its characters on the heap, building one from <code>"AAPL"</code> would cost a <code>malloc</code> and destroying it a <code>free</code>, a function call and a free-list update each (<a href="#/cpp-heap/hotpath">what that costs</a>), for 5 bytes. The small-string optimization (SSO) avoids that by storing short strings inside the 32 B handle. libstdc++'s members, from <code>bits/basic_string.h</code> (trimmed):</p>
+<p>Most strings in real programs are short: symbols, field names, counter names. If every <code>std::string</code> put its characters on the heap, building one from <code>"AAPL"</code> would cost a <code>malloc</code> and destroying it a <code>free</code>, a function call and a free-list update each (<a href="#/cpp-heap-growth/hotpath">what that costs</a>), for 5 bytes. The small-string optimization (SSO) avoids that by storing short strings inside the 32 B handle. libstdc++'s members, from <code>bits/basic_string.h</code> (trimmed):</p>
 <pre><code>_Alloc_hider  _M_dataplus;          <span class="cm">// holds pointer _M_p: offset 0, always points at the text</span>
 size_type     _M_string_length;     <span class="cm">// offset 8</span>
 enum { _S_local_capacity = 15 / sizeof(_CharT) };

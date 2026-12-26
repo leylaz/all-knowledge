@@ -370,7 +370,19 @@ const SEC_FLAG_MOVES = {
   "cpp-init-forms/ilist": "cpp-braces/ilist",
   "cpp-init-forms/explicit": "cpp-explicit/explicit",
   "cpp-copies/funcnot": "cpp-elision/funcnot",
-  "cpp-copies/rvo": "cpp-elision/rvo"
+  "cpp-copies/rvo": "cpp-elision/rvo",
+  "cpp-heap/chunks": "cpp-malloc/chunks",
+  "cpp-heap/free-chunks": "cpp-malloc/free-chunks",
+  "cpp-heap/bins": "cpp-malloc/bins",
+  "cpp-heap/versions": "cpp-malloc/versions",
+  "cpp-heap/malloc-path": "cpp-malloc/malloc-path",
+  "cpp-heap/free-path": "cpp-malloc/free-path",
+  "cpp-heap/top": "cpp-heap-growth/top",
+  "cpp-heap/mmap": "cpp-heap-growth/mmap",
+  "cpp-heap/arenas": "cpp-heap-growth/arenas",
+  "cpp-heap/frag": "cpp-heap-growth/frag",
+  "cpp-heap/hotpath": "cpp-heap-growth/hotpath",
+  "cpp-heap/others": "cpp-heap-growth/others"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
