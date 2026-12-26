@@ -382,7 +382,11 @@ const SEC_FLAG_MOVES = {
   "cpp-heap/arenas": "cpp-heap-growth/arenas",
   "cpp-heap/frag": "cpp-heap-growth/frag",
   "cpp-heap/hotpath": "cpp-heap-growth/hotpath",
-  "cpp-heap/others": "cpp-heap-growth/others"
+  "cpp-heap/others": "cpp-heap-growth/others",
+  "cpp-containers/nodes": "cpp-nodes/nodes",
+  "cpp-containers/hash": "cpp-nodes/hash",
+  "cpp-containers/pq": "cpp-nodes/pq",
+  "cpp-containers/deque": "cpp-nodes/deque"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
