@@ -1,4 +1,4 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Objects and Construction (cpph), registered with addPages().
    Braces and Initializer Lists: how braces pick an initializer_list constructor and what the backing array costs.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */

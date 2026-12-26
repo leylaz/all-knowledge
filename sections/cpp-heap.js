@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
    From New to Malloc: new and delete expressions, array cookies, placement new, raw storage from malloc.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppm", [
 {
   id: "cpp-heap",
-  region: "cpph",
+  region: "cppm",
   title: "From New to Malloc",
   sections: [
     { id: "new", label: "From new to malloc and Back" },

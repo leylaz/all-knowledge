@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
    Inside the Allocator: glibc 2.43 chunk headers, bins, and the malloc and free paths.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppm", [
 {
   id: "cpp-malloc",
-  region: "cpph",
+  region: "cppm",
   title: "Inside the Allocator",
   sections: [
     { id: "chunks", label: "The Chunk Header" },

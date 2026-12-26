@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Dispatch, Runtime and Cost (cppr), registered with addPages().
    Statics, Thread-Local Storage and RTTI: function-local statics, global initialization order, thread_local, RTTI and dynamic_cast.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppr", [
 {
   id: "cpp-runtime",
-  region: "cpph",
+  region: "cppr",
   title: "Statics, Thread-Local Storage and RTTI",
   sections: [
     { id: "static", label: "Function-Local Statics and Guard Variables" },

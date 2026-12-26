@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
    Nodes, Hash Tables and Deques: list, map and set nodes, unordered_map, priority_queue, deque.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppm", [
 {
   id: "cpp-nodes",
-  region: "cpph",
+  region: "cppm",
   title: "Nodes, Hash Tables and Deques",
   sections: [
     { id: "nodes", label: "List, Map and Set Nodes" },

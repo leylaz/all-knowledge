@@ -1,4 +1,4 @@
-/* Page of the region Concurrency in C (conc), registered with addPages().
+/* Page of the region Concurrency in C and C++ (conc), registered with addPages().
    What Atomics Compile To: what std::atomic compiles to and what it costs.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */

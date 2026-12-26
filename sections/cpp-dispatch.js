@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Dispatch, Runtime and Cost (cppr), registered with addPages().
    Virtual Functions and Vtables: vtables, constructors and the vptr, multiple and virtual inheritance, devirtualization.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppr", [
 {
   id: "cpp-dispatch",
-  region: "cpph",
+  region: "cppr",
   title: "Virtual Functions and Vtables",
   sections: [
     { id: "vtable", label: "Virtual Calls Through the vptr and Vtable" },

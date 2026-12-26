@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
    Smart Pointers: unique_ptr, shared_ptr and its control block, make_shared, atomic count costs, weak_ptr.
    Sizes and layouts are for GCC 15 and libstdc++ on x86-64 Linux (Itanium
    C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppm", [
 {
   id: "cpp-smart",
-  region: "cpph",
+  region: "cppm",
   title: "Smart Pointers",
   sections: [{ id: "unique", label: "unique_ptr Is One Pointer" }, { id: "unique-abi", label: "Passing unique_ptr by Value" }, { id: "shared", label: "shared_ptr and Its Control Block" }, { id: "make-shared", label: "make_shared: One Allocation" }, { id: "counts", label: "What the Reference Counts Cost" }, { id: "aliasing", label: "Aliasing and shared_from_this" }, { id: "weak", label: "weak_ptr" }],
   body: `

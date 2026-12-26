@@ -2,9 +2,7 @@
    One region of the die plus its pages, in display order.
    Moved here from the study guide inside the C++ STL Data Structures Drill
    (cpp-drill/), which links back to these pages. The mechanisms behind
-   these rules are in C++ Under the Hood (region cpph: cpp-objects,
-   cpp-lifetime, cpp-heap, cpp-containers, cpp-smart, cpp-dispatch,
-   cpp-runtime, cpp-cost). */
+   these rules are in the regions cpph, cppm and cppr (sections/cpp-*.js). */
 
 section({
   id: "stl",
@@ -12,7 +10,7 @@ section({
   cap: "Containers, iterators, classes, ownership, templates, and layout for writing a C++ simulator",
   sections: [{ id: "pages", label: "How the Pages Fit Together" }, { id: "cheat", label: "Syntax Cheat Sheet" }],
   body: `
-<p>A cycle-level performance model is a C++ program whose data structures stand in for hardware structures: a ROB, an issue queue, a set-associative cache, an event queue. Writing one well takes two kinds of knowledge. The first is which container or language feature matches each structure, so the model behaves like the hardware (fixed capacity, conflicts, age order). The second is what that choice costs on the host machine, because a model runs billions of simulated cycles and its speed is decided by allocations, pointer chases and inlining in a few hot loops. These pages cover the first and give the short reason for each rule. The full mechanism behind each reason, what the compiler and the library turn the code into, is in <a href="#/r/cpph">C++ Under the Hood</a>, and each section links to the page that explains it. Each topic ends with a link to the matching set in the <a href="#/r/cppd">C++ STL Data Structures Drill</a> in the Interview Prep tab.</p>
+<p>A cycle-level performance model is a C++ program whose data structures stand in for hardware structures: a ROB, an issue queue, a set-associative cache, an event queue. Writing one well takes two kinds of knowledge. The first is which container or language feature matches each structure, so the model behaves like the hardware (fixed capacity, conflicts, age order). The second is what that choice costs on the host machine, because a model runs billions of simulated cycles and its speed is decided by allocations, pointer chases and inlining in a few hot loops. These pages cover the first and give the short reason for each rule. The full mechanism behind each reason, what the compiler and the library turn the code into, is in <a href="#/r/cpph">C++ Objects and Construction</a>, <a href="#/r/cppm">C++ Memory and Ownership</a> and <a href="#/r/cppr">C++ Dispatch, Runtime and Cost</a>, and each section links to the page that explains it. Each topic ends with a link to the matching set in the <a href="#/r/cppd">C++ STL Data Structures Drill</a> in the Interview Prep tab.</p>
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <p>The pages follow the order in which you would write a model, so each one uses what the one before introduced:</p>
 <ul>

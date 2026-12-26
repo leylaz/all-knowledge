@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
    Vectors, Strings and Arrays in Memory: handles, vector, growth, invalidation, string SSO, array.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppm", [
 {
   id: "cpp-containers",
-  region: "cpph",
+  region: "cppm",
   title: "Vectors, Strings and Arrays in Memory",
   sections: [
     { id: "sizes", label: "The Handle and the Heap" },

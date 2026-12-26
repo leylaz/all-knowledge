@@ -1,4 +1,4 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Dispatch, Runtime and Cost (cppr), registered with addPages().
    What Each Feature Costs: a cost model of C++ features on real cores, in
    the spirit of Agner Fog's C++ optimization manual. Each section measures
    one cost and links to the page that explains the mechanism.
@@ -6,10 +6,10 @@
    g++ 15.2.0 -std=c++20 -O2, libstdc++ 15, glibc 2.43. Writing rules:
    tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppr", [
 {
   id: "cpp-cost",
-  region: "cpph",
+  region: "cppr",
   title: "What Each Feature Costs",
   sections: [{ id: "method", label: "How the Numbers Were Measured" }, { id: "stack-heap", label: "Stack Versus Heap" }, { id: "dispatch", label: "Virtual Versus Template Dispatch" }, { id: "inline", label: "Inlining and What Blocks It" }, { id: "eh", label: "The Cost of Exceptions" }, { id: "containers", label: "Containers Compared" }, { id: "false-sharing", label: "False Sharing" }, { id: "branches", label: "Branch Mispredictions in Dispatch" }, { id: "summary", label: "The Cost Model on One Page" }],
   body: `

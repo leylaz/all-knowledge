@@ -1,12 +1,12 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
    Object Lifetime and RAII: why vector needs a destructor, copies, moves, the rules of three, five and zero, unwinding.
    Sizes and layouts are for GCC 15 and libstdc++ on x86-64 Linux (Itanium
    C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cpph", [
+addPages("cppm", [
 {
   id: "cpp-lifetime",
-  region: "cpph",
+  region: "cppm",
   title: "Object Lifetime and RAII",
   sections: [{ id: "handle", label: "A Vector Is a Handle to Heap Memory" }, { id: "dtor", label: "Why the Class Needs a Destructor" }, { id: "copy", label: "Shallow Copies and Double Frees" }, { id: "assign", label: "Copy Assignment and Copy-and-Swap" }, { id: "move", label: "Move Operations and noexcept" }, { id: "rules", label: "The Rules of Three, Five, and Zero" }, { id: "implicit", label: "What the Compiler Generates" }, { id: "unwind", label: "Destructors on Every Exit Path" }, { id: "minimal", label: "A Minimal Vector" }],
   body: `

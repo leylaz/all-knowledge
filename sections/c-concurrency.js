@@ -1,11 +1,11 @@
-/* Section: Concurrency in C
+/* Section: Concurrency in C and C++
    One region of the die plus its pages, in display order.
    To add a page, append an object to the list below (region: "conc"). */
 
 section({
   id: "conc",
-  name: "Concurrency in C",
-  cap: "Atomics, barriers, and cache-line layout",
+  name: "Concurrency in C and C++",
+  cap: "Memory ordering, barriers, cache-line layout, and atomics on x86",
   sections: [
     { id: "pages", label: "How the Pages Fit Together" }
   ],

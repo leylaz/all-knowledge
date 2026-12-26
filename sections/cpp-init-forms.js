@@ -1,4 +1,4 @@
-/* Page of the region C++ Under the Hood (cpph), registered with addPages().
+/* Page of the region C++ Objects and Construction (cpph), registered with addPages().
    Default, Value and Zero Initialization: which initializers zero the bytes and which leave them as they were.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
