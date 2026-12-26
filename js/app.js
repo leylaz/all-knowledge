@@ -348,11 +348,11 @@ const SEC_FLAG_MOVES = {
   "cpp-objects/delegate": "cpp-delegate/delegate",
   "cpp-objects/member": "cpp-delegate/member",
   "cpp-objects/valinit": "cpp-init-forms/valinit",
-  "cpp-objects/direct": "cpp-init-forms/direct",
-  "cpp-objects/narrow": "cpp-init-forms/narrow",
-  "cpp-objects/vexing": "cpp-init-forms/vexing",
-  "cpp-objects/ilist": "cpp-init-forms/ilist",
-  "cpp-objects/explicit": "cpp-init-forms/explicit",
+  "cpp-objects/direct": "cpp-parens/direct",
+  "cpp-objects/narrow": "cpp-parens/narrow",
+  "cpp-objects/vexing": "cpp-parens/vexing",
+  "cpp-objects/ilist": "cpp-braces/ilist",
+  "cpp-objects/explicit": "cpp-explicit/explicit",
   "cpp-objects/funcnot": "cpp-copies/funcnot",
   "cpp-objects/implgen": "cpp-copies/implgen",
   "cpp-objects/rvo": "cpp-copies/rvo",
@@ -363,7 +363,12 @@ const SEC_FLAG_MOVES = {
   "cpp-member-init/listorder": "cpp-member-order/listorder",
   "cpp-member-init/nsdmi": "cpp-member-order/nsdmi",
   "cpp-member-init/delegate": "cpp-delegate/delegate",
-  "cpp-member-init/member": "cpp-delegate/member"
+  "cpp-member-init/member": "cpp-delegate/member",
+  "cpp-init-forms/direct": "cpp-parens/direct",
+  "cpp-init-forms/narrow": "cpp-parens/narrow",
+  "cpp-init-forms/vexing": "cpp-parens/vexing",
+  "cpp-init-forms/ilist": "cpp-braces/ilist",
+  "cpp-init-forms/explicit": "cpp-explicit/explicit"
 };
 const moveSecFlags = () => SEC_FLAGS.forEach(f => { if (SEC_FLAG_MOVES[f.key]) f.key = SEC_FLAG_MOVES[f.key]; });
 moveSecFlags();
