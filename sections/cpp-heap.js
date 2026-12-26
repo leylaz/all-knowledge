@@ -47,7 +47,7 @@ kill_order(Order*):
     call  Order::~Order()
     mov   esi, 16
     jmp   operator delete(void*, unsigned long) <span class="cm">// sized delete, tail call</span></code></pre>
-<p>The landing pad sits in a <code>.cold</code> clone, out of the hot instruction stream, and the unwinder finds it through the call-site table described on <a href="#/cpp-runtime/eh">Exceptions and Unwinding</a>. A replaced <code>operator new</code> that counted calls confirmed the effect: after <code>new Thrower</code> threw from its constructor, the 24 B block came back through <code>operator delete(p, 24)</code>, so a throwing constructor leaks nothing.</p>
+<p>The landing pad sits in a <code>.cold</code> clone, out of the hot instruction stream, and the unwinder finds it through the call-site table described on <a href="#/cpp-exceptions/eh">Exceptions and Unwinding</a>. A replaced <code>operator new</code> that counted calls confirmed the effect: after <code>new Thrower</code> threw from its constructor, the 24 B block came back through <code>operator delete(p, 24)</code>, so a throwing constructor leaks nothing.</p>
 <p>At <code>-O0</code> the same logic shows up as a flag. For <code>new T(5)</code>, with an 8 B <code>T</code> whose constructor and destructor are only declared, GCC 15 keeps "the memory still belongs to this new-expression" in <code>r13</code>. It picks a callee-saved register so that the flag survives the constructor call:</p>
 <pre><code><span class="cm">// g++ -std=c++20 -O0 -masm=intel -S, endbr64 and directives trimmed</span>
 make():

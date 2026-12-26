@@ -141,7 +141,7 @@ missed: Not inlining: recursive call.</code></pre>
 <p>To check a real hot function, compile its file with <code>-fopt-info-inline-missed</code> (or <code>-Rpass-missed=inline</code> with Clang) and look for the call in <code>g++ -O2 -S</code> output. Where inlining fits among the other optimizations, and what else limits the optimizer, is on <a href="#/comp-opt/limits">What Limits the Optimizer</a>.</p>
 
 <h3 id="sec-eh">The Cost of Exceptions</h3>
-<p>The Itanium ABI's "zero-cost" exceptions put the cost on the throw rather than on the normal path. The compiler emits no instructions to register a handler. Instead it writes tables (<code>.eh_frame</code> for how to unwind each function, <code>.gcc_except_table</code> for which code ranges have cleanups and handlers) that the unwinder reads only when something is thrown (<a href="#/cpp-runtime/eh">Exceptions and Unwinding</a>, and <a href="#/cpp-lifetime/unwind">Destructors on Every Exit Path</a> for the cleanups). The function that throws shows the split:</p>
+<p>The Itanium ABI's "zero-cost" exceptions put the cost on the throw rather than on the normal path. The compiler emits no instructions to register a handler. Instead it writes tables (<code>.eh_frame</code> for how to unwind each function, <code>.gcc_except_table</code> for which code ranges have cleanups and handlers) that the unwinder reads only when something is thrown (<a href="#/cpp-exceptions/eh">Exceptions and Unwinding</a>, and <a href="#/cpp-lifetime/unwind">Destructors on Every Exit Path</a> for the cleanups). The function that throws shows the split:</p>
 <pre><code>int parse_throw(int x) {
     if (x &lt; 0) throw std::invalid_argument("negative");
     return x * 2;

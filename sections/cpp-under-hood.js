@@ -11,7 +11,7 @@ section({
   id: "cpph",
   name: "C++ Under the Hood",
   cap: "What the compiler and runtime turn C++ into, and what it costs",
-  sections: [{ id: "from-c", label: "Coming from C" }, { id: "pages", label: "How the Pages Fit Together" }],
+  sections: [{ id: "from-c", label: "Coming from C" }, { id: "vs-c", label: "Rules That Differ from C" }, { id: "pages", label: "How the Pages Fit Together" }],
   body: `
 <p>Almost every C++ feature compiles to something a C programmer could have written by hand: a struct, a function with one extra pointer argument, a table of function pointers, a call to <code>malloc</code> the compiler inserts for you, a cleanup call on every path out of a scope. The difference is who writes it. In C you write the mechanism and can see its cost. In C++ the compiler writes it, so the cost is real but invisible in the source. These pages make it visible again: for each feature, what the compiler generates, where the bytes live, what the runtime and the allocator do, and how many cycles that takes. Once you can see the mechanism, the usage rules in <a href="#/r/stl">Using C++ and the STL</a> stop being rules to memorize, because each one follows from it.</p>
 <p>Sizes and layouts are for GCC 15 and libstdc++ 15 on x86-64 Linux, which follow the Itanium C++ ABI (Clang on Linux and macOS follows it too, MSVC does not). The fastest way to check any of it is to compile a few lines with <code>g++ -O2 -S</code>, or paste them into Compiler Explorer (godbolt.org), and read the assembly. Every number on these pages was checked that way, or with a <code>static_assert</code> or a small measured program.</p>
@@ -39,6 +39,21 @@ section({
 </tbody>
 </table></div>
 
+<h3 id="sec-vs-c">Rules That Differ from C</h3>
+<p>Most C compiles as C++, but a few rules differ, and each difference follows from something C++ needs that C doesn't:</p>
+<div class="tbl"><table>
+<thead><tr><th>Code</th><th>Meaning in C</th><th>Meaning in C++</th><th>Why C++ differs</th></tr></thead>
+<tbody>
+<tr><td><code>int* p = malloc(4);</code></td><td>compiles: <code>void*</code> converts implicitly</td><td>error: "invalid conversion from void* to int*"</td><td>C++ overloads and templates are chosen by type, so silent conversions from <code>void*</code> would pick the wrong overload or hide a type error. Write <code>static_cast&lt;int*&gt;</code>, or use <code>new</code> or a container, which also construct.</td></tr>
+<tr><td><code>sizeof('a')</code></td><td>4 B: a character literal is an <code>int</code></td><td>1 B: it's a <code>char</code></td><td>Overloading: <code>print('a')</code> must call <code>print(char)</code>, not <code>print(int)</code>.</td></tr>
+<tr><td><code>const int kWays = 8;</code> at file scope</td><td>external linkage: one object shared program-wide</td><td>internal linkage: each .cpp file gets its own</td><td>C++ wants <code>const</code> globals in headers in place of <code>#define</code>. With external linkage, every file including the header would define the same symbol and the link would fail.</td></tr>
+<tr><td>Reading a <code>union</code> member other than the last one written</td><td>defined: reinterprets the bytes</td><td>undefined behavior (GCC allows it as an extension)</td><td>Members of a C++ union can have constructors and destructors, so the language tracks which one is alive. Use <code>std::bit_cast</code> (C++20) or <code>memcpy</code>: both compiled to one <code>movd eax, xmm0</code> for a <code>float</code> to <code>uint32_t</code>.</td></tr>
+<tr><td><code>void f();</code></td><td>unspecified parameters (before C23)</td><td>no parameters</td><td>Name mangling encodes parameter types in the symbol (see <a href="#/cpp-objects/mangle">Name Mangling</a>), so a declaration must state them.</td></tr>
+<tr><td>Designated initializers, <code>{ .lq = 192, .rob = 512 }</code></td><td>any order, nested, arrays</td><td>C++20, only in declaration order, no array designators</td><td>Members are constructed in declaration order, and initializers are evaluated in the order written, so allowing another order would make the two disagree. Out of order, GCC says "designator order ... does not match declaration order".</td></tr>
+<tr><td><code>restrict</code>, variable-length arrays</td><td>standard</td><td>not standard</td><td>VLAs would make <code>sizeof</code> a run-time value, which breaks templates and constant expressions. Use <code>__restrict</code> (a GCC extension) and <code>std::vector</code>.</td></tr>
+</tbody>
+</table></div>
+
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <p>The pages are in an order where each one uses only what the earlier ones explained.</p>
 <p><a href="#/cpp-objects">Objects and Calls</a> starts with the smallest translation: a class with no virtual functions is a C struct, and a member function is a C function with a hidden <code>this</code> pointer. From there it covers how overloaded names become distinct linker symbols, and why references are pointers in the ABI.</p>
@@ -61,7 +76,8 @@ section({
 <p><a href="#/cpp-smart">Smart Pointers</a> applies the same lifetime rules to ownership itself: <code>unique_ptr</code> as a pointer with a destructor and no other cost, and <code>shared_ptr</code> as a pointer plus a heap control block with atomic counts, which is where the first real run-time cost appears.</p>
 <p><a href="#/cpp-dispatch">Virtual Functions and Vtables</a> covers how C++ picks which function to call at run time, through vptrs and vtables, and when the compiler can turn the call back into a direct one.</p>
 <p><a href="#/cpp-templates">Templates, Lambdas and Type Erasure</a> covers picking the function at compile time. Lambdas, <code>std::function</code> and <code>std::variant</code> are built from the two mechanisms, so they come last on the page.</p>
-<p><a href="#/cpp-runtime">Runtime Machinery</a> covers the code the compiler and the runtime library run on your behalf: exception tables and unwinding (which runs the destructors of the lifetime page), guarded static initialization, RTTI and <code>dynamic_cast</code> (which read the vtables of the dispatch page), and atomics down to the x86 instructions.</p>
+<p><a href="#/cpp-exceptions">Exceptions and Unwinding</a> covers the tables and runtime calls behind a throw, which run the destructors of the lifetime page, what a throw costs, and what <code>noexcept</code> removes.</p>
+<p><a href="#/cpp-runtime">Statics, Thread-Local Storage and RTTI</a> covers the rest of the code the compiler and the runtime library run on your behalf: guarded static initialization, thread-local storage, and RTTI and <code>dynamic_cast</code>, which read the vtables. Atomics are with the other concurrency pages, on <a href="#/cpp-atomics">What Atomics Compile To</a>.</p>
 <p><a href="#/cpp-cost">What Each Feature Costs</a> closes the region by putting measured cycle counts on all of it: stack against heap, virtual against template calls, what blocks inlining, exceptions, container traversal, false sharing and mispredicted dispatch. It summarizes the costs and links back to the page that explains each mechanism.</p>
 `,
   practice: {
