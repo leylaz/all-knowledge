@@ -127,13 +127,16 @@ const worldPlace = () => worldKey() + (location.hash || "#/");
 const WORLD_SPOTS = [[0, "l", 12, 50], ["s0", "l", 28, 26], [1, "l", 40, 56], ["s1", "l", 54, 76], [2, "l", 66, 44], ["s2", "l", 80, 72],
   [3, "r", 12, 50], ["s1", "r", 27, 74], [4, "r", 38, 46], ["s2", "r", 52, 24], [5, "r", 64, 56], ["s0", "r", 79, 30]];
 
+/* A sprite's width in its own pixels: the margins keep a friend whole near an edge. */
+const worldWide = n => { const s = WORLD_SPRITES[n], w = Math.max(...s.px.map(r => r.length)); return s.m ? 2 * w - s.m + 1 : w; };
+
 /* The friends in the margins and the row at the foot, as { rails, row }. */
 function worldFriends(key) {
   const T = WORLDS[key];
   const rail = side => `<div class="friend-rail ${side}">` + (T.spots || WORLD_SPOTS).map((s, i) => {
     if (s[1] !== side) return "";
     const n = typeof s[0] === "number" ? T.cast[s[0]][0] : T.small[+s[0][1]];
-    return `<div class="friend-spot" style="top:${s[2]}%;left:${s[3]}%"><div class="friend-bob b${i % 3}" data-cast="${n}" style="animation-delay:-${(i * 1.7).toFixed(1)}s">${worldSVG(n)}</div></div>`;
+    return `<div class="friend-spot" style="top:${s[2]}%;--x:${s[3]}%;--half:${worldWide(n) / 2}"><div class="friend-bob b${i % 3}" data-cast="${n}" style="animation-delay:-${(i * 1.7).toFixed(1)}s">${worldSVG(n)}</div></div>`;
   }).join("") + "</div>";
   return {
     rails: rail("l") + rail("r"),
@@ -142,14 +145,78 @@ function worldFriends(key) {
   };
 }
 
+/* ---------- Meet the Cast ----------
+   A paper scroll at the foot of the CPU Core tab, for the worlds and Defne. It
+   starts rolled up, unrolls from the side, and winds on to the next set of up
+   to three friends with each press of its right roll. */
+const castAt = { open: false, set: 0, of: "" }; /* kept for the visit */
+const castNow = () => WORLDS[worldKey()] || DEFNE_CAST;
+function castSets(cast) {
+  const n = Math.ceil(cast.length / 3), small = Math.floor(cast.length / n), big = cast.length % n;
+  return Array.from({ length: n }, (_, i) => cast.slice(i * small + Math.min(i, big), (i + 1) * small + Math.min(i + 1, big)));
+}
+function castScroll() {
+  const key = worldKey(), T = castNow(), of = key || "defne", sec = document.createElement("section");
+  if (castAt.of !== of) { castAt.of = of; castAt.set = 0; }
+  const sets = castSets(T.cast);
+  const cards = () => sets[castAt.set].map(c => `<div class="cast-card"><button type="button" data-${key ? "cast" : "friend"}="${c[0]}" aria-label="${c[1]}">${key ? worldSVG(c[0]) : friendSVG(c[0])}</button><div><h3>${c[1]}</h3><p>${c[2]}</p></div></div>`).join("");
+  sec.className = "world-part world-cast";
+  sec.setAttribute("aria-labelledby", "castTitle");
+  sec.innerHTML = `<div class="scroll">
+    <button type="button" class="scroll-roll"></button>
+    <div class="scroll-paper">
+      <div class="scroll-top"><h2 id="castTitle"><button type="button" class="scroll-title">Meet the Cast</button></h2><span class="scroll-count" aria-live="polite"></span></div>
+      <div class="scroll-fold"><div class="scroll-view"><div class="scroll-set">${cards()}</div></div></div>
+    </div>
+    <button type="button" class="scroll-roll next"><i aria-hidden="true">▸</i></button></div>
+    <div class="scroll-note"><p>${T.line} ${T.tip}</p>${key ? '<p class="world-tally"></p>' : ""}</div>`;
+  const $ = q => sec.querySelector(q), roll = $(".scroll-roll"), next = $(".next"), title = $(".scroll-title"), view = $(".scroll-view");
+  let timer = 0;
+  const label = () => {
+    sec.classList.toggle("open", castAt.open);
+    title.setAttribute("aria-expanded", String(castAt.open));
+    roll.setAttribute("aria-label", castAt.open ? "Roll up the cast" : "Unroll the cast");
+    next.setAttribute("aria-label", castAt.open ? "Show the next friends" : "Unroll the cast");
+    $(".scroll-count").textContent = castAt.open ? `${castAt.set + 1} of ${sets.length}` : "";
+  };
+  /* While the paper moves, it is clipped at the rolls. At rest it isn't, so the surprises can leave it. */
+  const moving = (ms, then) => {
+    clearTimeout(timer);
+    sec.classList.add("moving");
+    timer = setTimeout(() => { sec.classList.remove("moving"); if (then) then(); }, worldQuiet() ? 0 : ms);
+  };
+  const toggle = () => { castAt.open = !castAt.open; moving(800); label(); };
+  roll.addEventListener("click", toggle);
+  title.addEventListener("click", toggle);
+  next.addEventListener("click", () => {
+    if (!castAt.open) { toggle(); return; }
+    if (sec.classList.contains("moving")) return;
+    view.querySelectorAll(".mavi-yarn").forEach(y => y.gone());
+    castAt.set = (castAt.set + 1) % sets.length;
+    const old = $(".scroll-set"), fresh = document.createElement("div");
+    fresh.className = "scroll-set";
+    fresh.innerHTML = cards();
+    view.append(fresh);
+    label();
+    if (worldQuiet()) { old.remove(); return; }
+    old.inert = true;
+    sec.classList.add("winding");
+    moving(700, () => { old.remove(); sec.classList.remove("winding"); });
+  });
+  label();
+  return sec;
+}
+
 /* Fits the page that is showing to the world: the chip window's title, walker
-   and tally, the industry stack's mascot, and the cast on the CPU Core tab.
+   and tally, the industry stack's mascot, and the cast on the CPU Core tab (Defne has that part too).
    Runs on every page render and theme change, and first undoes its last run. */
 function dressWorld() {
   document.querySelectorAll(".world-part").forEach(e => e.remove());
   document.querySelectorAll("[data-plain]").forEach(e => { e.innerHTML = e.dataset.plain; e.removeAttribute("data-plain"); });
   const key = worldKey(), T = WORLDS[key];
   document.querySelectorAll(".world-plant").forEach(p => p.hidden = p.dataset.at !== worldPlace());
+  const cpu = document.querySelector('.floor[data-tab="cpu"]');
+  if (cpu) cpu.parentElement.after(castScroll());
   if (!T) return;
   const swap = (el, html) => { if (el) { el.dataset.plain = el.innerHTML; el.innerHTML = html; } };
   const bar = document.querySelector(".win-bar"), status = document.querySelector(".win-status");
@@ -159,13 +226,6 @@ function dressWorld() {
   }
   if (status) status.insertAdjacentHTML("beforeend", '<span class="world-part world-tally"></span>');
   swap(document.querySelector(".stack-cat"), `<div data-cast="${T.icon}">${worldSVG(T.icon)}</div>`);
-  const cpu = document.querySelector('.floor[data-tab="cpu"]');
-  if (cpu) cpu.parentElement.insertAdjacentHTML("afterend", `<section class="world-part world-cast" aria-labelledby="castTitle">
-    <h2 id="castTitle">Meet the Cast</h2>
-    <p>${T.line} ${T.tip}</p>
-    <div class="cast-grid">${T.cast.map(c =>
-      `<div class="cast-card"><button type="button" data-cast="${c[0]}" aria-label="${c[1]}">${worldSVG(c[0])}</button><div><h3>${c[1]}</h3><p>${c[2]}</p></div></div>`).join("")}</div>
-    <p class="world-tally"></p></section>`);
   showTally();
 }
 
@@ -178,15 +238,17 @@ function showTally() {
 /* Called by the theme menu whenever the theme changes, also to leave a world. */
 function enterWorld() {
   const key = worldKey(), T = WORLDS[key];
-  if (T && !enterWorld.ready) {
+  if (!enterWorld.ready) {
     enterWorld.ready = true;
+    new MutationObserver(dressWorld).observe(document.getElementById("app"), { childList: true });
+  }
+  if (T && !document.getElementById("worldScene")) {
     const cv = document.createElement("canvas");
     cv.id = "worldScene";
     cv.setAttribute("aria-hidden", "true");
     document.body.prepend(cv);
     document.addEventListener("click", worldClick);
     window.addEventListener("resize", () => { if (worldKey()) paintWorld(); });
-    new MutationObserver(dressWorld).observe(document.getElementById("app"), { childList: true });
   }
   document.querySelectorAll(".world-fx").forEach(e => e.remove());
   dressWorld();
@@ -252,7 +314,7 @@ function worldClick(e) {
   const el = e.target.closest("[data-cast]");
   if (el) return pokeCast(el);
   /* Empty means the page's own background, never text or a control. */
-  if (!e.target.matches("html, body, main, main > .wrap, .intro, .die, .floor, .friend-row, .world-cast, .cast-grid") || String(getSelection())) return;
+  if (!e.target.matches("html, body, main, main > .wrap, .intro, .die, .floor, .friend-row, .world-cast") || String(getSelection())) return;
   const n = ++tallyOf(worldKey()).clicks;
   showTally();
   T.empty(e, n);

@@ -330,6 +330,22 @@ const FRIEND_SPOTS = [
   ["cloud", "r", 26, 20, true], ["letter", "r", 57, 80, true], ["heart", "r", 86, 80, true]
 ];
 
+/* The Defne theme's own Meet the Cast scroll (castScroll in js/worlds/engine.js). */
+const DEFNE_CAST = {
+  line: "The friends who live in the margins and keep you company while you study.",
+  tip: "Click anyone for a surprise, then click again for the next one.",
+  cast: [
+    ["cat", "Mavi", "Blue in Turkish, grey in person. Very serious about yarn."],
+    ["computer", "Boot", "Knows one name by heart and types it for free."],
+    ["chip", "Ipsy", "Retires early, and often."],
+    ["mug", "Cocoa", "Never a cold start."],
+    ["moon", "Luna", "Works the night shift. Sleeps through most of it."],
+    ["ghost", "Boo", "Speculative. May be squashed."],
+    ["cloud", "Nimbus", "Partly sunny, depending on the click."],
+    ["letter", "Billet", "Only ever good news."]
+  ]
+};
+
 /* Builds the friends of the Defne theme, or of the world that is on. CSS
    hides the ones in the margins on a narrow window. */
 function buildFriends() {
@@ -353,9 +369,11 @@ function buildFriends() {
   if (buildFriends.ready) return;
   buildFriends.ready = true;
   document.addEventListener("click", e => {
-    const el = e.target.closest("[data-friend]");
-    if (el) pokeFriend(el);
+    const yarn = e.target.closest(".mavi-yarn"), el = e.target.closest("[data-friend]");
+    if (yarn) yarn.roll(false);
+    else if (el) pokeFriend(el);
   });
+  window.addEventListener("hashchange", () => document.querySelectorAll(".mavi-yarn").forEach(y => { if (y.dataset.at !== maviPage()) y.gone(); }));
   /* Now and then a cloud rains by itself, unless movement is off. */
   setInterval(() => {
     const root = document.documentElement;
@@ -404,41 +422,65 @@ const fxMail = () => `<svg class="friend fx-boot" shape-rendering="crispEdges" v
    The cat's name is Mavi ("blue" in Turkish), and some surprises spell it. */
 const MAVI_BLUE = "#2450B8", maviMoves = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* His collar tag swings forward, big enough to read. */
-const fxTag = () => {
-  const w = 33, L = "var(--sp-line)";
-  let art = nameRect(14, 0, 5, 1, L) + nameRect(13, 1, 2, 3, L) + nameRect(18, 1, 2, 3, L);
-  for (let y = 0; y < 15; y++) {
-    const n = Math.max(0, 2 - y, y - 12);
-    art += nameRect(n, y + 3, w - 2 * n, 1, L);
-    const m = n ? n + 1 : 1;
-    if (y && y < 14) art += nameRect(m, y + 3, w - 2 * m, 1, y === 1 ? "#FFFFFF" : y > 11 ? "#FFC24D" : "#FFE9A8");
-  }
-  return nameSVG("mavi-tag", w, 18, art + nameDots(nameRows("Mavi"), 4, 5, MAVI_BLUE));
-};
-
-/* The yarn ball rolls along and its yarn writes "Mavi" in cursive. The path is
-   cubic curves on a 58 by 24 pixel grid, each starting where the last ended. */
+/* He pushes the yarn ball off his paw. It swoops down and rolls away under him,
+   and the yarn it leaves behind spells "Mavi" in cursive. It stays there until
+   the yarn is pressed or the page changes. The path is cubic curves on a 64 by
+   26 pixel grid, each starting where the last ended. */
 const MAVI_PATH = [[2, 20, 4, 12, 5, 6, 7, 3], [7, 3, 8, 8, 8, 14, 9, 19], [9, 19, 11, 12, 13, 6, 15, 3], [15, 3, 16, 8, 16, 14, 17, 18], [17, 18, 17.5, 21, 20, 21, 22, 18],
   [22, 18, 24, 14, 28, 9.5, 32, 11], [32, 11, 28, 8.5, 24, 12, 24.5, 16], [24.5, 16, 25, 21.5, 30.5, 21, 32.5, 14], [32.5, 14, 32.7, 13, 33, 11, 33, 10], [33, 10, 32.5, 14, 32, 20, 34.5, 20],
   [34.5, 20, 36.5, 20, 37.5, 15, 38, 10.5], [38, 10.5, 38.5, 14, 39.5, 18, 41, 20], [41, 20, 43, 18, 45, 14, 45, 10], [45, 10, 45.5, 12.5, 48, 12.5, 50, 10.5],
   [50, 10.5, 49.5, 14, 49, 20, 51.5, 20], [51.5, 20, 53.5, 20, 55, 18, 56, 16]];
-function maviYarn(el, front) {
-  const pts = MAVI_PATH.flatMap(([a, b, c, d, e, f, g, h]) => Array.from({ length: 16 }, (_, i) => {
-    const t = i / 16, u = 1 - t, at = (p, q, r, s) => u * u * u * p + 3 * u * u * t * q + 3 * u * t * t * r + t * t * t * s;
+const maviPage = () => (location.hash || "#/").split("/").slice(0, /^#\/[tr]\//.test(location.hash) ? 3 : 2).join("/");
+function maviYarn(el) {
+  const out = el.querySelector(".mavi-yarn");
+  if (out) { out.roll(false); return; }
+  /* It needs room under him: the margin, or the row or scroll that he sits in, which grows. */
+  const host = el.closest(".friend-row, .scroll-view"), r = el.getBoundingClientRect(), mid = r.left + r.width / 2;
+  const [lo, hi] = host ? [host.getBoundingClientRect().left, host.getBoundingClientRect().right] : [0, (document.documentElement.clientWidth - 1180) / 2];
+  const z = Math.max(1.5, Math.min(3, Math.floor((hi - lo - 8) / 32) / 2));
+  const left = Math.max(lo + 4, Math.min(hi - 4 - 64 * z, mid - 32 * z)) - mid;
+  const card = el.closest(".cast-card"), top = card ? card.getBoundingClientRect().bottom - r.top - r.height / 2 - 6 : r.height / 2 + 8;
+  const px = (-r.width * .3 - left) / z, py = (r.height * .4 - top) / z;
+  const pts = [[px, py, Math.min(px, 6) - 8, py, -3, 14, 2, 20], ...MAVI_PATH].flatMap(([a, b, c, d, e, f, g, h], k) => Array.from({ length: k ? 16 : 60 }, (_, i) => {
+    const t = i / (k ? 16 : 60), u = 1 - t, at = (p, q, r, s) => u * u * u * p + 3 * u * u * t * q + 3 * u * t * t * r + t * t * t * s;
     return [at(a, c, e, g), at(b, d, f, h)];
   }));
-  const write = 2.2, cells = new Map();
-  pts.forEach(([x, y], i) => { const k = Math.round(x) + "," + Math.round(y); if (!cells.has(k)) cells.set(k, i / pts.length * write); });
-  const dots = (o, size, ink) => [...cells].map(([k, t]) => { const [x, y] = k.split(",").map(Number); return `<rect class="mavi-ink" x="${x + o}" y="${y + o}" width="${size}" height="${size}" style="fill:${ink};animation-delay:${t.toFixed(2)}s"/>`; }).join("");
-  const dot = (o, n, ink) => `<rect class="mavi-ink" x="${50 + o}" y="${4 + o}" width="${n}" height="${n}" style="fill:${ink};animation-delay:${write}s"/>`;
-  front.insertAdjacentHTML("beforeend", nameSVG("mavi-yarn", 60, 26, dots(-1, 4, "#FFFFFF") + dot(-1, 5, "#FFFFFF") + dots(0, 2, "#2F6BFF") + dot(0, 3, "#2F6BFF") +
-    `<g class="mavi-ball"><g transform="scale(1.3) translate(-4 -4)">${fxDots(FRIENDS.yarn.px.map(r => r.replace(/P/g, "V").replace(/h/g, "D")), 0, 0)}</g></g>`));
-  const ball = front.querySelector(".mavi-ball");
-  if (!maviMoves()) { ball.remove(); return; }
-  const step = pts.filter((_, i) => i % 4 === 0);
-  ball.animate([...step, pts[pts.length - 1]].map(([x, y], i, all) => ({ transform: `translate(${x}px, ${y}px) rotate(${i * 24}deg) scale(${1 - .75 * i / (all.length - 1)})` })), { duration: write * 1000, fill: "forwards" });
-  ball.animate([{ opacity: 1 }, { opacity: 0 }], { delay: write * 1000, duration: 200, fill: "forwards" });
+  pts.push(MAVI_PATH[MAVI_PATH.length - 1].slice(6));
+  const cells = new Map();
+  pts.forEach(([x, y], i) => { const k = Math.round(x) + "," + Math.round(y); if (!cells.has(k)) cells.set(k, i / pts.length); });
+  const ink = (x, y, n, c, t) => `<rect class="mavi-ink" data-t="${t}" x="${x}" y="${y}" width="${n}" height="${n}" style="fill:${c}" visibility="hidden"/>`;
+  const line = (o, n, c) => [...cells].map(([k, t]) => { const [x, y] = k.split(",").map(Number); return ink(x + o, y + o, n, c, t); }).join("");
+  const yarn = document.createElement("div");
+  yarn.className = "mavi-yarn";
+  yarn.style.cssText = `--z:${z};left:calc(50% + ${left}px);top:calc(50% + ${top}px)`;
+  yarn.dataset.at = maviPage();
+  yarn.innerHTML = nameSVG("", 64, 26, `<rect class="mavi-press" width="64" height="26"/>` + line(-1, 4, "#FFFFFF") + ink(49, 3, 5, "#FFFFFF", 1) + line(0, 2, "#2F6BFF") + ink(50, 4, 3, "#2F6BFF", 1) +
+    `<g class="mavi-ball"><g transform="translate(-4.5 -4)">${fxDots(FRIENDS.yarn.px.map(r => r.replace(/P/g, "V").replace(/h/g, "D")), 0, 0)}</g></g>`);
+  el.append(yarn);
+  if (host) host.classList.add("yarn-room");
+  const inks = [...yarn.querySelectorAll(".mavi-ink")], ball = yarn.querySelector(".mavi-ball");
+  let at = 0, run = 0;
+  const show = p => {
+    at = p;
+    const [x, y] = pts[Math.round(p * (pts.length - 1))];
+    ball.setAttribute("transform", `translate(${x} ${y}) rotate(${Math.round(p * 64) * 22.5}) scale(${1.4 - .5 * p})`);
+    inks.forEach(k => k.setAttribute("visibility", p > 0 && k.dataset.t <= p ? "visible" : "hidden"));
+  };
+  yarn.gone = () => { run++; yarn.remove(); if (host) host.classList.remove("yarn-room"); };
+  /* Rolls out, or back to his paw. */
+  yarn.roll = away => {
+    const me = ++run, from = at, to = away ? 1 : 0, ms = away ? 2800 : 1500, start = performance.now() + (away ? 420 : 0);
+    if (!maviMoves()) { if (away) show(1); else yarn.gone(); return; }
+    const step = now => {
+      if (me !== run) return;
+      const u = Math.max(0, Math.min(1, (now - start) / ms));
+      show(from + (to - from) * (1 - (1 - u) ** 1.5));
+      if (u < 1) requestAnimationFrame(step); else if (!away) setTimeout(() => { if (me === run) yarn.gone(); }, 250);
+    };
+    show(at);
+    requestAnimationFrame(step);
+  };
+  yarn.roll(true);
 }
 
 /* He sits on a big computer, and its screen types his name three times. */
@@ -458,39 +500,11 @@ function maviAway(el) {
   setTimeout(() => document.documentElement.classList.remove("mavi-away"), 4400);
 }
 
-/* He steals the blueberry from the theme button, bats it, and it splats into his name. */
-const fxSplat = () => {
-  const rows = nameRows("Mavi"), at = (x, y) => (rows[y] || "")[x] === "X", drips = [[1, 3], [6, 2], [12, 1], [17, 2], [24, 3]];
-  let rim = "", ink = "";
-  for (let y = -1; y < 10; y++) for (let x = -1; x < rows[0].length + 1; x++)
-    if ([-1, 0, 1].some(i => [-1, 0, 1].some(j => at(x + i, y + j)))) rim += nameRect(x + 4, y + 3, 1, 1, "#FFFFFF");
-  drips.forEach(([x, n]) => { rim += nameRect(x + 3, 12, 3, n + 1, "#FFFFFF"); ink += nameRect(x + 4, 12, 1, n, MAVI_BLUE); });
-  [[1, 2, 2], [12, 1, 1], [20, 3, 2], [30, 1, 1], [31, 9, 2], [0, 10, 1], [14, 15, 1], [23, 14, 1]].forEach(([x, y, n]) => { ink += nameRect(x, y, n, n, "#5C8BE8"); });
-  return nameSVG("mavi-splat", 33, 17, rim + ink + nameDots(rows, 4, 3, MAVI_BLUE));
-};
-function maviThief(el, front) {
-  const from = document.querySelector("#themeBtn .theme-ico");
-  if (!from || !maviMoves()) return;
-  const a = from.getBoundingClientRect(), b = front.getBoundingClientRect(), fly = document.createElement("div");
-  const y0 = Math.max(-30, a.top);
-  fly.className = "mavi-berry";
-  fly.setAttribute("aria-hidden", "true");
-  fly.innerHTML = friendSVG("blueberry");
-  document.body.append(fly);
-  from.style.visibility = "hidden";
-  const at = (x, y, r, s) => ({ transform: `translate(${x}px, ${y}px) rotate(${r}deg) scale(${s})` });
-  fly.animate([at(a.left, y0, 0, 1), at((a.left + b.left) / 2, Math.min(y0, b.top) - 10, -360, 1.6), at(b.left - 12, b.top - 85, -720, 2)], { duration: 1000, easing: "ease-in" }).onfinish = () => fly.remove();
-  setTimeout(() => { from.style.visibility = ""; }, 3400);
-}
-
 const FRIEND_FX = {
   cat: [
-    { move: "hop", front: fxTag, fit: [66, 40], ms: 3200 },
+    { move: "bat", run: maviYarn, ms: 1000 },
     { move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]] },
-    { move: "hop", run: maviYarn, fit: [90, 125], ms: 4200 },
-    { move: "hop", bits: [["\"meow!", 0, -70, .7]], front: () => fxProp("fx-snack", "fish") },
-    { move: "bat", front: fxSplat, run: maviThief, fit: [83, 130], ms: 3800,
-      bits: [-150, -110, -70, -30, 10, 190].map((a, i) => ["drop", Math.cos(a / 57.3) * 88, Math.sin(a / 57.3) * 60 - 80, 1, 3]) }],
+    { move: "hop", bits: [["\"meow!", 0, -70, .7]], front: () => fxProp("fx-snack", "fish") }],
   mug: [
     { move: "tilt", bits: [["puff", -14, -58, 0, 3], ["puff", 6, -74, .2, 3], ["puff", -4, -92, .4, 2], ["heart", 18, -66, .5, 2]] },
     { bits: [["\"yum!", 0, -72, .9]], back: () => fxProp("fx-dunk", "cookie") }],

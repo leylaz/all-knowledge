@@ -1034,12 +1034,10 @@ header.top { position: relative; z-index: 30; }
 @keyframes fx-off { 0% { opacity: 1; } 96% { opacity: 0; } }
 @keyframes fx-line { 0% { opacity: 1; } 6% { opacity: 0; } 24% { opacity: 1; } 32% { opacity: 0; } }
 @keyframes fx-hi { 0% { opacity: 0; } 32% { opacity: 1; } 40% { opacity: 0; } 46% { opacity: 1; } 86% { opacity: 0; } }
-/* Mavi, the cat (js/friends.js): his tag, his yarn, his computer and his blueberry */
-.friend-fx .mavi-tag { --z: 4; transform: translate(-50%, 6px); transform-origin: 50% 0; animation: mavi-tag 3.2s steps(40) both; }
-@keyframes mavi-tag { 0% { opacity: 0; transform: translate(-50%, 6px) scale(.15); } 4% { opacity: 1; } 16% { transform: translate(-50%, 6px) scale(1.12) rotate(-9deg); } 26% { transform: translate(-50%, 6px) rotate(7deg); } 36% { transform: translate(-50%, 6px) rotate(-4deg); } 46%, 88% { opacity: 1; transform: translate(-50%, 6px); } 100% { opacity: 0; transform: translate(-50%, 6px) scale(.15); } }
-.friend-fx .mavi-yarn { --z: 3; transform: translate(-50%, calc(-50% - 82px)); animation: mavi-fade 4.2s linear both; }
-.mavi-ink { animation: mavi-ink .01s both; }
-@keyframes mavi-ink { from { opacity: 0; } to { opacity: 1; } }
+/* Mavi, the cat (js/friends.js): his yarn and his computer */
+.mavi-yarn { position: absolute; z-index: 4; pointer-events: none; }
+.mavi-press { fill: none; pointer-events: all; cursor: pointer; } .mavi-ink, .mavi-ball { pointer-events: auto; cursor: pointer; }
+.friend-row, .scroll-view { transition: padding .3s; } [data-look="pixel"] .friend-row.yarn-room { padding-bottom: 120px; } .scroll-view.yarn-room { padding-bottom: 90px; }
 @keyframes mavi-fade { 0%, 93% { opacity: 1; } 100% { opacity: 0; } }
 .mavi-desk { --z: 4; transform: translate(-50%, -34px); animation: mavi-fade 4.4s linear both; }
 .mavi-sits { position: absolute; left: 50%; bottom: calc(100% - 5px); --z: 4; transform: translateX(-50%); animation: mavi-type .3s step-end 13; }
@@ -1048,11 +1046,8 @@ header.top { position: relative; z-index: 30; }
 @keyframes mavi-k0 { 0% { opacity: 0; } 8%, 100% { opacity: 1; } } @keyframes mavi-k1 { 0% { opacity: 0; } 18%, 100% { opacity: 1; } }
 @keyframes mavi-k2 { 0% { opacity: 0; } 28%, 100% { opacity: 1; } } @keyframes mavi-k3 { 0% { opacity: 0; } 38%, 100% { opacity: 1; } }
 .mavi-away #friends [data-friend="cat"] { visibility: hidden; pointer-events: none; }
-.friend-fx .mavi-splat { --z: 5; transform: translate(-50%, calc(-50% - 78px)); animation: mavi-splat 2.8s 1s steps(34) both; }
-@keyframes mavi-splat { 0% { opacity: 0; transform: translate(-50%, calc(-50% - 78px)) scale(.2); } 5% { opacity: 1; transform: translate(-50%, calc(-50% - 78px)) scale(1.2, .85); } 12%, 90% { opacity: 1; transform: translate(-50%, calc(-50% - 78px)); } 100% { opacity: 0; transform: translate(-50%, calc(-50% - 72px)); } }
-.mavi-berry { position: fixed; z-index: 35; left: 0; top: 0; --z: 2; pointer-events: none; }
-.go-bat > .friend { animation: mavi-bat .5s .75s steps(5) both; transform-origin: 50% 100%; }
-@keyframes mavi-bat { 40% { transform: translateY(-10px) rotate(14deg); } 70% { transform: rotate(-10deg); } }
+.go-bat > .friend { animation: mavi-bat .6s .1s steps(6) both; transform-origin: 50% 100%; }
+@keyframes mavi-bat { 35% { transform: translateX(5px) rotate(8deg); } 60%, 80% { transform: translateX(-9px) rotate(-14deg); } }
 .go-hop > .friend { animation: fx-hop .5s steps(5) 3; }
 .go-thump > .friend { animation: fx-thump .55s .5s steps(4) 2; }
 .go-spin > .friend { animation: fx-spin 1s steps(8); }
@@ -1099,16 +1094,46 @@ header.top { position: relative; z-index: 30; }
 .world-walker:not(.poked) > .friend { animation: world-step .5s steps(2) infinite; }
 @keyframes world-walk { 0% { left: 0; --face: -1; } 49% { left: 100%; --face: -1; } 50% { left: 100%; --face: 1; } 99% { left: 0; --face: 1; } 100% { left: 0; --face: -1; } }
 @keyframes world-step { 50% { transform: translateY(-3px); } }
-/* Meet the Cast, at the foot of the CPU Core tab */
-.world-cast { margin-bottom: 40px; }
-.world-cast h2, .world-cast h3 { margin: 0; font-family: var(--pixel); font-weight: 400; line-height: 1.1; }
-.world-cast h2 { font-size: 2.3rem; } .world-cast h3 { font-size: 1.5rem; }
-.world-cast > p { margin: 4px 0 18px; max-width: 72ch; color: var(--muted); }
-.world-cast > .world-tally { margin: 18px 0 0; font-family: var(--pixel); font-size: 1.25rem; }
-.cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 20px; }
-.cast-card { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 14px; min-height: 138px; padding: 14px; background: var(--surface); border: 2px solid var(--edge-line); box-shadow: 5px 5px 0 var(--drop); --z: 5; }
+/* Clouds don't line up: Cloud Nine's row floats at different heights */
+[data-world] .friend-spot { left: clamp(calc(var(--half) * var(--z) * 1px + 6px), var(--x), calc(100% - var(--half) * var(--z) * 1px - 6px)); }
+[data-world="sky"] .friend-row > :nth-child(4n + 2) { margin-bottom: 34px; } [data-world="sky"] .friend-row > :nth-child(4n + 3) { margin-bottom: 12px; } [data-world="sky"] .friend-row > :nth-child(5n) { margin-bottom: 48px; }
+/* Meet the Cast (castScroll in js/worlds/engine.js): a scroll at the foot of the CPU Core tab */
+.world-cast { --roll: 34px; margin-bottom: 26px; container-type: inline-size; }
+.world-cast h2, .world-cast h3 { margin: 0; font-family: var(--pixel); font-weight: 400; line-height: 1.05; }
+.world-cast h2 { font-size: 1.7rem; } .world-cast h3 { font-size: 1.45rem; }
+.scroll { display: flex; width: 270px; max-width: 100%; transition: width .75s steps(24); }
+.open .scroll { width: 100%; }
+.scroll-paper { flex: 1; min-width: 0; margin: 7px -2px; background: var(--surface); border: solid var(--edge-line); border-width: 2px 0; box-shadow: 0 5px 0 var(--drop); }
+.moving .scroll-paper { overflow: hidden; }
+.scroll-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; white-space: nowrap; }
+.scroll-title { padding: 9px 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.scroll-count { font: 400 1.2rem/1 var(--pixel); color: var(--muted); }
+.scroll-roll { position: relative; z-index: 1; flex: none; width: var(--roll); padding: 0; border: 2px solid var(--edge-line); cursor: pointer; box-shadow: 4px 5px 0 var(--drop);
+  background: linear-gradient(90deg, var(--trace-soft) 0 20%, var(--surface) 20% 45%, var(--trace-soft) 45% 75%, var(--rule) 75%); }
+.scroll-roll::before, .scroll-roll::after { content: ""; position: absolute; left: 7px; right: 7px; height: 7px; background: var(--pad); border: 2px solid var(--edge-line); }
+.scroll-roll::before { bottom: 100%; } .scroll-roll::after { top: 100%; }
+.scroll-roll.next { color: var(--pad); font: 400 1.7rem/1 var(--pixel); } .scroll-roll.next > i { font-style: normal; }
+.scroll-roll:hover { background-color: var(--pad-soft); filter: brightness(1.08); }
+.scroll-roll:focus-visible, .scroll-title:focus-visible { outline: 3px solid var(--pad); outline-offset: 2px; }
+.scroll-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .3s steps(8) .5s, visibility 0s .8s; }
+.open .scroll-fold { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .2s steps(6), visibility 0s; }
+.scroll-view { display: flex; min-height: 0; } .world-cast:not(.open) .scroll-view { overflow: hidden; }
+.scroll-set { flex: none; display: flex; width: calc(100cqw - 2 * var(--roll) + 4px); }
+.winding .scroll-set { animation: scroll-wind .7s steps(28) both; } .winding .scroll-roll { animation: scroll-turn .23s steps(3) 3; }
+@keyframes scroll-wind { to { transform: translateX(-100%); } }
+@keyframes scroll-turn { to { background-position: calc(var(--roll) * -1) 0; } }
+.cast-card { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; padding: 4px 14px 14px; --z: 4; }
 .cast-card button { justify-self: center; padding: 0; background: none; border: 0; }
-.cast-card p { margin: 2px 0 0; font-size: .92rem; line-height: 1.4; color: var(--muted); }
+.cast-card p { margin: 2px 0 0; font-size: .9rem; line-height: 1.35; color: var(--muted); }
+.scroll-note { display: none; } .open .scroll-note { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 24px; margin-top: 16px; font-size: .88rem; color: var(--muted); }
+.scroll-note p { margin: 0; } .scroll-note .world-tally { font: 400 1.15rem/1.2 var(--pixel); }
+@media (max-width: 760px) {
+  .world-cast { --roll: 24px; } .scroll-roll::before, .scroll-roll::after { left: 3px; right: 3px; }
+  .cast-card { grid-template-columns: 1fr; align-content: start; justify-items: center; gap: 6px; padding: 4px 5px 12px; text-align: center; --z: 3; }
+  .cast-card button { display: flex; align-items: flex-end; min-height: 62px; } .cast-card p { font-size: .8rem; line-height: 1.3; } .world-cast h3 { font-size: 1.25rem; }
+}
+@media (max-width: 430px) { .cast-card { --z: 2.5; } }
+@media (prefers-reduced-motion: reduce) { .scroll, .scroll-fold, .scroll-view, .friend-row { transition: none !important; } }
 /* Surprises that the Defne friends don't have */
 .world-bits { z-index: 3; }
 .world-bits .fx-bit b { display: block; padding: 2px 8px; background: var(--surface); border: 2px solid var(--edge-line); }
@@ -1116,9 +1141,10 @@ header.top { position: relative; z-index: 30; }
 /* The ribbon and letters that spell Mili (js/worlds/sky.js) */
 .world-bits.slow .fx-bit { animation: mili-leap 2.6s steps(26) both; }
 @keyframes mili-leap { 0% { opacity: 0; transform: translate(-50%, -50%); } 6% { opacity: 1; } 16% { transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50% - 14px)); } 24%, 88% { opacity: 1; transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50%)); } 100% { opacity: 0; transform: translate(calc(var(--x) - 50%), calc(var(--y) - 60%)); } }
-.mili-ribbon { --z: 4; z-index: 1; transform: translate(-50%, calc(-50% - 78px)); animation: mili-unroll 3s steps(36) both; }
-.mili-ribbon g { animation: mili-wave 1.2s steps(6) infinite alternate; }
-@keyframes mili-unroll { 0% { clip-path: inset(-20px 100% -20px 0); } 22%, 86% { clip-path: inset(-20px 0); } 100% { clip-path: inset(-20px 0 -20px 100%); } }
+.mili-ribbon { --z: 3; z-index: 1; }
+.mili-bit { animation: mili-in .01s var(--in) both, mili-gone .01s var(--out) forwards; }
+.mili-wave { animation: mili-wave 1.2s steps(6) infinite alternate; }
+@keyframes mili-in { from { opacity: 0; } to { opacity: 1; } } @keyframes mili-gone { to { opacity: 0; } }
 @keyframes mili-wave { from { transform: translateY(-1px); } to { transform: translateY(1px); } }
 .mili-mochi { --z: 5; z-index: 1; transform: translate(-50%, calc(-50% - 88px)); animation: mili-land 3.6s steps(44) both; }
 .mili-mochi > .friend { overflow: visible; }
@@ -1412,10 +1438,10 @@ window.MathJax = {
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
 <script src="js/names.js?v=f62d57de"></script>
-<script src="js/friends.js?v=c0bbdd19"></script>
-<script src="js/worlds/engine.js?v=cdf89fb8"></script>
+<script src="js/friends.js?v=9798fce4"></script>
+<script src="js/worlds/engine.js?v=e9f0468f"></script>
 <script src="js/worlds/sea.js?v=1609d986"></script>
-<script src="js/worlds/sky.js?v=2067c560"></script>
+<script src="js/worlds/sky.js?v=d7721f81"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=737c3968"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>

@@ -1,25 +1,41 @@
 /* Cloud Nine Post: the post office above the weather. See js/worlds/engine.js for the fields.
-   Its ballet friends (shoes, swan, music box) are a cameo for Mili: every click on one spells the name. */
+   Its ballet friends (shoes, swan) are a cameo for Mili: every click on one spells the name. */
 
-/* A satin ribbon unrolls with "Mili" woven in. Each column is a group, so a wave can run along it. */
+/* A satin ribbon unravels from the friend: a thin strand swoops up from the
+   ankles, widens, and carries "Mili" across, then it all winds back in. The
+   grid starts at the ankles, 3 CSS pixels to a cell. Each column of the wide
+   part is a group, so a wave can run along it. */
 function miliRibbon(el) {
-  const text = nameRows("Mili"), pad = 9, w = text[0].length + 2 * pad;
+  const z = 3, text = nameRows("Mili"), pad = 8, w = text[0].length + 2 * pad, top = -31, out = 1.1, back = 2.7;
+  const r = el.getBoundingClientRect(), mid = r.left + r.width / 2, W = document.documentElement.clientWidth;
+  const x0 = Math.round(Math.max((8 - mid) / z + 6, Math.min((W - 8 - mid) / z - w, -w / 2)));   /* stays inside the window */
+  /* k runs from 0 at the ankles to 1 at the far end: the ribbon comes out in that order and leaves in reverse. */
+  const when = k => `class="mili-bit" style="--in:${(k * out).toFixed(2)}s;--out:${(back + (1 - k) * .8).toFixed(2)}s"`;
+  const from = [0, 0, 11, -9, x0 - 11, -5, x0, top + 7], cells = new Map();
+  for (let i = 0; i <= 90; i++) {
+    const t = i / 90, u = 1 - t, at = o => Math.round(u * u * u * from[o] + 3 * u * u * t * from[o + 2] + 3 * u * t * t * from[o + 4] + t * t * t * from[o + 6]);
+    const key = at(0) + "," + at(1);
+    if (!cells.has(key)) cells.set(key, t);
+  }
+  const strand = (grow, ink, dx) => [...cells].map(([key, t]) => {
+    const [x, y] = key.split(",").map(Number), n = 2 + Math.round(Math.max(0, t - .7) * 12) + grow, h = n >> 1;
+    return `<g ${when(t * .45)}>${nameRect(x - h + dx, y - h, dx ? 1 : n, dx ? 1 : n, ink)}</g>`;
+  }).join("");
   let cols = "";
   for (let x = 0; x < w; x++) {
-    const end = Math.min(x, w - 1 - x), tail = end < 6, y0 = tail ? 3 : 0;   /* the tails hang a little lower, behind */
-    const dot = (y, h, ink) => `<rect x="${x}" y="${y}" width="1" height="${h}" style="fill:${ink}"/>`;
-    const notch = end < 3 ? 3 - end : 0;                                       /* a V cut into each end */
-    let g = dot(y0, 14, "var(--sp-line)");
-    if (!tail && end > 6) g += dot(1, 12, "#FFC3DD") + dot(1, 1, "#FFFFFF") + dot(11, 2, "#FF9CCB");
+    const end = w - 1 - x, tail = end < 6, h = tail ? 14 : Math.min(14, 8 + 2 * x), y0 = tail ? 3 : (14 - h) / 2;   /* the tail hangs a little lower, behind */
+    const dot = (y, n, ink) => nameRect(x + x0, y + top, 1, n, ink), notch = end < 3 ? 3 - end : 0;                 /* a V cut into the end */
+    let g = dot(y0, h, "var(--sp-line)");
+    if (!tail && end > 6) g += dot(y0 + 1, h - 2, "#FFC3DD") + dot(y0 + 1, 1, "#FFFFFF") + dot(y0 + h - 3, 2, "#FF9CCB");
     if (tail && end > 0) g += dot(y0 + 1, 12, "#F27FBC");
     if (notch) g = dot(y0, 7 - notch, "var(--sp-line)") + dot(y0 + 7 + notch, 7 - notch, "var(--sp-line)") +
       (end ? dot(y0 + 1, 5 - notch, "#F27FBC") + dot(y0 + 8 + notch, 5 - notch, "#F27FBC") : "");
     text.forEach((row, y) => { if (row[x - pad] === "X") g += dot(y + 2, 1, "#8E1F5C"); });
-    cols += `<g style="animation-delay:${(-1.2 + x * .045).toFixed(2)}s">${g}</g>`;
+    cols += `<g ${when(.45 + x / w * .55)}><g class="mili-wave" style="animation-delay:${(-1.2 + x * .045).toFixed(2)}s">${g}</g></g>`;
   }
-  const d = worldBits([["blossom", -70, -122, .5, 3], ["blossom", 72, -118, .7, 3], ["petal", -30, -132, .8, 3], ["petal", 34, -130, .6, 3]], el, 3200);
-  d.insertAdjacentHTML("afterbegin", `<svg class="friend mili-ribbon" shape-rendering="crispEdges" viewBox="0 0 ${w} 17" style="--w:${w};--h:17">${cols}</svg>`);
-  nameFit(d, el, w * 2, 140);
+  const at = (x0 + w / 2) * z;
+  const d = worldBits([["blossom", at - 66, -118, .9, 3], ["blossom", at + 68, -112, 1.1, 3], ["petal", at - 26, -134, 1.2, 3], ["petal", at + 32, -132, 1, 3]], el, 3700);
+  d.insertAdjacentHTML("afterbegin", `<svg class="friend mili-ribbon" shape-rendering="crispEdges" viewBox="0 0 1 1" style="--w:1;--h:1;top:${-Math.round(r.height * .25)}px">${strand(2, "var(--sp-line)", 0)}${strand(0, "#FF9CCB", 0)}${cols}</svg>`);
 }
 
 /* The letters leap out one after another and land in a row, with extras around them. */
@@ -42,17 +58,16 @@ WORLDS.sky = {
   cast: [
     ["sheep", "Cumulus", "Half sheep, half forecast.", [{ go: "hop", bits: bitRing(["puff"], 6, 58, 3) }, { go: "tilt", bits: [bitSay("baa"), ...bitUp(["star"], 3)] }]],
     ["whale", "Big Air", "Carries the heavy parcels.", [{ go: "loop", bits: [bitSay("wooo")] }, { go: "tilt", bits: bitUp(["bubble", "letter"], 6, 3) }]],
-    ["owl", "Postmaster Hoot", "Express delivery. Signature required.", [{ go: "hop", bits: [["letter", 0, -66, .1, 4], ["heart", 44, -48, .5, 2]] }, { go: "tilt", bits: [bitSay("ACK?")] }]],
     ["balloon", "Penny", "Afraid of heights. Doing great.", [{ go: "puff", bits: [bitSay("don't look down")] }, { go: "hop", bits: bitUp(["heart"], 4) }]],
     ["bunny", "Mochi", "Moon rabbit on the day shift.", [{ go: "hop", bits: bitRing(["star"], 6, 60) }, { go: "spin", bits: [bitSay("boing")] }]],
     ["starkid", "Twink", "Grants small wishes only.", [{ go: "spin", bits: bitRing(["star"], 8, 66) }, { go: "hop", bits: [bitSay("IPC +1")] }]],
     ["grumble", "Grumble", "Is not in the mood.", [{ go: "buzz", bits: [bitSay("hmph"), ["bolt", -26, 60, .1, 4], ["bolt", 26, 60, .3, 4]] }, { go: "squish", bits: [bitSay("ok fine"), ["heart", 46, -40, .5, 2]] }]],
     ["pointe", "Demi and Pointe", "Pink satin, never apart. Somebody signed the ribbon.", [{ go: "tilt", run: miliRibbon }, { go: "hop", run: el => miliLetters(el, "blossom") }]],
-    ["swan", "Odette", "Principal dancer. Lands softer than snow.", [{ go: "twirl", run: el => miliLetters(el, "star") }, { go: "hop", run: miliRibbon }]],
-    ["musicbox", "Coda", "Wind it up and it plays one name.", [{ go: "squish", run: el => miliLetters(el, "note") }, { go: "tilt", run: miliRibbon }]]
+    ["swan", "Odette", "Principal dancer. Lands softer than snow.", [{ go: "twirl", run: el => miliLetters(el, "star") }, { go: "hop", run: miliRibbon }]]
   ],
-  spots: [[0, "l", 12, 50], [7, "l", 27, 48], [1, "l", 42, 54], ["s1", "l", 54, 76], [2, "l", 67, 44], [9, "l", 82, 56],
-    [3, "r", 12, 50], ["s0", "r", 25, 74], [4, "r", 38, 46], [8, "r", 53, 50], [5, "r", 67, 56], ["s2", "r", 80, 30]],
+  /* Scattered like clouds, on purpose: no two on one line. */
+  spots: [[0, "l", 11, 28], ["s1", "l", 20, 80], [1, "l", 29, 72], [6, "l", 47, 24], ["s0", "l", 57, 78], [5, "l", 67, 66], ["s2", "l", 78, 18], ["s1", "l", 90, 55],
+    [2, "r", 17, 76], ["s0", "r", 26, 18], [3, "r", 36, 30], ["s2", "r", 46, 84], [7, "r", 57, 70], ["s1", "r", 66, 16], [4, "r", 76, 30], ["s0", "r", 88, 78]],
   hue: ["#F59AB5", "#A98BF0", "#FFAE7A", "#7DBDF2", "#C6A2E2"],
   paint({ W, H, M, bx, pal, day, mix, rnd, R, disc, side, lift }) {
     /* The moon (a low sun by day), then three banks of cloud, low behind the text. */
@@ -139,30 +154,6 @@ Object.assign(WORLD_SPRITES, {
     "........KOK..KOK....",
     "........KPK..KPK....",
     ".........K....K....."] },
-  musicbox: { m: 1, face: "P", px: [
-    "........K",
-    ".......Kb",
-    ".......KK",
-    "......Kbb",
-    "......KNS",
-    "...KK.KSS",
-    "...KSKKKS",
-    "....KSSPP",
-    ".....KKPP",
-    "....KMMPP",
-    "...KMWMMW",
-    "...KKKKKK",
-    ".......KS",
-    ".KKKKKKKP",
-    "KMMMMMMMM",
-    "KKKKKKKKK",
-    "KPPPPPPPP",
-    "KPPPEPPPP",
-    "KPPPFPPPP",
-    "KPhhPPPGG",
-    "KPPPPPPPG",
-    "KGPPPPPPP",
-    "KKKKKKKKK"] },
   blossom: { px: [
     ".MM.MM.",
     "MPPMPPM",
@@ -175,14 +166,6 @@ Object.assign(WORLD_SPRITES, {
     ".MM",
     "MPM",
     "PP."] },
-  note: { px: [
-    "..KKKKK",
-    "..KuuuK",
-    "..KKKKK",
-    "..K...K",
-    ".KK..KK",
-    "KuK.KuK",
-    "KKK.KKK"] },
   sheep: { m: 1, face: "S", px: [
     ".....KKKK",
     "..KKKWWWW",
@@ -231,21 +214,6 @@ Object.assign(WORLD_SPRITES, {
     "...Kaaa",
     "...Kbab",
     "....KKK"] },
-  owl: { m: 1, face: "S", px: [
-    "KK......",
-    "KaKKKKKK",
-    "Kaaaaaaa",
-    "KaSSSSSa",
-    "KaSSEESa",
-    "KaSSEESO",
-    "KaSSFFSO",
-    "KaPSSSaa",
-    "KbaaAAAA",
-    "KbbAAaAA",
-    "KbbAAAAa",
-    ".KbAaAAA",
-    "..KKKKKK",
-    "...OO..."] },
   bunny: { m: 1, face: "W", px: [
     "..KK...",
     ".KWWK..",
