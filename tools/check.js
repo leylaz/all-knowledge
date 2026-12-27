@@ -106,7 +106,7 @@ for (const fn of ["pipelineSVG", "floorplanSVG", "stackHTML", "swStackSVG"]) {
   try { hrefsIn(ctx[fn]()).forEach(h => checkHref(`js/diagrams.js ${fn}()`, h)); }
   catch (e) { err("js/diagrams.js", `${fn}() threw: ${e.message}`); }
 }
-for (const m of fs.readFileSync(path.join(ROOT, "js/windows.js"), "utf8").matchAll(/\blink\("([^"]+)"/g)) checkHref("js/windows.js", "#/" + m[1]);
+for (const m of fs.readFileSync(path.join(ROOT, "js/windows.js"), "utf8").matchAll(/\b(?:link|to)\("([^"]+)"/g)) checkHref("js/windows.js", "#/" + m[1]);
 if (ctx.GLOSSARY) for (const [term, g] of Object.entries(ctx.GLOSSARY)) {
   if (!g.def) err("js/glossary.js", `"${term}" has no definition`);
   if (g.page) checkHref(`js/glossary.js "${term}"`, "#/" + g.page);

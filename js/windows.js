@@ -1,18 +1,20 @@
-/* The animated windows on the home page: the H100 on top of the GPUs tab, Mavi's
-   Markov chain on top of Math Foundations, and three on the AI tab, each beside
-   the region it belongs to. renderHome places them with top and beside,
+/* The animated windows on the home page: MESI on top of Memory System, a perf
+   session on top of Performance Modeling, the scheduler on top of Operating
+   System, the H100 on top of the GPUs tab, Mavi's Markov chain on top of Math
+   Foundations, and three on the AI tab, each beside the region it belongs to. renderHome places them with top and beside,
    and starts them with start.
 
    A window is { id, file, name, hint, vb: [w, h], buttons: [[group, key, label]], make(c) }.
    make draws into c.svg, speaks in the status line with c.say, and returns
    { tick(dt), set(group, key) }, dt in seconds. The first button of a group is
    the one pressed at the start, or the one named in first, and the group "go" holds actions.
-   Blocks link through link(), and tools/check.js checks the page ids.
+   Blocks link through link(), with ids from a table marked by to(), and
+   tools/check.js checks the page ids.
    No DOM access at the top level. */
 
 const TAB_WINDOWS = (() => {
 const LIST = {}, add = w => LIST[w.id] = w;
-const TOP = { gpu: "h100", math: "markov" }, BESIDE = { gen: "denoise", llm: "token", accel: "systolic" };
+const TOP = { memsys: "mesi", perf: "perf", os: "sched", gpu: "h100", math: "markov" }, BESIDE = { gen: "denoise", llm: "token", accel: "systolic" };
 
 /* ---------- Drawing ---------- */
 const NS = "http://www.w3.org/2000/svg";
@@ -33,6 +35,8 @@ const sprH = (n, x, y, h) => spr(n, x, y, h / symSize[n][1]);
 const txt = (x, y, t, cls = "", size) => `<text x="${x}" y="${y}" class="${cls}"${size ? ` style="font-size:${size}px"` : ""}>${t}</text>`;
 const box = (x, y, w, h, cls = "card") => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
 const link = (page, label, art) => `<a href="#/${page}" aria-label="${label}"><title>${label}</title>${art}</a>`;
+/* Marks a page id kept in a table, for tools/check.js. */
+const to = page => page;
 const node = (parent, html, tag = "g") => { const g = document.createElementNS(NS, tag); g.innerHTML = html; parent.append(g); return g; };
 const at = (el, x, y, s) => el.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})${s ? ` scale(${s} 1)` : ""}`);
 const lerp = (a, b, u) => a + (b - a) * u, clamp = u => Math.max(0, Math.min(1, u)), ease = u => (u = clamp(u), u * u * (3 - 2 * u));
@@ -292,6 +296,197 @@ add({ id: "markov", file: "mavi_chain.exe", name: "Mavi's Markov Day",
         if (cur === to) { dress(["catNap", "cat", "kitten"][cur]); at(who, a[0], a[1] + 34 - (cur ? Math.sin(Math.PI * u) * 22 : 0)); }
         else { dress(t > .75 ? ["catNap", "cat", "kitten"][to] : "kitten"); const q = ctl(cur, to), v = 1 - u; at(who, v * v * a[0] + 2 * v * u * q[0] + u * u * b[0], v * v * a[1] + 2 * v * u * q[1] + u * u * b[1] + 34 - Math.sin(Math.PI * u) * 26, b[0] > a[0] && u < .98 && t <= .75 ? -1 : 1); }
         if (t > 1.5) { t = 0; cur = to; n[cur]++; count(); to = pickBy(M[cur]); if (sp === 1) c.say(to === cur ? ["Five more minutes", "One more snack", "Still zooming"][cur] : ["Nap time", "Is that the treat bag?", "ZOOMIES"][to]); else c.say(`Shares: nap ${(pi[0] * 100).toFixed(1)}%, snack ${(pi[1] * 100).toFixed(1)}%, zoomies ${(pi[2] * 100).toFixed(1)}% in the long run`); }
+      }
+    };
+  } });
+
+/* Linux's EEVDF pick rule on one CPU: of the tasks at or behind the average vruntime, run the one with the earliest virtual deadline. */
+add({ id: "sched", file: "scheduler.exe", name: "Whose Turn Is It?",
+  hint: "The dashed boxes are the shares that the nice values promise. Real queues also have sleepers, and every CPU has its own.",
+  vb: [1000, 450], buttons: [["n", "0", "Mavi at Nice 0"], ["n", "-5", "Nice -5"], ["n", "5", "Nice 5"], ["go", "reset", "Start Over"]],
+  make(c) {
+    const WT = { "-5": 3121, 0: 1024, 5: 335 }, SLICE = 3, NAMES = ["Mavi", "Ghost", "Mug", "Moon"], ART = ["cat", "ghost", "mug", "moon"], INK = ["fp", "coh", "fe", "lsu"];
+    const MID = 345, SC = 32, LINE = 330;
+    let w = [1024, 1024, 1024, 335], v, d, ran, cur, t, shown, total, due = 0;
+    c.svg.innerHTML = link("context-switch", "Opens Context Switching", box(12, 12, 666, 422, "card hv") + txt(30, 46, "The run queue", "", 28)) +
+      `<path class="wire" d="M30 ${LINE}H660"/>` + Array.from({ length: 19 }, (_, i) => `<path class="wire" d="M${MID + (i - 9) * SC} ${LINE}v${i % 3 ? 7 : 14}"/>`).join("") +
+      `<path d="M${MID} 84V${LINE + 22}" stroke="var(--c-fp-l)" stroke-width="3" stroke-dasharray="7 6"/>` + txt(MID, 74, "average vruntime", "mid hot", 23) +
+      txt(30, 406, "◂ owed time, may run", "lit", 24) + txt(660, 406, "had extra, must wait ▸", "mut end", 24) + `<g class="who"></g>` +
+      link("privilege-levels", "Opens Privilege Levels", box(700, 12, 288, 206, "fe hv") + txt(844, 44, "CPU 0", "mid", 28)) + sprH("computer", 912, 196, 104) + `<g class="run"></g>` +
+      box(700, 234, 288, 200) + txt(844, 264, "Share of CPU time", "mid", 26) +
+      NAMES.map((n, i) => txt(716, 300 + i * 34, n, "", 24) + `<rect class="bar" x="776" y="${283 + i * 34}" height="20" fill="var(--c-${INK[i]}-l)"/><rect class="goal" x="776" y="${283 + i * 34}" height="20" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="5 4"/>` + txt(978, 300 + i * 34, "", "end pct", 23)).join("");
+    const $ = s => [...c.svg.querySelectorAll(s)], whoG = $(".who")[0], bars = $(".bar"), goals = $(".goal"), pct = $(".pct");
+    const who = ART.map((a, i) => node(whoG, `<path class="stem" stroke="var(--c-${INK[i]}-l)" stroke-width="3" stroke-dasharray="3 4"/>${sprH(a, 0, 0, 52)}${txt(38, -16, "", "lbl", 22).replace("<text", '<text paint-order="stroke" stroke="var(--c-die)" stroke-width="8"')}`));
+    const runner = node($(".run")[0], "");
+    const avg = () => v.reduce((s, x, i) => s + x * w[i], 0) / w.reduce((a, b) => a + b);
+    const goal = () => { const s = w.reduce((a, b) => a + b); goals.forEach((g, i) => g.setAttribute("width", w[i] / s * 140)); };
+    const pick = () => {
+      const a = avg(); let best = -1;
+      for (let i = 0; i < 4; i++) if (v[i] <= a + 1e-9 && (best < 0 || d[i] < d[best] - 1e-9)) best = i;
+      cur = best; t = 0; runner.innerHTML = sprH(ART[cur], 780, 196, 100);
+      who.forEach((g, i) => g.style.opacity = i === cur ? 1 : .72);
+      c.say(`${NAMES[cur]} is owed time and has the earliest deadline, so ${NAMES[cur]} runs for ${SLICE} ms`);
+    };
+    const reset = () => { v = [0, .4, .8, 1.2]; ran = [0, 0, 0, 0]; total = 0; d = v.map((x, i) => x + SLICE * 1024 / w[i]); shown = avg(); goal(); draw(); pick(); };
+    const draw = () => {
+      who.forEach((g, i) => { const y = 142 + i * 56; at(g, MID + Math.max(-9.6, Math.min(8.2, v[i] - shown)) * SC, y); g.querySelector(".stem").setAttribute("d", `M0 2V${LINE - y}`); const l = v[i] - avg(); g.querySelector(".lbl").textContent = (l > 0 ? "+" : "") + l.toFixed(1) + " ms"; });
+      bars.forEach((b, i) => { const s = total ? ran[i] / total : 0; b.setAttribute("width", s * 140); pct[i].textContent = (s * 100).toFixed(0) + "%"; });
+    };
+    reset();
+    return {
+      /* A new nice value keeps the lag scaled by the weight, as the kernel does. The shares restart. */
+      set(g, k) {
+        if (g === "n") { const a = avg(), lag = a - v[0], old = w[0]; w[0] = WT[k]; v[0] = a - lag * old / w[0]; d[0] = v[0] + SLICE * 1024 / w[0]; ran = [0, 0, 0, 0]; total = 0; goal(); draw(); pick(); }
+        else reset();
+      },
+      tick(dt) {
+        const T = 1.25, step = Math.min(dt, T - t), ms = step / T * SLICE;
+        t += dt; v[cur] += ms * 1024 / w[cur]; ran[cur] += ms; total += ms;
+        
+        /* 20 pictures a second are plenty here, and repainting is the costly part. */
+        if ((due += dt) >= .05) { shown += (avg() - shown) * Math.min(1, due * 6); due = 0; draw(); at(runner, 0, -Math.abs(Math.sin(t * 9)) * 5); }
+        if (t >= T) { d[cur] = v[cur] + SLICE * 1024 / w[cur]; pick(); }
+      }
+    };
+  } });
+
+/* A real session: perf 7.0 on a Core i7-8565U (Skylake counters), with lines and columns trimmed to fit.
+   The program winds and chases yarn, counts treats and gets the zoomies. Each run has its own cycle count. */
+add({ id: "perf", file: "perf_report.exe", name: "Leyla Runs Perf",
+  hint: "Real counts from a Core i7-8565U, trimmed to fit. Event names change between CPU families. Click a counter card to open its notes.",
+  vb: [1000, 500], buttons: [["go", "0", "The Basics"], ["go", "1", "Loads"], ["go", "2", "Stalls"], ["go", "3", "TLB and Front End"], ["go", "4", "Record and Report"], ["go", "6", "Annotate"]],
+  make(c) {
+    const FS = 17, LH = 24, CW = FS * .6, WRAP = 64, PS = "leyla:~$ ", INK = ["fe", "fp", "lsu", "coh"], CLS = ["fe", "fp2", "ls", "co"];
+    const row = (n, e) => num(n).padStart(17) + "      " + e + ":u", stat = (...e) => ({ cmd: `perf stat -e ${e.map(x => x[1] + ":u").join(",")} ./mavi`, out: e.map(x => row(...x)) });
+    /* A card is [unit, counter, value, what it means in two lines, page]. */
+    const SAMPLED = [["", "cycles", "chase_yarn 50%", "Samples land where", "the time goes", to("prof-record")], ["mem_load_retired", ".l3_miss", "chase_yarn 66%", "Samples land near loads", "that went to DRAM", to("prof-precise")],
+      ["", "branch-misses", "zoomies 100%", "Samples land near", "bad guesses", to("prof-record")], ["", "cycles:pp", "precise", "The CPU itself records", "the instruction: less skid", to("prof-precise")]];
+    const CH = [
+      { ...stat([3285807765, "cycles"], [2306955135, "instructions"], [296129661, "branches"], [20047654, "branch-misses"]),
+        end: ["2.31 B instructions / 3.29 B cycles = IPC of 0.70", "and 6.8% of the branches were guessed wrong"], cards: [
+        ["", "cycles", "3.29 B", "Clock ticks while your", "code was running", to("prof-stat")], ["", "instructions", "2.31 B", "Instructions that retired.", "Over cycles, it's IPC", to("prof-stat")],
+        ["", "branches", "296 M", "Branches that retired", "", to("prof-stat")], ["", "branch-misses", "20.0 M", "Retired branches that", "were guessed wrong", to("prof-stat")]] },
+      { ...stat([218606229, "mem_inst_retired.all_loads"], [9066509, "mem_load_retired.l1_miss"], [8851343, "mem_load_retired.l2_miss"], [8228559, "mem_load_retired.l3_miss"]),
+        end: ["Only 4.1% of the loads miss L1, but 91% of", "those go all the way to DRAM. It's the yarn!"], cards: [
+        ["mem_inst_retired", ".all_loads", "219 M", "Every load instruction", "that retired", to("prof-stat")], ["mem_load_retired", ".l1_miss", "9.07 M", "Loads whose data was", "not in L1", to("dcache")],
+        ["mem_load_retired", ".l2_miss", "8.85 M", "...and not in L2 either", "", to("l2-banks")], ["mem_load_retired", ".l3_miss", "8.23 M", "...and not in L3. These", "went to DRAM", to("prof-precise")]] },
+      { ...stat([3549441705, "cycles"], [2418977490, "cycle_activity.stalls_total"], [1302400343, "cycle_activity.stalls_l3_miss"], [2209286864, "resource_stalls.any"], [2341602299, "l1d_pend_miss.pending"]),
+        end: ["68% of cycles start no µop. 37% of cycles do that", "while a load is waiting on DRAM"], cards: [
+        ["cycle_activity", ".stalls_total", "68%", "Cycles where no µop", "started executing", to("perf-stalls")], ["cycle_activity", ".stalls_l3_miss", "37%", "The same, while a load", "is out past L3", to("latency-tolerance")],
+        ["resource_stalls", ".any", "62%", "No room to allocate:", "ROB, scheduler or stores", to("perf-stage-stalls")], ["l1d_pend_miss", ".pending", "0.66", "Misses in flight, summed", "each cycle. Here: average", to("prof-precise")]] },
+      { ...stat([3216185215, "cycles"], [296312954, "dtlb_load_misses.walk_active"], [728013122, "idq_uops_not_delivered.core"], [113591999, "int_misc.recovery_cycles"], [2165405707, "uops_retired.retire_slots"]),
+        end: ["4 slots/cycle × 3.22 B cycles = 12.9 B slots,", "and only 17% of them retired a µop"], cards: [
+        ["dtlb_load_misses", ".walk_active", "9.2%", "Cycles a page walk for", "a load was running", to("page-walk")], ["idq_uops_not_delivered", ".core", "5.7%", "Slots the front end left", "empty (Frontend Bound)", to("perf-stage-stalls")],
+        ["int_misc", ".recovery_cycles", "3.5%", "Cycles spent recovering", "from bad speculation", to("perf-stalls")], ["uops_retired", ".retire_slots", "17%", "Slots that did useful", "work (Retiring)", to("perf-bottlenecks")]] },
+      { cmd: "perf record -e cycles:u,mem_load_retired.l3_miss:u,branch-misses:u ./mavi", run: true, out: ["[ perf record: Woken up 1 times to write data ]", "[ perf record: Captured and wrote 0.238 MB perf.data", "  (3485 samples) ]"], end: ["3,485 peeks at the program, from 3 counters", "Who gets the blame?"], cards: SAMPLED },
+      { cmd: "perf report --stdio -n --sort symbol", out: ["# Samples: 2K of event 'cycles:u'", ["    49.85%          1135  [.] chase_yarn", "hot"], "    20.12%           483  [.] count_treats", "    18.63%           459  [.] zoomies",
+        "# Samples: 82  of event 'mem_load_retired.l3_miss:u'", ["    65.85%            54  [.] chase_yarn", "hot"], "    34.15%            28  [.] wind_yarn", "# Samples: 1K of event 'branch-misses:u'", ["    99.74%           460  [.] zoomies", "hot"]],
+        end: ["Every counter has its own culprit: yarn for the", "L3 misses, zoomies for the bad branches"], cards: SAMPLED },
+      { cmd: "perf annotate --stdio -M intel chase_yarn", out: [" Percent |  Disassembly of mavi for cycles:u", "    0.00 :  1257:  nop  WORD PTR [rax+rax*1+0x0]", ["    1.83 :  1260:  mov  rax,QWORD PTR [rdx+rax*8]", "lit"], ["   98.17 :  1264:  sub  rsi,0x1", "hot"], "    0.00 :  1268:  jae  1260 <chase_yarn+0x20>", "    0.00 :  126a:  ret"], skid: true,
+        end: ["Skid! The slow load is guilty, but the sub after it", "takes the blame. A precise event helps"], cards: SAMPLED }];
+    let k, ph, t, typed, shown, lit, beat;
+    c.svg.innerHTML = link("prof-workflow", "Opens Profiling Workflow and Pitfalls", `<rect class="hv" x="12" y="12" width="690" height="350" fill="var(--code-bg)" stroke="var(--edge-line)" stroke-width="3"/>`) + `<g class="tt" style="pointer-events:none"></g>` +
+      box(12, 376, 690, 112, "sr") + `<g class="tap">${sprH("cat", 72, 480, 92)}</g>` + sprH("computer", 164, 480, 78) + `<g class="note"></g><g class="cards"></g><g class="drops" style="pointer-events:none"></g>`;
+    const $ = s => c.svg.querySelector(s), tt = $(".tt"), cat = $(".tap"), note = $(".note"), cards = $(".cards"), drops = $(".drops");
+    const mono = (r, s, cls = "") => `<text x="28" y="${42 + r * LH}" class="${cls}" style="font-family:var(--mono);font-size:${FS}px;white-space:pre">${s.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`;
+    const lines = s => { const a = []; for (let i = 0; i < s.length; i += WRAP) a.push(s.slice(i, i + WRAP)); return a; };
+    const render = () => {
+      const C = CH[k], rows = lines(PS + C.cmd.slice(0, typed)), r = rows.length;
+      let a = rows.map((s, i) => mono(i, s, "lit")).join("");
+      if (ph === "type" || ph === "enter") a += `<rect x="${30 + rows[r - 1].length * CW}" y="${28 + (r - 1) * LH}" width="${CW}" height="18" fill="var(--pad)"/>`;
+      for (let i = 0; i < shown; i++) { const o = C.out[i], s = Array.isArray(o); a += mono(r + 1 + i, s ? o[0] : o, s ? o[1] : lit >= 0 && ph === "end" && !C.skid && k < 4 && o.endsWith(C.cards[lit][0] + C.cards[lit][1] + ":u") ? "hot" : ""); }
+      if (C.skid && ph === "end") { const y = 42 + (r + 3) * LH; a += `<path d="M560 ${y - 5}h56v${LH}h-14" fill="none" stroke="var(--pad)" stroke-width="4"/><path d="M604 ${y + LH - 13}l-14 8l14 8z" fill="var(--pad)"/>` + txt(626, y + 14, "skid!", "hot", 28); }
+      tt.innerHTML = a;
+    };
+    /* The counters of this command as flashcards. Values wait for the output. */
+    const deal = () => cards.innerHTML = CH[k].cards.map((d, i) => { const y = 12 + i * 120.5; return `<a href="#/${d[5]}" aria-label="${d[0] + d[1]}: opens its notes"><title>${d[0] + d[1]}: opens its notes</title><g class="cd">${box(716, y, 272, 114.5, CLS[i] + " hv")}${txt(728, y + 24, d[0] || "perf event", "mut", 20)}${txt(728, y + 50, d[1], "", 25)}${txt(728, y + 78, d[3], "", 21)}${txt(728, y + 100, d[4], "", 21)}${txt(978, y + 50, "", "end hot val", 22)}</g></a>`; }).join("");
+    const values = n => cards.querySelectorAll(".val").forEach((e, i) => e.textContent = i < n ? CH[k].cards[i][2] : "");
+    const glow = i => { lit = i; cards.querySelectorAll("rect").forEach((e, j) => e.classList.toggle("now", j === i)); };
+    const go = n => { const same = k !== undefined && CH[k].cards === CH[n].cards; k = n; ph = "type"; t = 0; typed = shown = 0; beat = -1; drops.innerHTML = note.innerHTML = ""; if (!same) deal(); glow(-1); values(n > 4 ? 4 : 0); render(); c.say(["First, the basics", "Next, where do the loads end up?", "What is everybody waiting for?", "Now the TLB and the front end", "Time to sample: 3 counters at once", "Drumroll...", "Which instruction, though?"][n]); };
+    go(0);
+    return {
+      set(g, v) { go(+v); },
+      tick(dt) {
+        t += dt; const C = CH[k];
+        if (ph === "type") {
+          const b = Math.floor(t * 11);
+          if (b !== beat) { beat = b; at(cat, 0, -(b % 2) * 4); note.innerHTML = txt(220 + b % 3 * 22, 430 - b % 2 * 8, "tap", "lit", 26); }
+          const n = Math.min(C.cmd.length, Math.floor(t * 34)); if (n !== typed) { typed = n; render(); }
+          if (n === C.cmd.length) { ph = "enter"; t = 0; at(cat, 0, 0); note.innerHTML = ""; }
+        } else if (ph === "enter") { if (t > .4) { ph = C.run ? "run" : "out"; t = 0; render(); } }
+        else if (ph === "run") {
+          const f = Math.floor(t * 12);
+          if (f !== beat) { beat = f; drops.innerHTML = [0, 1, 2, 3, 4, 5].map(j => { const u = (f / 12 * 1.3 + j / 6) % 1, i = j % 3; return `<rect x="${lerp(560, 712, u) - 6}" y="${lerp(180, 66 + i * 120, u) - 6}" width="12" height="12" fill="var(--c-${INK[i]}-l)" stroke="var(--sp-line)" stroke-width="2"/>`; }).join(""); c.say(`./mavi is running, ${num(Math.min(3485, Math.floor(t / 3.6 * 3485)))} samples so far`); }
+          if (t >= 3.6) { drops.innerHTML = ""; ph = "out"; t = 0; }
+        } else if (ph === "out") {
+          const n = Math.min(C.out.length, 1 + Math.floor(t / .16)); if (n !== shown) { shown = n; if (k < 4) values(n - (C.out.length - 4)); render(); }
+          if (t > C.out.length * .16 + .3) { ph = "end"; t = 0; note.innerHTML = C.end.map((s, i) => txt(220, 424 + i * 32, s, i ? "" : "hot", 25)).join(""); if (k > 3) c.say(C.skid ? "The load waits for DRAM, and the late interrupt lands on the next instruction" : k === 5 ? "Ask each counter separately, since they don't blame the same code" : "All the samples are in perf.data"); render(); }
+        } else {
+          /* One card at a time, so the names have time to stick. */
+          const i = Math.floor(t / 2.4), T = k < 4 ? 9.8 : k === 4 ? 3 : 8.5;
+          if (k < 4 && i < 4 && i !== lit) { glow(i); const d = C.cards[i]; c.say(`${d[0] + d[1]}: ${(d[3] + " " + d[4]).trim()}`); render(); }
+          if (t > T) go((k + 1) % CH.length);
+        }
+      }
+    };
+  } });
+
+/* MESI for one cache line and four cores on a snooping bus. */
+add({ id: "mesi", file: "mesi.exe", name: "Sharing Is Hard",
+  hint: "Plain MESI on a snooping bus with one line. Real chips have more states, and most use a directory or snoop filter instead of one bus.",
+  vb: [1000, 460], buttons: [["m", "read", "Mostly Reading"], ["m", "mix", "Half Writes"], ["m", "war", "Tug of War"]],
+  make(c) {
+    const many = (k, one, more = one + "s") => `${k} ${k === 1 ? one : more}`;
+    const WHO = ["cat", "ghost", "mug", "moon"], NAME = ["Mavi", "Ghost", "Mug", "Moon"], X = i => 128 + i * 248, FULL = { M: "Modified", E: "Exclusive", S: "Shared", I: "Invalid" }, CLS = { M: "fp2", E: "ls", S: "fe", I: "dash" }, BUS = 330;
+    let st, val, mem = 0, ver = 0, mode = "read", ph, t, op, who, turn = 0, n = { bus: 0, inv: 0, wb: 0, hit: 0 }, src, hitList;
+    c.svg.innerHTML = [0, 1, 2, 3].map(i => link([to("mesi"), to("snooping"), to("moesi"), to("coh-transient")][i], `Core ${i}'s cache: opens a Coherence page`, box(X(i) - 112, 14, 224, 260, "card hv")) + txt(X(i) - 98, 44, "Core " + i, "", 26) + sprH(WHO[i], X(i), 150, 88) + `<g class="line">${box(X(i) - 88, 164, 176, 92, "dash ln")}${txt(X(i) - 56, 226, "I", "mid ltr", 50)}${txt(X(i) + 22, 202, "Invalid", "mid mut full", 22)}${txt(X(i) + 22, 236, "", "mid data", 27)}</g><path class="wire" d="M${X(i)} 274V${BUS}"/>` + txt(X(i) + 98, 44, "", "end hot op", 26)).join("") +
+      link("snooping", "The bus: opens Snooping Protocols", box(16, BUS, 968, 34, "ms hv bus") + txt(500, BUS + 25, "snooping bus", "mid", 24)) + `<path class="wire" d="M500 364V388"/>` + box(330, 388, 340, 56, "sr") + txt(500, 425, "", "mid memv", 27) + txt(24, 424, "", "mut l1", 24) + txt(976, 424, "", "mut end l2", 24) + `<g class="fx"></g>`;
+    const $ = s => [...c.svg.querySelectorAll(s)], ln = $(".ln"), ltr = $(".ltr"), full = $(".full"), data = $(".data"), ops = $(".op"), fx = $(".fx")[0], bus = $(".bus")[0];
+    const msg = node(fx, `<rect x="-74" y="-19" width="148" height="38" class="fp2"/><text class="mid" y="8" style="font-size:25px"></text>`), gift = node(fx, sprH("letter", 0, 16, 36)); msg.style.display = gift.style.display = "none";
+    const draw = () => {
+      st.forEach((s, i) => { ln[i].setAttribute("class", CLS[s] + " ln" + (i === who && ph !== "rest" ? " now" : "")); ltr[i].textContent = s; full[i].textContent = FULL[s]; data[i].textContent = s === "I" ? "" : "v" + val[i]; ops[i].textContent = i === who ? op : ""; });
+      $(".memv")[0].textContent = `Memory: v${mem}${st.includes("M") ? " (stale)" : ""}`; $(".l1")[0].textContent = `${many(n.hit, "hit")}, ${many(n.bus, "bus request")}`; $(".l2")[0].textContent = `${many(n.inv, "copy", "copies")} popped`;
+    };
+    const next = () => {
+      if (mode === "war") { who = turn = 1 - turn; op = "write"; } else { who = Math.floor(Math.random() * 4); op = Math.random() < (mode === "mix" ? .5 : .15) ? "write" : "read"; }
+      t = 0; ph = "want"; draw();
+      const s = st[who], N = NAME[who];
+      if (s !== "I" && (op === "read" || s !== "S")) c.say(op === "read" ? `${N} already has a copy. No bus needed` : s === "M" ? `${N} already owns the line and writes again` : `${N} has the only copy, so E turns into M silently`);
+      else c.say(op === "read" ? `${N} has no copy and asks the bus to read` : s === "S" ? `${N} has a shared copy and asks for permission to write` : `${N} asks to read the line and own it`);
+    };
+    const done = () => {
+      const o = [0, 1, 2, 3].filter(i => i !== who && st[i] !== "I");
+      if (op === "read") {
+        if (st[who] === "I") { const m = o.find(i => st[i] === "M"); if (m !== undefined) { mem = val[m]; n.wb++; } o.forEach(i => st[i] = "S"); st[who] = o.length ? "S" : "E"; val[who] = mem; }
+      } else {
+        const m = o.find(i => st[i] === "M"); if (m !== undefined) mem = val[m];
+        o.forEach(i => { st[i] = "I"; n.inv++; const g = node(c.svg, `<g class="pop">${txt(X(i), 214, "pop!", "mid hot", 40)}</g>`); setTimeout(() => g.remove(), 1100); });
+        st[who] = "M"; val[who] = ++ver;
+      }
+      ph = "rest"; t = 0; draw();
+    };
+    const reset = () => { st = ["I", "I", "I", "I"]; val = [0, 0, 0, 0]; mem = ver = 0; n = { bus: 0, inv: 0, wb: 0, hit: 0 }; msg.style.display = gift.style.display = "none"; next(); };
+    reset();
+    return {
+      set(g, k) { mode = k; bus.classList.remove("now"); reset(); },
+      tick(dt) {
+        t += dt; const s = st[who];
+        if (ph === "want" && t > .8) {
+          t = 0;
+          if (s !== "I" && (op === "read" || s !== "S")) { n.hit++; done(); return; }
+          n.bus++; ph = "ask"; msg.lastChild.textContent = op === "read" ? "BusRd" : s === "S" ? "BusUpgr" : "BusRdX"; msg.style.display = ""; draw();
+        } else if (ph === "ask") {
+          at(msg, X(who), lerp(262, BUS + 17, ease(t / .6))); bus.classList.toggle("now", t > .6);
+          if (t > 1.1) {
+            t = 0; msg.style.display = "none"; const m = st.findIndex((q, i) => q === "M" && i !== who); src = m >= 0 ? m : -1; ph = s === "S" ? "end" : "data";
+            if (ph === "data") { gift.style.display = ""; c.say(src >= 0 ? `${NAME[src]} has the newest version, so ${NAME[src]} sends it and memory gets it too` : "The line comes from memory"); }
+          }
+        } else if (ph === "data") {
+          const u = clamp(t / 1.1), a = src >= 0 ? [X(src), 262] : [500, 400], y = BUS + 17;
+          at(gift, u < .3 ? a[0] : u < .7 ? lerp(a[0], X(who), ease((u - .3) / .4)) : X(who), u < .3 ? lerp(a[1], y, u / .3) : u < .7 ? y : lerp(y, 240, (u - .7) / .3));
+          if (u >= 1) { gift.style.display = "none"; ph = "end"; }
+        } else if (ph === "end") { bus.classList.remove("now"); done(); }
+        else if (ph === "rest" && t > .9) next();
       }
     };
   } });
