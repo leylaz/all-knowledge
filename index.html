@@ -12,7 +12,7 @@
      pixel windows, for the Defne themes and the worlds, and data-world names
      the world (js/worlds/). Anything unknown is Night. */
   function applyTheme(t) {
-    var d = document.documentElement, world = /^(sea|sky|garden)-(day|night)$/.exec(t);
+    var d = document.documentElement, world = /^(sea|sky|garden|bakery)-(day|night)$/.exec(t);
     var set = function (k, v) { if (v) d.setAttribute(k, v); else d.removeAttribute(k); };
     if (!world && ["pink", "defne-light", "defne-dark"].indexOf(t) < 0) t = "night";
     set("data-theme", t);
@@ -224,6 +224,46 @@
   --c-fe: #E5F3CE; --c-fe-l: #98C153; --c-ooo: #EEE1FB; --c-ooo-l: #B38CDA; --c-fp: #FBE1EF; --c-fp-l: #DB8BB7;
   --c-lsu: #FBF0CE; --c-lsu-l: #D8B851; --c-sram: #D9E7D7; --c-sram-l: #729E6E; --c-coh: #F5E1F5; --c-coh-l: #C78CC9;
   --c-io: #F0F1CE; --c-io-l: #B9BC52; --c-misc: #D0DACB; --c-misc-l: #58754B;
+}
+:root[data-theme="bakery-night"] {
+  --paper: #2A1613; --paper2: #170B14; --surface: #3A211C; --ink: #FFF0DA; --muted: #DDB99B;
+  --rule: #6A4032; --trace: #FFC680; --trace-soft: #5A3B2C; --pad: #FFA5B6;
+  --pad-soft: #4C2029; --code-bg: #25130F; --code-comment: #EE8F9C; --redirect: #B98AD0;
+  --accent-red: #FFA5B6; --accent-green: #8DBB6E; color-scheme: dark;
+  --ex-bg: #4C2029; --ex-rule: rgba(255, 165, 182, .4);
+  --grid-a: #613C48; --grid-a-line: #FFA5B6; --grid-b: #4B3450; --grid-b-line: #C49AD2;
+  --stk-ret: #613C48; --stk-ret-line: #FFA5B6; --stk-rbp: #4B3450; --stk-rbp-line: #C49AD2;
+  --stk-callee: #54383E; --stk-callee-line: #D89E9C; --stk-canary: #5D4826; --stk-canary-line: #F2C94C;
+  --stk-local: #5A3B2C; --stk-local-line: #DDB99B; --stk-spill: #5C3540; --stk-spill-line: #EF939E;
+  --stk-arg: #61392B; --stk-arg-line: #FF9A5C;
+  --bv-hi: rgba(255, 255, 255, .14); --bv-lo: rgba(0, 0, 0, .32);
+  --head: #27140F; --bar: #7D3D30; --bar-ink: #FFF1DF; --edge-line: #D98A5C; --drop: #0E0607;
+  --sp-line: #0E0607; --sp-steam: #DDB99B; --sp-star: #FFE9A8; --sp-pin: #B98AD0;
+  --h1: #EE8F9C; --h2: #B98AD0; --h3: #F0A35E; --h4: #8DBB6E; --h5: #D09B78;
+  --c-die: #170B14; --c-core: #25130F;
+  --c-fe: #5C3540; --c-fe-l: #EE8F9C; --c-ooo: #4B3450; --c-ooo-l: #B98AD0; --c-fp: #5C3C2C; --c-fp-l: #F0A35E;
+  --c-lsu: #3D4331; --c-lsu-l: #8DBB6E; --c-sram: #523934; --c-sram-l: #D09B78; --c-coh: #54383E; --c-coh-l: #D59797;
+  --c-io: #4C3C38; --c-io-l: #BEA585; --c-misc: #553F3B; --c-misc-l: #D8AD8D;
+}
+:root[data-theme="bakery-day"] {
+  --paper: #FFF3E0; --paper2: #FADCC0; --surface: #FFFCF5; --ink: #4A2618; --muted: #75493A;
+  --rule: #EBCBA9; --trace: #96380F; --trace-soft: #F2E4D9; --pad: #A82855;
+  --pad-soft: #FFE8EA; --code-bg: #FFF2DF; --code-comment: #9E5D5E; --redirect: #896087;
+  --accent-red: #A82855; --accent-green: #6A7445; color-scheme: light;
+  --ex-bg: #FFE8EA; --ex-rule: rgba(168, 40, 85, .4);
+  --grid-a: #E5BFCC; --grid-a-line: #99284B; --grid-b: #EADCF1; --grid-b-line: #7E5673;
+  --stk-ret: #E5BFCC; --stk-ret-line: #97244D; --stk-rbp: #EADCF1; --stk-rbp-line: #7E5673;
+  --stk-callee: #F2E0E0; --stk-callee-line: #875952; --stk-canary: #FBEFC9; --stk-canary-line: #89652B;
+  --stk-local: #F2E4D9; --stk-local-line: #75493A; --stk-spill: #FADDE1; --stk-spill-line: #8D5250;
+  --stk-arg: #FFE1CE; --stk-arg-line: #955634;
+  --bv-hi: rgba(255, 255, 255, .85); --bv-lo: rgba(60, 40, 60, .13);
+  --head: #FFE9D0; --bar: #FFC3C6; --bar-ink: #5C1F2B; --edge-line: #C9805A; --drop: #E5BC95;
+  --sp-line: #5A3022; --sp-steam: #75493A; --sp-star: #C9805A; --sp-pin: #A77CBB;
+  --h1: #D6818C; --h2: #A77CBB; --h3: #D89355; --h4: #7FA863; --h5: #BB8C6C;
+  --c-die: #FFFCF5; --c-core: #FFF2DF;
+  --c-fe: #FADDE1; --c-fe-l: #D6818C; --c-ooo: #EADCF1; --c-ooo-l: #A77CBB; --c-fp: #FBE3CF; --c-fp-l: #D89355;
+  --c-lsu: #DDEBD4; --c-lsu-l: #7FA863; --c-sram: #F1E1D7; --c-sram-l: #BB8C6C; --c-coh: #F2E0E0; --c-coh-l: #C08888;
+  --c-io: #ECE4DA; --c-io-l: #AB9578; --c-misc: #E0D2CB; --c-misc-l: #8A5F4B;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1409,6 +1449,7 @@ window.MathJax = {
 <script src="js/worlds/sea.js?v=1609d986"></script>
 <script src="js/worlds/sky.js?v=244244d2"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
+<script src="js/worlds/bakery.js?v=f66d4367"></script>
 <script src="js/theme.js?v=676c7e3c"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=b925a042"></script>
