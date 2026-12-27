@@ -55,6 +55,9 @@ const SAY_FACES = {
   "Hi Annabelle": ["..X...........................Xhh...hh", ".X...XX..................XX....hPh.hPh", "X...X..X................X..X...hPPhPPh", "X....XX..................XX....hPh.hPh", "X...X.X.X...............X.X.X..hh...hh", "X...X..X..PPP.X.X.X.PPP.X..X....X.....", "X....XX.X.PPP..X.X..PPP..XX.X...X.....", ".X.............................X......", "..X...........................X......."]
 };
 const SAY_INK = { X: "#1B2A63", P: "#FF9CCB", h: "#E45FA6" };
+/* Greetings with the face on a second line, in a bubble small enough to stay in
+   the side margin, off the page's text. */
+const SAY_STACKED = ["Hi Annabelle"];
 const SAY_MS = 2000, sayTime = text => SAY_FACES[text] ? 3400 : SAY_MS;   /* longer with a face, to see it */
 
 /* A pixel speech bubble above and to the right of a friend, on the same kind of
@@ -62,21 +65,28 @@ const SAY_MS = 2000, sayTime = text => SAY_FACES[text] ? 3400 : SAY_MS;   /* lon
    back down at the friend. Near the window's edge the bubble slides left while
    the tail stays put. It plays alone: the friend's surprise starts sayTime later. */
 function friendSays(el, text, ms = sayTime(text)) {
-  const z = 3, line = "var(--sp-line)", face = SAY_FACES[text];
+  const line = "var(--sp-line)", face = SAY_FACES[text], stacked = SAY_STACKED.includes(text);
   const glyphs = [...text + " "].map(c => SAY_FONT[c]).concat(face ? [face, SAY_FONT[" "]] : [], [SAY_FONT["♥"]]);
-  const w = glyphs.reduce((n, g) => n + g[0].length + 1, -1) + 10, h = 15, r = el.getBoundingClientRect(), gap = 10;
-  const over = r.left + r.width / 2 + gap + (w + 2) * z + 6 - document.documentElement.clientWidth;
-  const x0 = 2 - Math.max(0, Math.min(w - 11, Math.ceil(over / z)));
+  const wide = gs => gs.reduce((n, g) => n + g[0].length + 1, -1), turn = stacked ? glyphs.indexOf(face) : glyphs.length;
+  const w = Math.max(wide(glyphs.slice(0, turn)), wide(glyphs.slice(turn))) + 10, h = stacked ? 25 : 15, r = el.getBoundingClientRect(), gap = 10;
+  /* Stacked: as big as the margin allows, in half steps, and it ends inside the margin or just past the friend. */
+  const rail = stacked && el.closest(".friend-rail"), room = rail && rail.getBoundingClientRect();
+  const z = !stacked ? 3 : rail ? Math.max(1.25, Math.min(3, Math.floor(2 * (room.width + 6) / w) / 2)) : 2;
+  const end = Math.min(document.documentElement.clientWidth, !stacked ? Infinity : rail ? room.right : r.right + 18);
+  const over = r.left + r.width / 2 + gap + (w + 2) * z + 6 - end;
+  const slid = 2 - Math.max(0, Math.min(w - 11, Math.ceil(over / z)));
+  const x0 = stacked ? Math.min(2, Math.max(slid, Math.ceil((4 - r.left - r.width / 2 - gap) / z))) : slid;   /* nor off the left edge */
   /* Stepped corners: how far each row is cut in from the sides. */
   const cut = y => Math.max(0, 2 - Math.min(y, h - 1 - y));
   let art = "";
   for (let y = 0; y < h; y++) art += nameRect(x0 + cut(y), y, w - 2 * cut(y), 1, line);
   for (let y = 1; y < h - 1; y++) { const c = Math.max(1, cut(y) + (y === 1 || y === h - 2 ? 1 : 0)); art += nameRect(x0 + c, y, w - 2 * c, 1, y > h - 4 ? "#C6D6FF" : "#FFFFFF"); }
   ["...KLLLK", "..KLLLK.", ".KLLKK..", "KLKK....", "KK......"].forEach((row, i) => [...row].forEach((c, x) => { if (c !== ".") art += nameRect(x, h - 1 + i, 1, 1, c === "K" ? line : "#C6D6FF"); }));
-  let x = x0 + 5;
+  let x = x0 + 5, down = 0;
   glyphs.forEach((g, i) => {
+    if (i === turn) { x = x0 + Math.round((w - wide(glyphs.slice(turn))) / 2); down = 10; }
     const heart = i === glyphs.length - 1;
-    const ink = g === face ? g.map((row, gy) => [...row].map((c, gx) => c === "." ? "" : nameRect(x + gx, gy + 3, 1, 1, SAY_INK[c])).join("")).join("") : nameDots(g, x, 4, heart ? "#E45FA6" : SAY_INK.X);
+    const ink = g === face ? g.map((row, gy) => [...row].map((c, gx) => c === "." ? "" : nameRect(x + gx, gy + 3 + down, 1, 1, SAY_INK[c])).join("")).join("") : nameDots(g, x, 4 + down, heart ? "#E45FA6" : SAY_INK.X);
     art += `<g class="says-key${g === face ? " says-face" : heart ? " says-heart" : ""}" style="animation-delay:${(.2 + i * .07).toFixed(2)}s">${ink}</g>`;
     x += g[0].length + 1;
   });

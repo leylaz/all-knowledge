@@ -46,11 +46,11 @@ function miliLetters(el, extra) {
   nameFit(d, el, 96, 140);
 }
 
-/* The whale's spout: water shoots out of his blowhole, arcs over and falls. It
-   is there only while this runs. The canvas has one cell per sprite pixel, and
+/* The whale's spout: a small fountain out of his blowhole that arcs over and
+   falls. It is there only while this runs. The canvas has one cell per sprite pixel, and
    its bottom middle sits on the blowhole. */
 function whaleSpout(el) {
-  const W = 33, H = 30, g = .34, wet = 24, end = 50, cv = document.createElement("canvas"), c = cv.getContext("2d");
+  const W = 33, H = 30, g = .34, wet = 16, end = 36, cv = document.createElement("canvas"), c = cv.getContext("2d");
   let drops = [], k = 0;
   cv.className = "whale-spout";
   cv.width = W;
@@ -62,9 +62,9 @@ function whaleSpout(el) {
     drops = drops.filter(d => d.y < H + 4);
     /* The pressure builds up, holds, and runs out. */
     const push = Math.min(1, (k + 3) / 8, (wet - k + 4) / 8);
-    if (k <= wet) for (let i = 0; i < 5; i++) {
-      const s = (i - 2) / 2;
-      drops.push({ x: W / 2, y: H - 1, vx: s * .5 + (Math.random() - .5) * .16, vy: -(3.9 - Math.abs(s) * .5 - Math.random() * .35) * push, ink: ["#5FB4F2", "#9ED8FF", "#FFFFFF", "#9ED8FF", "#5FB4F2"][i] });
+    if (k <= wet) for (let i = 0; i < 3; i++) {
+      const s = i - 1;
+      drops.push({ x: W / 2, y: H - 1, vx: s * .45 + (Math.random() - .5) * .12, vy: -(2.7 - Math.abs(s) * .35 - Math.random() * .25) * push, ink: ["#9ED8FF", "#FFFFFF", "#9ED8FF"][i] });
     }
   };
   const draw = () => {
@@ -76,7 +76,7 @@ function whaleSpout(el) {
     each((x, y, n, d) => { c.fillStyle = d.ink; c.fillRect(x, y, 1, n); });
   };
   if (worldQuiet()) {
-    while (k < 20) step();
+    while (k < 13) step();
     draw();
     setTimeout(() => cv.remove(), 2200);
     return;
@@ -110,8 +110,8 @@ WORLDS.sky = {
     ["pointe", "Demi and Pointe", "Pink satin, never apart. Somebody signed the ribbon.", [{ go: "tilt", run: miliRibbon }, { go: "hop", run: el => miliLetters(el, "blossom") }]],
     ["cow", "Buttercup", "Jumped over the moon once. Stuck the landing.", [{ go: "over", bits: [["moon", 0, 0, .25, 5], ["star", -62, -20, .4, 2], ["star", 62, -16, .55, 2]] }, { go: "hop", bits: [bitSay("moo"), ["milk", -58, -24, .2, 3], ["heart", 56, -30, .4, 2]] }]]
   ],
-  /* Scattered like clouds, on purpose: no two on one line. */
-  spots: [[0, "l", 11, 28], ["s1", "l", 20, 80], [1, "l", 29, 72], [6, "l", 47, 24], ["s0", "l", 57, 78], [5, "l", 67, 66], ["s2", "l", 78, 18], ["s1", "l", 90, 55],
+  /* Scattered like clouds, on purpose: no two on one line. The space above the whale is for his greeting. */
+  spots: [[0, "l", 11, 28], [1, "l", 37, 72], [6, "l", 54, 24], ["s0", "l", 59, 78], [5, "l", 71, 66], ["s2", "l", 78, 18], ["s1", "l", 90, 55],
     [2, "r", 17, 76], [3, "r", 36, 30], ["s2", "r", 46, 84], [7, "r", 57, 70], ["s1", "r", 66, 16], [4, "r", 76, 30], ["s0", "r", 88, 78]],
   hue: ["#F59AB5", "#A98BF0", "#FFAE7A", "#7DBDF2", "#C6A2E2"],
   paint({ W, H, M, bx, pal, day, mix, rnd, R, disc, side, lift }) {
