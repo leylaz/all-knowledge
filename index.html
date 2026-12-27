@@ -12,7 +12,7 @@
      pixel windows, for the Defne themes and the worlds, and data-world names
      the world (js/worlds/). Anything unknown is Night. */
   function applyTheme(t) {
-    var d = document.documentElement, world = /^(sea)-(day|night)$/.exec(t);
+    var d = document.documentElement, world = /^(sea|sky)-(day|night)$/.exec(t);
     var set = function (k, v) { if (v) d.setAttribute(k, v); else d.removeAttribute(k); };
     if (!world && ["pink", "defne-light", "defne-dark"].indexOf(t) < 0) t = "night";
     set("data-theme", t);
@@ -144,6 +144,46 @@
   --c-fe: #C5F1EC; --c-fe-l: #39BBAD; --c-ooo: #CFE1FF; --c-ooo-l: #558CE6; --c-fp: #FFE1D7; --c-fp-l: #E68B6F;
   --c-lsu: #FBEFC9; --c-lsu-l: #DAB544; --c-sram: #CEE5EA; --c-sram-l: #5197A6; --c-coh: #E7E1EB; --c-coh-l: #9E8CAA;
   --c-io: #E0F0DB; --c-io-l: #8AB979; --c-misc: #C6D8DB; --c-misc-l: #3A7079;
+}
+:root[data-theme="sky-night"] {
+  --paper: #1D1642; --paper2: #4C2B5C; --surface: #2C2258; --ink: #FFF3F8; --muted: #CDBBEA;
+  --rule: #4F3D86; --trace: #FFCBA6; --trace-soft: #4E3D64; --pad: #FFA6C9;
+  --pad-soft: #46264F; --code-bg: #231A4A; --code-comment: #F59AB5; --redirect: #A98BF0;
+  --accent-red: #FFA6C9; --accent-green: #7DBDF2; color-scheme: dark;
+  --ex-bg: #46264F; --ex-rule: rgba(255, 166, 201, .4);
+  --grid-a: #85527F; --grid-a-line: #FFD4E5; --grid-b: #6A4A8B; --grid-b-line: #DDC9F5;
+  --stk-ret: #85527F; --stk-ret-line: #FFD4E5; --stk-rbp: #6A4A8B; --stk-rbp-line: #DDC9F5;
+  --stk-callee: #784F78; --stk-callee-line: #EED1DD; --stk-canary: #815E57; --stk-canary-line: #FAE2B3;
+  --stk-local: #4E3D64; --stk-local-line: #CDBBEA; --stk-spill: #824F78; --stk-spill-line: #FBCFDD;
+  --stk-arg: #854F5C; --stk-arg-line: #FFCFBA;
+  --bv-hi: rgba(255, 255, 255, .14); --bv-lo: rgba(0, 0, 0, .32);
+  --head: #241B4C; --bar: #5C429E; --bar-ink: #FFF0F6; --edge-line: #B792F0; --drop: #120C2B;
+  --sp-line: #120C2B; --sp-steam: #CDBBEA; --sp-star: #FFE9A8; --sp-pin: #A98BF0;
+  --h1: #F59AB5; --h2: #A98BF0; --h3: #FFAE7A; --h4: #7DBDF2; --h5: #C6A2E2;
+  --c-die: #4C2B5C; --c-core: #231A4A;
+  --c-fe: #824F78; --c-fe-l: #F59AB5; --c-ooo: #6A4A8B; --c-ooo-l: #A98BF0; --c-fp: #855566; --c-fp-l: #FFAE7A;
+  --c-lsu: #5C5A8C; --c-lsu-l: #7DBDF2; --c-sram: #735187; --c-sram-l: #C6A2E2; --c-coh: #784F78; --c-coh-l: #D49DB5;
+  --c-io: #6F5482; --c-io-l: #B9ACD4; --c-misc: #745688; --c-misc-l: #CAB1E7;
+}
+:root[data-theme="sky-day"] {
+  --paper: #E6DEFF; --paper2: #FFE0D2; --surface: #FFFDFA; --ink: #3A2A5E; --muted: #65517F;
+  --rule: #D5C3EE; --trace: #6338B8; --trace-soft: #ECE5F2; --pad: #AD3264;
+  --pad-soft: #FFEAF1; --code-bg: #F7F0FF; --code-comment: #8F5C82; --redirect: #6F58A2;
+  --accent-red: #AD3264; --accent-green: #526295; color-scheme: light;
+  --ex-bg: #FFEAF1; --ex-rule: rgba(173, 50, 100, .4);
+  --grid-a: #E6C2D1; --grid-a-line: #913063; --grid-b: #E5DCFB; --grid-b-line: #6B559D;
+  --stk-ret: #E6C2D1; --stk-ret-line: #982D5A; --stk-rbp: #E5DCFB; --stk-rbp-line: #6B559D;
+  --stk-callee: #F2E2E9; --stk-callee-line: #7A5A7F; --stk-canary: #FBEFC9; --stk-canary-line: #806753;
+  --stk-local: #ECE5F2; --stk-local-line: #65517F; --stk-spill: #FCE1E9; --stk-spill-line: #88597F;
+  --stk-arg: #FFE1CE; --stk-arg-line: #8D5959;
+  --bv-hi: rgba(255, 255, 255, .85); --bv-lo: rgba(60, 40, 60, .13);
+  --head: #F1EAFF; --bar: #FFD0DE; --bar-ink: #58235F; --edge-line: #BC8AD8; --drop: #D3BDEA;
+  --sp-line: #543C7E; --sp-steam: #65517F; --sp-star: #BC8AD8; --sp-pin: #987DD8;
+  --h1: #DD8BA3; --h2: #987DD8; --h3: #E69D6E; --h4: #71AADA; --h5: #B292CB;
+  --c-die: #FFFDFA; --c-core: #F7F0FF;
+  --c-fe: #FCE1E9; --c-fe-l: #DD8BA3; --c-ooo: #E5DCFB; --c-ooo-l: #987DD8; --c-fp: #FFE7D7; --c-fp-l: #E69D6E;
+  --c-lsu: #D8EBFB; --c-lsu-l: #71AADA; --c-sram: #EEE3F6; --c-sram-l: #B292CB; --c-coh: #F2E2E9; --c-coh-l: #BF8DA3;
+  --c-io: #EAE6F2; --c-io-l: #A79BBF; --c-misc: #DDD4E5; --c-misc-l: #7E6696;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1327,6 +1367,7 @@ window.MathJax = {
 <script src="js/friends.js?v=116a84f1"></script>
 <script src="js/worlds/engine.js?v=de10c2c1"></script>
 <script src="js/worlds/sea.js?v=1609d986"></script>
+<script src="js/worlds/sky.js?v=244244d2"></script>
 <script src="js/theme.js?v=676c7e3c"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=b925a042"></script>
