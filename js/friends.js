@@ -158,7 +158,7 @@ const FRIENDS = {
     "...S...",
     "...S..."] },
   /* Props for the click surprises. */
-  sun: { px: [
+  sun: { eye: "#1B2A63", face: "Y", shut: "D", px: [
     "........O........",
     "..O.....O.....O..",
     "...O.........O...",
@@ -166,16 +166,131 @@ const FRIENDS = {
     "....OOYYYYYOO....",
     "....OYYYYYYYO....",
     "...OYYYYYYYYYO...",
-    "...OYYYYYYYYYO...",
-    "OO.OYYYYYYYYYO.OO",
-    "...OYYYYYYYYYO...",
-    "...OYYYYYYYYYO...",
+    "...OYYEYYYEYYO...",
+    "OO.OYYFYYYFYYO.OO",
+    "...OYPYDYDYPYO...",
+    "...OYYYYDYYYYO...",
     "....OYYYYYYYO....",
     "....OOYYYYYOO....",
     "......OOOOO......",
     "...O.........O...",
     "..O.....O.....O..",
     "........O........"] },
+  rainbow: { px: [
+    ".......PPPPPPPP.......",
+    ".....PPPPPPPPPPPP.....",
+    "...PPPOOOOOOOOOOPPP...",
+    "..PPOOOYYYYYYYYOOOPP..",
+    ".PPOOYYYBBBBBBYYYOOPP.",
+    ".PPOYYBBBVVVVBBBYYOPP.",
+    "PPOOYBBVVV..VVVBBYOOPP",
+    "PPOYYBVV......VVBYYOPP",
+    "PPOYBBV........VBBYOPP",
+    "PPOYBVV........VVBYOPP"] },
+  drop: { px: ["U", "U", "V"] },
+  fish: { eye: "#1A1440", face: "B", shut: "K", px: [
+    "..KKKK..K",
+    ".KBBBBKKB",
+    "KBNBBBBBB",
+    ".KBBBBKKB",
+    "..KKKK..K"] },
+  yarn: { px: [
+    "..KKKKK..",
+    ".KPPhPPK.",
+    "KPhPPhPPK",
+    "KhPPhPPhK",
+    "KPPhPPhPK",
+    "KPhPPhPPK",
+    ".KPPhPPK.",
+    "..KKKKK.."] },
+  cookie: { px: [
+    ".KKKKK.",
+    "KOObOOK",
+    "KObOOOK",
+    "KOOOObK",
+    "KObOOOK",
+    ".KKKKK."] },
+  /* The industry stack's layers. */
+  package: { px: [
+    "...KKKKKKKKKK..",
+    "..KYYYPPYYYYKK.",
+    ".KYYYPPYYYYKOK.",
+    "KKKKKKKKKKKOOK.",
+    "KOOOPPPOOOKOOK.",
+    "KOOOPPPOOOKOOK.",
+    "KOOOPPPOOOKOOK.",
+    "KOOOOOOOOOKOK..",
+    "KOOOOOOOOOKK...",
+    "KKKKKKKKKKK...."] },
+  stepper: { px: [
+    "..KKKKKKKKK..",
+    "..KLLLLLPLK..",
+    "..KVVVVVVVK..",
+    "...KKVVVKK...",
+    "....KKKKK....",
+    "......P......",
+    "......P......",
+    ".....PPP.....",
+    ".KKKKKKKKKKK.",
+    "KCCCCPPPCCCCK",
+    ".KKKKKKKKKKK.",
+    "...KKKKKKK..."] },
+  factory: { px: [
+    "..ss...ss.....",
+    ".ss...ss......",
+    ".KKK..KKK.....",
+    ".KPK..KPK.....",
+    ".KWK..KWK.....",
+    ".KPK..KPK.KKKK",
+    "KKKKKKKKKKKLLK",
+    "KVVVVVVVVVVVVK",
+    "KVYYVYYVYYVYYK",
+    "KVYYVYYVYYVYYK",
+    "KVVVVVVVVVVVVK",
+    "KKKKKKKKKKKKKK"] },
+  waves: { px: [
+    "KKKKKKKKKKKKKKK",
+    "KLLLLLLLLLLLPLK",
+    "KKKKKKKKKKKKKKK",
+    "KDDDDDDDDDDDDDK",
+    "KDBBBDDBBBDDBBK",
+    "KDBDBDDBDBDDBDK",
+    "KBBDBBBBDBBBBDK",
+    "KDDDDDDDDDDDDDK",
+    "KDDPPPPPDDDPPPK",
+    "KPPPDDDPPPPPDDK",
+    "KDDDDDDDDDDDDDK",
+    "KKKKKKKKKKKKKKK"] },
+  brick: { px: [
+    "..KKKK..KKKK..",
+    "..KCBK..KCBK..",
+    "KKKBBKKKKBBKKK",
+    "KCCCCCCCCCCCCK",
+    "KCBBBBBBBBBBVK",
+    "KCBBBBBBBBBBVK",
+    "KCBBBBBBBBBBVK",
+    "KVVVVVVVVVVVVK",
+    "KKKKKKKKKKKKKK"] },
+  crystal: { px: [
+    ".....KK.....",
+    "....KWBK....",
+    "...KWCBBK...",
+    "...KWCBBKKK.",
+    ".KKKCCBVKPPK",
+    "KWMKCCBVKPqK",
+    "KMPKCCBVPPqK",
+    "KMPPCCBVPqqK",
+    "KMPPCCBVPqqK",
+    ".KKKKKKKKKK."] },
+  coin: { px: [
+    "..KKKK..",
+    ".KYYYYK.",
+    "KYYOOYOK",
+    "KYOYYOOK",
+    "KYOYYOOK",
+    "KYYOOYOK",
+    ".KOOOOK.",
+    "..KKKK.."] },
   arrow: { px: [
     "h.h...........VV...",
     ".h.h...........VV..",
@@ -227,54 +342,114 @@ function buildFriends() {
   const row = document.createElement("div");
   row.className = "friend-row";
   row.setAttribute("aria-hidden", "true");
-  row.innerHTML = ["moon", "cat", "heart", "computer", "mug", "chip", "heart", "ghost"].map((n, i) =>
+  row.innerHTML = ["moon", "cat", "heart", "computer", "cloud", "mug", "letter", "chip", "heart", "ghost"].map((n, i) =>
     `<div class="friend-bob b${i % 3} small" data-friend="${n}" style="animation-delay:-${(i * 1.1).toFixed(1)}s">${friendSVG(n)}</div>`).join("");
   document.body.append(box, row);
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-friend]");
     if (el) pokeFriend(el);
   });
+  /* Now and then a cloud rains by itself, unless movement is off. */
+  setInterval(() => {
+    const root = document.documentElement;
+    if (document.hidden || !root.getAttribute("data-theme").startsWith("defne") || root.classList.contains("friends-still") ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const clouds = [...document.querySelectorAll('[data-friend="cloud"]')].filter(c => c.offsetParent !== null);
+    if (clouds.length) pokeFriend(clouds[Math.floor(Math.random() * clouds.length)], 1);
+  }, 24000);
 }
 
 /* ---------- Click surprises ----------
-   A click adds a layer of props over the friend (or behind it) and a go-<name>
-   class for the friend's own move, then clears both. Each prop is
-   [sprite or "text", end x, end y, delay in s, zoom], in CSS pixels from the
-   friend's center. It flies there from the center and fades. */
+   Each friend has a few surprises, and every click plays its next one. One is:
+     move   the friend's own move: a go-<move> class ("hide" when a prop stands in for it)
+     bits   props that fly out from the friend's center and fade, each
+            [sprite or "text", end x, end y, delay in s, zoom] in CSS pixels
+     front, back   other props as HTML, drawn over or behind the friend
+     ms     how long it lasts (2200 by default)
+   Everything is cleared at the end. */
+const fxProp = (cls, sprite, style) => `<span class="${cls}"${style ? ` style="${style}"` : ""}>${friendSVG(sprite)}</span>`;
+const fxDots = (rows, dx, dy) => rows.map((r, y) => [...r].map((c, x) =>
+  c === "." ? "" : `<rect x="${x + dx}" y="${y + dy}" width="1" height="1" style="fill:${FRIEND_INK[c]}"/>`).join("")).join("");
+
+/* Rain under the cloud: each drop has a column (in sprite pixels) and a delay. */
+const fxRain = () => [-5, -3, -1, 1, 3, 5].map((x, i) => fxProp("fx-drop", "drop", `--x:${x};animation-delay:${(i * 5 % 6) * .13}s`)).join("");
+
+/* Something drawn on the computer's screen, which covers x 3-16, y 2-9 of the sprite. */
+const fxScreen = art => `<svg class="friend fx-boot" shape-rendering="crispEdges" viewBox="0 0 20 17" style="--w:20;--h:17"><rect class="fx-off" x="3" y="2" width="14" height="8"/>${art}</svg>`;
+
+/* Switches off, then boots: dark screen, one bright line, "HI!", and its face again. */
+const fxBoot = () => fxScreen(`<rect class="fx-line" x="3" y="6" width="14" height="1"/><g class="fx-hi">` +
+  fxDots(["B..B.BBB.B", "B..B..B..B", "BBBB..B..B", "B..B..B...", "B..B.BBB.B"], 5, 3) + "</g>");
+const fxHeart = () => fxScreen(`<g class="fx-beat">${fxDots(FRIENDS.heart.px, 7, 3)}</g><g class="fx-beat two">${fxDots(["P.P", "PPP", ".P."], 9, 4)}</g>`);
+const fxPong = () => fxScreen(`<g fill="#9EDCFF"><rect class="fx-pad" x="4" y="3" width="1" height="3"/><rect class="fx-pad two" x="15" y="6" width="1" height="3"/><rect class="fx-ball" x="5" y="4" width="1" height="1" fill="#FF9CCB"/></g>`);
+
+/* The envelope opens and a letter slides out. Drawn 9 pixels taller at both ends, so it stays centered. */
+const fxMail = () => `<svg class="friend fx-boot" shape-rendering="crispEdges" viewBox="0 -9 16 29" style="--w:16;--h:29">` +
+  fxDots([".......KK.......", ".....KKLLKK.....", "...KKLLLLLLKK...", ".KKLLLLLLLLLLKK.",
+    ...Array(6).fill("KLLLLLLLLLLLLLLK")], 0, -4) +
+  `<g class="fx-paper">${fxDots(["KKKKKKKKKKKK", "KWWWWWWWWWWK", "KWWPPWWPPWWK", "KWWPPPPPPWWK", "KWWWPPPPWWWK", "KWWWWPPWWWWK", "KWWWWWWWWWWK", "KWLLLLLLLLWK", "KWWWWWWWWWWK"], 2, 1)}</g>` +
+  fxDots(["K..............K", "KWK..........KWK", "KWWKK......KKWWK", "KWWWWKK..KKWWWWK", "KWWWWWWKKWWWWWWK", "KWWWWPPWWPPWWWWK",
+    "KWWWWPPPPPPWWWWK", "KWWWWWPPPPWWWWWK", "KWWWWWWPPWWWWWWK", "KWWWWWWWWWWWWWWK", "KKKKKKKKKKKKKKKK"], 0, 0) + "</svg>";
+
 const FRIEND_FX = {
-  cat: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]],
-  mug: [["puff", -14, -58, 0, 3], ["puff", 6, -74, .2, 3], ["puff", -4, -92, .4, 2], ["heart", 18, -66, .5, 2]],
-  moon: [["star", -40, -30, 0, 2], ["star", 38, -38, .2, 2], ["star", 42, 22, .4, 2], ["\"zzz", 46, -56, .3]],
-  chip: [["bolt", -44, -36, 0, 3], ["one", 44, -40, .1, 3], ["zero", -48, 26, .2, 3], ["bolt", 46, 28, .3, 3], ["zero", 4, -60, .35, 3], ["one", -6, 56, .45, 3]],
-  ghost: [["\"boo!", 0, -70, .35]],
-  star: [["star", -34, -34, 0, 2], ["star", 34, -34, 0, 2], ["star", -34, 34, 0, 2], ["star", 34, 34, 0, 2], ["star", 0, -50, .15, 1], ["star", 0, 50, .15, 1]],
-  letter: [["heart", 0, -62, .1, 4], ["heart", -36, -50, .35, 2], ["heart", 36, -52, .5, 2]],
-  heart: [], cloud: [], computer: []
+  cat: [
+    { move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]] },
+    { move: "hop", bits: [["\"meow!", 0, -70, .7]], front: () => fxProp("fx-snack", "fish") },
+    { move: "hop", front: () => fxProp("fx-roll", "yarn"), ms: 2600 }],
+  mug: [
+    { move: "tilt", bits: [["puff", -14, -58, 0, 3], ["puff", 6, -74, .2, 3], ["puff", -4, -92, .4, 2], ["heart", 18, -66, .5, 2]] },
+    { bits: [["\"yum!", 0, -72, .9]], back: () => fxProp("fx-dunk", "cookie") }],
+  moon: [
+    { move: "tilt", bits: [["star", -40, -30, 0, 2], ["star", 38, -38, .2, 2], ["star", 42, 22, .4, 2], ["\"zzz", 46, -56, .3]] },
+    { bits: [["\"make a wish!", 0, -64, .6]], front: () => fxProp("fx-shoot", "star") }],
+  chip: [
+    { move: "buzz", bits: [["bolt", -44, -36, 0, 3], ["one", 44, -40, .1, 3], ["zero", -48, 26, .2, 3], ["bolt", 46, 28, .3, 3], ["zero", 4, -60, .35, 3], ["one", -6, 56, .45, 3]] },
+    { move: "hop", bits: [["\"IPC +1", 0, -66, .1], ["star", -44, -34, .2, 2], ["star", 44, -34, .35, 2], ["star", -46, 30, .5, 2], ["star", 46, 30, .65, 2]] }],
+  ghost: [
+    { move: "vanish", bits: [["\"boo!", 0, -70, .35]] },
+    { move: "tilt", bits: [["ghost", -46, -34, 0, 2], ["ghost", 46, -34, .2, 2], ["ghost", 0, -66, .4, 2]] }],
+  star: [
+    { move: "spin", bits: [["star", -34, -34, 0, 2], ["star", 34, -34, 0, 2], ["star", -34, 34, 0, 2], ["star", 34, 34, 0, 2], ["star", 0, -50, .15, 1], ["star", 0, 50, .15, 1]] },
+    { move: "thump", bits: [["\"twinkle!", 0, -44, .1]] }],
+  letter: [
+    { move: "hide", front: fxMail, bits: [["heart", -34, -50, .8, 2], ["heart", 34, -54, 1, 2]], ms: 3000 },
+    { move: "hop", bits: [["heart", 0, -62, .1, 4], ["heart", -36, -50, .35, 2], ["heart", 36, -52, .5, 2]] }],
+  heart: [
+    { move: "thump", back: () => fxProp("fx-arrow", "arrow") },
+    { move: "hide", front: () => fxProp("fx-half", "heart") + fxProp("fx-half two", "heart"), bits: [["heart", -26, -36, 1.2, 1], ["heart", 26, -36, 1.3, 1]], ms: 2600 }],
+  cloud: [
+    { back: () => fxProp("fx-sun", "sun"), ms: 3000 },
+    { back: fxRain, ms: 2900 },
+    { back: () => fxRain() + fxProp("fx-zap", "bolt"), move: "buzz", ms: 2900 },
+    { back: () => fxProp("fx-rainbow", "rainbow"), ms: 2800 }],
+  computer: [
+    { front: fxBoot },
+    { front: fxHeart, bits: [["heart", -30, -62, .5, 2], ["heart", 30, -66, .8, 2]], ms: 2600 },
+    { front: fxPong, ms: 3200 }]
 };
-const FRIEND_FX_MS = 2200;
 
-/* The computer switches off, then boots: dark screen, one bright line, "HI!", and its face again. */
-function bootSVG() {
-  const dots = ["B..B.BBB.B", "B..B..B..B", "BBBB..B..B", "B..B..B...", "B..B.BBB.B"].map((r, y) => [...r].map((c, x) =>
-    c === "B" ? `<rect x="${x + 5}" y="${y + 3}" width="1" height="1"/>` : "").join("")).join("");
-  return `<svg class="friend fx-boot" shape-rendering="crispEdges" viewBox="0 0 20 17" style="--w:20;--h:17"><rect class="fx-off" x="3" y="2" width="14" height="8"/><rect class="fx-line" x="3" y="6" width="14" height="1"/><g class="fx-hi">${dots}</g></svg>`;
-}
-
-function pokeFriend(el) {
-  const name = el.dataset.friend;
-  if (!FRIEND_FX[name] || el.classList.contains("poked")) return;
+/* Plays surprise n, or the friend's next one. */
+function pokeFriend(el, n) {
+  const list = FRIEND_FX[el.dataset.friend];
+  if (!list || el.classList.contains("poked")) return;
+  if (n === undefined) {
+    n = Number(el.dataset.turn || 0) % list.length;
+    el.dataset.turn = n + 1;
+  }
+  const fx = list[n], ms = fx.ms || 2200;
   const layer = (cls, html) => {
     const d = document.createElement("div");
     d.className = "friend-fx " + cls;
+    d.style.setProperty("--ms", ms + "ms");
     d.innerHTML = html;
     return d;
   };
-  const front = layer("front", FRIEND_FX[name].map(([what, x, y, delay, zoom]) =>
-    `<span class="fx-bit" style="--x:${x}px;--y:${y}px;--z:${zoom || 1};animation-delay:${delay}s">${what[0] === '"' ? `<b>${what.slice(1)}</b>` : friendSVG(what)}</span>`).join("") +
-    (name === "computer" ? bootSVG() : ""));
-  const back = layer("back", name === "cloud" ? `<span class="fx-sun">${friendSVG("sun")}</span>` : name === "heart" ? `<span class="fx-arrow">${friendSVG("arrow")}</span>` : "");
+  const bits = (fx.bits || []).map(([what, x, y, delay, zoom]) =>
+    `<span class="fx-bit" style="--x:${x}px;--y:${y}px;--z:${zoom || 1};animation-delay:${delay}s">${what[0] === '"' ? `<b>${what.slice(1)}</b>` : friendSVG(what)}</span>`).join("");
+  const front = layer("front", (fx.front ? fx.front() : "") + bits), back = layer("back", fx.back ? fx.back() : "");
+  const move = "go-" + (fx.move || "still");
   el.prepend(back);
   el.append(front);
-  el.classList.add("poked", "go-" + name);
-  setTimeout(() => { back.remove(); front.remove(); el.classList.remove("poked", "go-" + name); }, FRIEND_FX_MS);
+  el.classList.add("poked", move);
+  setTimeout(() => { back.remove(); front.remove(); el.classList.remove("poked", move); }, ms);
 }

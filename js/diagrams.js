@@ -140,6 +140,12 @@ const Z4_LAYOUT = CORE_TRACE.map(([x0, y0, x1, y1, g, href, lines, tip, inf]) =>
   [(x0 - 50) * TRACE_S + 0.8, (y0 - 505) * TRACE_S + 0.8, (x1 - x0) * TRACE_S - 1.6, (y1 - y0) * TRACE_S - 1.6, g, href, lines, tip, !!inf]);
 const Z4_W = 426, Z4_H = 200;
 
+/* Light top-left and dark bottom-right edges, like an old button. Only the Defne themes show it. */
+function bevel(x, y, w, h, t) {
+  const l = x + t, r = x + w - t, a = y + t, b = y + h - t;
+  return `<g class="bev" stroke-width="${t}"><path class="hi" d="M${l},${b} V${a} H${r}"/><path class="lo" d="M${l},${b} H${r} V${a}"/></g>`;
+}
+
 function dieBlock(x, y, w, h, g, href, lines, tip, inferred) {
   const G = Z4_GROUPS[g];
   const big = h >= 38 && w >= 80;
@@ -153,7 +159,7 @@ function dieBlock(x, y, w, h, g, href, lines, tip, inferred) {
   const tex = g === "sram" ? `<rect class="tex" x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#sram)"/>` : "";
   const dash = inferred ? ` stroke-dasharray="4 2.5"` : "";
   return `<a href="#/${href}" class="dblk" aria-label="${svgEsc(label)}"><title>${svgEsc(label)}</title>
-    <rect class="b g-${g}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${G.fill}" stroke="${G.stroke}"${dash}/>${tex}${t}</a>`;
+    <rect class="b g-${g}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${G.fill}" stroke="${G.stroke}"${dash}/>${tex}${bevel(x, y, w, h, 1.6)}${t}</a>`;
 }
 
 /* Core 0 in full detail. */
@@ -162,16 +168,60 @@ function coreDetail(ox, oy) {
     Z4_LAYOUT.map(([x, y, w, h, g, href, lines, tip, inf]) => dieBlock(ox + x, oy + y, w, h, g, href, lines, tip, inf)).join("");
 }
 
-/* Cores 1-7: the same layout, unlabeled; the right column is mirrored so its L2s face the L3. */
-function coreGhost(n, ox, oy, flipX, flipY) {
-  const tf = `translate(${ox + (flipX ? Z4_W : 0)},${oy + (flipY ? Z4_H : 0)}) scale(${flipX ? -1 : 1},${flipY ? -1 : 1})`;
+/* ---------- The zoomed-out die ----------
+   A few big words instead of the block labels, which would be unreadable at
+   this size. Core 0 zooms in when clicked; the other tiles are links. */
+
+/* A pixel friend inside the diagram (the Defne themes show it). */
+function farFace(name, x, y, zoom, delay) {
+  if (typeof friendSVG !== "function") return "";
+  const f = FRIENDS[name].px;
+  return friendSVG(name).replace('<svg class="friend"', `<svg class="far-face" x="${x}" y="${y}" width="${f[0].length * zoom}" height="${f.length * zoom}"`)
+    .replace('style="', `style="--bd:-${delay}s;`);
+}
+
+/* One core: its blocks as unlabeled color, and a name plate. The right column
+   is mirrored so its L2s face the L3. */
+function coreFar(n, ox, oy, flipX) {
   const rects = Z4_LAYOUT.map(([x, y, w, h, g]) =>
-    `<rect class="g-${g}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${Z4_GROUPS[g].fill}" stroke="${Z4_GROUPS[g].stroke}" stroke-opacity=".5"/>`).join("");
-  const lx = ox + (flipX ? Z4_W - 10 : 10), ly = oy + (flipY ? 14 : Z4_H - 8);
-  return `<a href="#/r/core" class="dghost" aria-label="Core ${n}: same design as core 0"><title>Core ${n}: same design as core 0 (opens Out-of-order core)</title>
-    <rect class="core-edge" x="${ox}" y="${oy}" width="${Z4_W}" height="${Z4_H}" rx="3"/>
-    <g class="gl" transform="${tf}">${rects}</g>
-    <text class="gname" x="${lx}" y="${ly}" text-anchor="${flipX ? "end" : "start"}">Core ${n}</text></a>`;
+    `<rect class="g-${g}" x="${x}" y="${y}" width="${w}" height="${h}" fill="${Z4_GROUPS[g].fill}" stroke="${Z4_GROUPS[g].stroke}"/>`).join("");
+  const px = ox + 48, py = oy + 64, pw = 330, ph = 98;
+  const art = `<rect class="core-edge" x="${ox}" y="${oy}" width="${Z4_W}" height="${Z4_H}" rx="3"/>
+    <g class="gl" transform="translate(${ox + (flipX ? Z4_W : 0)},${oy}) scale(${flipX ? -1 : 1},1)">${rects}</g>
+    <rect class="plate" x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8"/>${bevel(px, py, pw, ph, 5)}
+    ${farFace("chip", px + 16, py + 7, 6, (n * 1.3 % 4.6).toFixed(1))}
+    <text class="cname" x="${px + pw / 2}" y="${py + 69}">Core ${n}</text>`;
+  if (n === 0) return `<g class="dghost far-zoom" role="button" tabindex="0" aria-label="Zoom into Core 0"><title>Zoom into Core 0</title>${art}</g>`;
+  const label = `Core ${n}: same design as core 0`;
+  return `<a href="#/r/core" class="dghost" aria-label="${label}"><title>${label} (opens Out-of-order core)</title>${art}</a>`;
+}
+
+/* A big-lettered block: words are [text, font size, baseline y inside the block]. */
+function farBlock(x, y, w, h, g, href, words, tip, extra) {
+  const G = Z4_GROUPS[g];
+  return `<a href="#/${href}" class="dblk" aria-label="${svgEsc(tip)}"><title>${svgEsc(tip)}</title>
+    <rect class="b g-${g}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${G.fill}" stroke="${G.stroke}"/>${bevel(x, y, w, h, 5)}${extra || ""}
+    ${words.map(([t, size, dy]) => `<text class="fw" x="${x + w / 2}" y="${y + dy}" style="--fs:${size}px">${svgEsc(t)}</text>`).join("")}</a>`;
+}
+
+/* Rows of memory cells above and below an L3 slice's name; some of them twinkle. */
+function l3Cells(x, y, n) {
+  let out = "";
+  [16, 38, 148, 170].forEach((dy, r) => {
+    for (let i = 0; i < 12; i++) {
+      const k = (i * 7 + r * 5 + n * 3) % 11;
+      out += `<rect class="cell c${k % 3}${k < 3 ? " tw" : ""}" x="${x + 21 + i * 22}" y="${y + dy}" width="16" height="16"${k < 3 ? ` style="animation-delay:-${(k * .9 + n * .4).toFixed(1)}s"` : ""}/>`;
+    }
+  });
+  return out;
+}
+
+/* The ring bus: its name runs down the block, with packets going both ways. */
+function ringFar(x, y, w, h) {
+  const packets = [0, 1, 2, 3].map(i => `<rect class="pkt ${i % 2 ? "up" : "down"}" x="${i % 2 ? x + w - 17 : x + 9}" y="${y + 10}" width="8" height="16" style="animation-delay:-${i * 1.5}s"/>`).join("");
+  const cx = x + w / 2, cy = y + h / 2;
+  return farBlock(x, y, w, h, "coh", "icx-coherent", [], "Ring bus between the L3 slices, and TSVs for stacked 3D V-Cache",
+    `${packets}<text class="fw" style="--fs:46px" transform="translate(${cx + 13},${cy}) rotate(-90)">Ring bus</text>`);
 }
 
 /* Die geometry: left cores at x 50, L3 x 482-1158, right cores at x 1164;
@@ -184,42 +234,47 @@ const L3_TOPICS = [
   ["mesi", "Shared L3 slice 6: coherence states (MOESI family)"], ["directory", "Shared L3 slice 7: the L3 tracks which cores hold each line (opens Directory-based coherence)"]
 ];
 
+/* The status line under the die (Defne themes): zoomed out, zoomed in. */
+const CHIP_MSG = ["8 cores online! Click Core 0 to zoom in", "Core 0 loaded! Click a block to open its notes"];
+
 function floorplanSVG() {
-  const D = dieBlock;
-  let cores = coreDetail(DIE_L, ROW0), l3 = "";
-  for (let n = 1; n < 8; n++) {
-    const right = n >= 4, row = n % 4;
-    cores += coreGhost(n, right ? DIE_R : DIE_L, ROW0 + row * ROW_DY, right, false);
-  }
+  let cores = "", l3 = "";
   for (let n = 0; n < 8; n++) {
-    const right = n >= 4, row = n % 4, [href, tip] = L3_TOPICS[n];
-    l3 += D(right ? 858 : 482, ROW0 + row * ROW_DY, 300, 200, "sram", href, [`L3 slice ${n}`, "4 MB"], tip);
+    const right = n >= 4, y = ROW0 + n % 4 * ROW_DY, [href, tip] = L3_TOPICS[n], lx = right ? 858 : 482;
+    cores += coreFar(n, right ? DIE_R : DIE_L, y, right);
+    l3 += farBlock(lx, y, 300, 200, "sram", href, [[`L3 slice ${n}`, 52, 101], ["4 MB", 38, 138]], tip, l3Cells(lx, y, n));
   }
   return `<figure class="fp-fig">
   <div class="chip-bar"><button type="button" class="chip-zoom" id="chipZoom" aria-pressed="true">Show all 8 cores</button>
     <span>or pinch / Ctrl + scroll over the chip</span></div>
+  <div class="win-bar" aria-hidden="true"><span>♥ zen4.exe</span><span class="win-btns"><i></i><i></i><i></i></span></div>
   <div class="fp-scroll"><svg class="fp chip zoomed" viewBox="${Z4_CORE.join(" ")}" role="group" aria-label="Zen 4 core complex die floorplan, 8 cores. Each block links to its notes.">
     <defs>
       <pattern id="sram" width="6" height="6" patternUnits="userSpaceOnUse"><path class="sram-ln" d="M6 0H0V6" fill="none" stroke="#FFFFFF" stroke-opacity=".08" stroke-width="1"/></pattern>
+      <pattern id="scan" width="6" height="6" patternUnits="userSpaceOnUse"><rect class="scan-ln" width="6" height="2"/></pattern>
       <marker id="ah-chip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-chip-p" d="M0,0 L10,5 L0,10 z" fill="#E3699A"/></marker>
     </defs>
 
-    <text class="ext-t sm" x="820" y="26">Zen 4 CCD · 8 cores · 32 MB shared L3</text>
+    <text class="fw far-t" x="820" y="29" style="--fs:34px">Zen 4 · 8 cores · 32 MB of L3</text>
     <rect class="die-bg" x="40" y="40" width="1560" height="1000" rx="3" fill="#04141A" stroke="#2A5A66"/>
-    <text class="gname" x="${DIE_L + 2}" y="60" text-anchor="start">Core 0</text>
-
     ${cores}
     ${l3}
-    ${D(788, ROW0, 64, 818, "coh", "icx-coherent", ["Ring", "TSVs"], "Ring bus between the L3 slices, and TSVs for stacked 3D V-Cache")}
-
-    ${D(DIE_L, 894, 510, 136, "io", "icx-chiplets", ["IFoP PHYs", "2 × GMI3 links to the I/O die"], "Infinity Fabric on Package: links to the I/O die (placement inferred)", true)}
-    ${D(566, 894, 334, 136, "misc", "gates-clocking", ["SMU", "power and clock management"], "System Management Unit (placement inferred)", true)}
-    ${D(906, 894, 684, 136, "misc", "perf-stats", ["Test, debug, PMU"], "Test, debug and performance monitoring (placement inferred)", true)}
-
+    ${ringFar(788, ROW0, 64, 818)}
+    ${farBlock(DIE_L, 894, 510, 136, "io", "icx-chiplets", [["I/O links", 56, 85]], "Infinity Fabric on Package: 2 × GMI3 links to the I/O die (placement inferred)")}
+    ${farBlock(566, 894, 334, 136, "misc", "gates-clocking", [["Power", 56, 85]], "System Management Unit: power and clock management (placement inferred)")}
+    ${farBlock(906, 894, 684, 136, "misc", "perf-stats", [["Test and debug", 56, 85]], "Test, debug and performance monitoring (placement inferred)")}
     <a href="#/icx-chiplets" class="ext" aria-label="I/O die"><title>The I/O die (DDR5, PCIe 5) is a separate chiplet: Chiplets and UCIe</title>
-      <path class="ext-ln" d="M305,1040 L305,1060" marker-end="url(#ah-chip)"/>
-      <text class="ext-t" x="305" y="1080">To the I/O die: DDR5, PCIe 5</text></a>
+      <path class="ext-ln" d="M305,1040 L305,1064" marker-end="url(#ah-chip)"/>
+      <text class="fw ext-t" x="305" y="1096" style="--fs:34px">To memory and PCIe</text></a>
+    <rect class="scan" x="40" y="40" width="1560" height="1000" fill="url(#scan)"/>
+
+    <g class="near">
+      <rect class="near-bg" x="41.5" y="41.5" width="440" height="28" fill="#04141A"/>
+      <text class="gname" x="${DIE_L + 2}" y="60" text-anchor="start">Core 0</text>
+      ${coreDetail(DIE_L, ROW0)}
+    </g>
   </svg></div>
+  <div class="win-status" aria-hidden="true"><span id="chipMsg">${CHIP_MSG[1]}</span></div>
   <figcaption class="fp-legend chip-legend">
     ${Object.entries(Z4_GROUPS).map(([k, g]) => `<span><i class="sw g-${k}" style="background:${g.fill};border-color:${g.stroke}"></i>${g.name}</span>`).join("")}
     <span><i class="sw" style="border-style:dashed;border-color:var(--muted)"></i>Placement inferred</span>
@@ -231,7 +286,7 @@ function floorplanSVG() {
    Pinch on a trackpad, Ctrl + scroll, a two-finger pinch on touch, or the
    button: zooms the SVG's viewBox onto Core 0 instead of zooming the page,
    so following a link always lands on an unzoomed page. */
-const Z4_FULL = [0, 0, 1640, 1090];
+const Z4_FULL = [0, 0, 1640, 1110];
 const Z4_CORE = [42, 38, 442, 294];
 function initChipZoom() {
   const svg = document.querySelector("svg.chip");
@@ -246,16 +301,24 @@ function initChipZoom() {
     btn.textContent = z ? "Show all 8 cores" : "Zoom into Core 0";
     btn.setAttribute("aria-pressed", String(z));
     svg.classList.toggle("zoomed", z);
+    const msg = document.getElementById("chipMsg");
+    if (msg) msg.textContent = CHIP_MSG[+z];
     const from = cur.slice(), to = z ? Z4_CORE : Z4_FULL, t0 = performance.now(), dur = reduce ? 0 : 380;
     cancelAnimationFrame(anim);
     const step = now => {
-      const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = 1 - Math.pow(1 - k, 3);
+      const k = dur ? Math.min(1, Math.max(0, (now - t0) / dur)) : 1, e = 1 - Math.pow(1 - k, 3);
       cur = from.map((f, i) => f + (to[i] - f) * e); setVB(cur);
       if (k < 1) anim = requestAnimationFrame(step);
     };
     anim = requestAnimationFrame(step);
   }
   btn.addEventListener("click", () => go(!zoomed));
+  const core0 = svg.querySelector(".far-zoom");
+  core0.addEventListener("click", () => go(true));
+  core0.addEventListener("keydown", e => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); go(true); btn.focus();
+  });
   // Trackpad pinch and Ctrl+scroll arrive as wheel events with ctrlKey.
   let acc = 0;
   svg.addEventListener("wheel", e => {
@@ -307,18 +370,24 @@ function stackTargetExists(href) {
   return a === "r" ? REGIONS.some(r => r.id === b) : NOTES.some(n => n.id === a);
 }
 
+/* A pixel picture per layer, in the same order. The Defne themes show them. */
+const STACK_ICONS = ["computer", "package", "stepper", "factory", "waves", "brick", "chip", "crystal"];
+
 function stackHTML() {
+  const art = n => typeof friendSVG === "function" ? friendSVG(n) : "";
+  const icon = Object.fromEntries(STACK_LAYERS.map((l, i) => [l[1], STACK_ICONS[i]]));
   const layers = STACK_LAYERS.filter(l => !l[5] || stackTargetExists(l[5]));
   const top = layers.length - 1;
   return `<section class="stack-fig" aria-labelledby="stackTitle">
     <h2 id="stackTitle">The Semiconductor Industry Stack</h2>
     <p class="stack-cap">Eight layers, from the sand to the finished product. Click a layer to open the related notes.</p>
+    <div class="stack-cat" aria-hidden="true"><div data-friend="cat">${art("cat")}</div></div>
     <ol class="stack" style="--n:${top}">${layers.map(([kind, name, desc, cos, size, href, more], i) => `
       <li class="layer ${kind}${href ? "" : " nolink"}" style="--d:${i}">
-        <span class="lvl" aria-hidden="true">${top - i + 1}</span>
+        <span class="lvl" aria-hidden="true"><span class="lyr-ico">${art(icon[name])}</span><span class="lvl-n">${top - i + 1}</span></span>
         <div class="lyr-main">${href ? `<a class="lyr-name" href="#/${href}">${name}</a>` : `<span class="lyr-name">${name}</span>`}<span class="lyr-cap">${desc}</span>
           <span class="lyr-cos">${cos}</span></div>
-        <div class="lyr-side"><span class="lyr-size" title="2024 market size">${size}</span>
+        <div class="lyr-side"><span class="lyr-size" title="2024 market size"><span class="coin" aria-hidden="true">${art("coin")}</span>${size}</span>
           <div class="lyr-more">${more.filter(m => stackTargetExists(m[0])).map(([h, t]) => `<a href="#/${h}">${t}</a>`).join("")}</div></div>
       </li>`).join("")}
     </ol>
