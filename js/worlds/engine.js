@@ -12,7 +12,8 @@
      spots               optional, its own WORLD_SPOTS
      small               three little sprites for the margins and the foot row
      cast                [sprite, name, what it does, [surprises]], where a surprise is
-                         { go: move, bits: [[sprite or "text, end x, end y, delay s, zoom]], run }
+                         { go: move, bits: [[sprite or "text, end x, end y, delay s, zoom]], run, says }
+                         (says: a line for its speech bubble, which plays first and by itself)
      hue                 five accent colors for the scenery
      sprites             its own pixel art
      paint(s), frame(s, t)   the still and the moving scenery, s is WORLD_SCENE
@@ -160,13 +161,18 @@ function castScroll() {
   if (castAt.of !== of) { castAt.of = of; castAt.set = 0; }
   const sets = castSets(T.cast);
   const cards = () => sets[castAt.set].map(c => `<div class="cast-card"><button type="button" data-${key ? "cast" : "friend"}="${c[0]}" aria-label="${c[1]}">${key ? worldSVG(c[0]) : friendSVG(c[0])}</button><div><h3>${c[1]}</h3><p>${c[2]}</p></div></div>`).join("");
+  /* Every set of every theme, unseen and stacked, so the open scroll is always as tall as the tallest one. */
+  const size = [DEFNE_CAST, ...Object.values(WORLDS)].flatMap(t => castSets(t.cast).map(set => `<div class="scroll-set">${set.map(c => {
+    const s = t === DEFNE_CAST ? FRIENDS[c[0]] : WORLD_SPRITES[c[0]], w = t === DEFNE_CAST ? s.px[0].length : worldWide(c[0]);
+    return `<div class="cast-card"><button type="button" tabindex="-1"><span class="friend" style="--w:${w};--h:${s.px.length}"></span></button><div><h3>${c[1]}</h3><p>${c[2]}</p></div></div>`;
+  }).join("")}</div>`)).join("");
   sec.className = "world-part world-cast";
   sec.setAttribute("aria-labelledby", "castTitle");
   sec.innerHTML = `<div class="scroll">
     <button type="button" class="scroll-roll"></button>
     <div class="scroll-paper">
       <div class="scroll-top"><h2 id="castTitle"><button type="button" class="scroll-title">Meet the Cast</button></h2><span class="scroll-count" aria-live="polite"></span></div>
-      <div class="scroll-fold"><div class="scroll-view"><div class="scroll-set">${cards()}</div></div></div>
+      <div class="scroll-fold"><div class="scroll-view"><div class="scroll-size" aria-hidden="true" inert>${size}</div><div class="scroll-set">${cards()}</div></div></div>
     </div>
     <button type="button" class="scroll-roll next"><i aria-hidden="true">▸</i></button></div>
     <div class="scroll-note"><p>${T.line} ${T.tip}</p>${key ? '<p class="world-tally"></p>' : ""}</div>`;
@@ -193,7 +199,7 @@ function castScroll() {
     if (sec.classList.contains("moving")) return;
     view.querySelectorAll(".mavi-yarn").forEach(y => y.gone());
     castAt.set = (castAt.set + 1) % sets.length;
-    const old = $(".scroll-set"), fresh = document.createElement("div");
+    const old = $(".scroll-view > .scroll-set"), fresh = document.createElement("div");
     fresh.className = "scroll-set";
     fresh.innerHTML = cards();
     view.append(fresh);
@@ -208,7 +214,8 @@ function castScroll() {
 }
 
 /* Fits the page that is showing to the world: the chip window's title, walker
-   and tally, the industry stack's mascot, and the cast on the CPU Core tab (Defne has that part too).
+   and tally, the industry stack's mascot, and the cast on the CPU Core tab. Defne
+   gets only the cast and its own walker, the kitten.
    Runs on every page render and theme change, and first undoes its last run. */
 function dressWorld() {
   document.querySelectorAll(".world-part").forEach(e => e.remove());
@@ -217,13 +224,12 @@ function dressWorld() {
   document.querySelectorAll(".world-plant").forEach(p => p.hidden = p.dataset.at !== worldPlace());
   const cpu = document.querySelector('.floor[data-tab="cpu"]');
   if (cpu) cpu.parentElement.after(castScroll());
-  if (!T) return;
-  const swap = (el, html) => { if (el) { el.dataset.plain = el.innerHTML; el.innerHTML = html; } };
   const bar = document.querySelector(".win-bar"), status = document.querySelector(".win-status");
-  if (bar) {
-    swap(bar.firstElementChild, worldSVG(T.win) + T.file);
-    bar.insertAdjacentHTML("beforeend", `<div class="world-part world-track"><div class="world-walker${T.flip ? " flip" : ""}" data-cast="${T.walker}">${worldSVG(T.walker)}</div></div>`);
-  }
+  const walk = (cls, attr, svg) => bar && bar.insertAdjacentHTML("beforeend", `<div class="world-part world-track"><div class="world-walker ${cls}" ${attr}>${svg}</div></div>`);
+  if (!T) { walk("prance", 'data-friend="kitten"', kittenSVG()); return; }
+  const swap = (el, html) => { if (el) { el.dataset.plain = el.innerHTML; el.innerHTML = html; } };
+  if (bar) swap(bar.firstElementChild, worldSVG(T.win) + T.file);
+  walk(T.flip ? "flip" : "", `data-cast="${T.walker}"`, worldSVG(T.walker));
   if (status) status.insertAdjacentHTML("beforeend", '<span class="world-part world-tally"></span>');
   swap(document.querySelector(".stack-cat"), `<div data-cast="${T.icon}">${worldSVG(T.icon)}</div>`);
   showTally();
@@ -295,10 +301,12 @@ function pokeCast(el) {
   const turn = Number(el.dataset.turn || 0);
   el.dataset.turn = turn + 1;
   const fx = c ? c[3][turn % c[3].length] : { go: "spin", bits: bitRing([name], 6, 44, 2) };
-  el.classList.add("poked", "go-" + fx.go);
-  if (fx.bits) worldBits(fx.bits, el);
-  if (fx.run) fx.run(el);
-  setTimeout(() => el.classList.remove("poked", "go-" + fx.go), 2250);
+  sayThen(el, fx.says, () => {
+    el.classList.add("poked", "go-" + fx.go);
+    if (fx.bits) worldBits(fx.bits, el);
+    if (fx.run) fx.run(el);
+    setTimeout(() => el.classList.remove("poked", "go-" + fx.go), 2250);
+  });
   if (!c) return;
   const met = tallyOf(key).met, before = met.size;
   met.add(name);

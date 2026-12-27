@@ -33,6 +33,27 @@ const FRIENDS = {
     ".KgwwwwwwgKKtTTt",
     ".KgwKwwKwgggggK.",
     "..KKKKKKKKKKKK.."] },
+  /* Mavi as a kitten, from the side. He prances along the chip window's bar, and
+     legs holds the bottom rows of his second step. */
+  kitten: { eye: "#1A1440", face: "g", shut: "N", px: [
+    ".K......K......t.",
+    "KgK....KgK....tut",
+    "KPgKKKKgPK....tTt",
+    "KggdggdggK....tTt",
+    "KgggwwgggK...tTt.",
+    "KHEgwwgHEKKKKtTt.",
+    "KEEgwwgEEggggKt..",
+    "KFFwPPwFFgdgdgK..",
+    "KPwwddwwPggggggK.",
+    ".KwwwwwwKwwgggwK.",
+    "..KcYYcKwwwwwwwK.",
+    ".KwwKwwKKKKwwKwwK",
+    "KwwKKwK...KwKKwwK",
+    "KKK.KKK...KKK.KKK"],
+    legs: [
+    "..KwwwwKKKwwwwK..",
+    "...KwwwK.KwwwK...",
+    "...KKKKK.KKKKK..."] },
   /* The Defne icon in the theme menu. */
   blueberry: { px: [
     "...KKKKKK...",
@@ -320,6 +341,13 @@ function friendSVG(name) {
   return `<svg class="friend" aria-hidden="true" focusable="false" shape-rendering="crispEdges" viewBox="0 0 ${w} ${h}" style="--w:${w};--h:${h}">${still}${tail ? `<g class="friend-tail">${tail}</g>` : ""}${eyes ? `<g class="friend-eyes">${eyes}</g>` : ""}</svg>`;
 }
 
+/* The kitten with both steps, which CSS swaps while he prances. */
+function kittenSVG() {
+  const { px, legs } = FRIENDS.kitten, top = px.length - legs.length;
+  const stand = fxDots(px.slice(top), 0, top), step = fxDots(legs, 0, top);
+  return friendSVG("kitten").replace(stand, `<g class="step-a">${stand}</g><g class="step-b">${step}</g>`);
+}
+
 /* [sprite, side, top in % of the window, position across the margin in %, wide screens only] */
 const FRIEND_SPOTS = [
   ["computer", "l", 14, 50], ["heart", "l", 33, 30], ["mug", "l", 45, 55], ["star", "l", 62, 70],
@@ -336,6 +364,7 @@ const DEFNE_CAST = {
   tip: "Click anyone for a surprise, then click again for the next one.",
   cast: [
     ["cat", "Mavi", "Blue in Turkish, grey in person. Very serious about yarn."],
+    ["kitten", "Baby Mavi", "Prances on the chip all day. Thinks it is his."],
     ["computer", "Boot", "Knows one name by heart and types it for free."],
     ["chip", "Ipsy", "Retires early, and often."],
     ["mug", "Cocoa", "Never a cold start."],
@@ -391,6 +420,7 @@ function buildFriends() {
             [sprite or "text", end x, end y, delay in s, zoom] in CSS pixels
      front, back   other props as HTML, drawn over or behind the friend
      fit    [half width, reach above the center]: keeps the front props on screen
+     says   a line for its speech bubble, which plays first and by itself
      run    called with the friend and its front layer once they are on the page
      ms     how long it lasts (2200 by default)
    Everything is cleared at the end. */
@@ -420,17 +450,18 @@ const fxMail = () => `<svg class="friend fx-boot" shape-rendering="crispEdges" v
 
 /* ---------- Mavi ----------
    The cat's name is Mavi ("blue" in Turkish), and some surprises spell it.
-   He says hi to Defne on every click. */
+   He says hi to Defne on every click (says in FRIEND_FX.cat). */
 const MAVI_BLUE = "#2450B8", maviMoves = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* He pushes the yarn ball off his paw. It swoops down and rolls away under him,
-   and the yarn it leaves behind spells "Mavi" in cursive. It stays there until
+   and the yarn it leaves behind spells "Mavi" in cursive. The ball shrinks as it
+   unwinds, until only a loose end of yarn is left. It stays there until
    the yarn is pressed or the page changes. The path is cubic curves on a 64 by
    26 pixel grid, each starting where the last ended. */
 const MAVI_PATH = [[2, 20, 4, 12, 5, 6, 7, 3], [7, 3, 8, 8, 8, 14, 9, 19], [9, 19, 11, 12, 13, 6, 15, 3], [15, 3, 16, 8, 16, 14, 17, 18], [17, 18, 17.5, 21, 20, 21, 22, 18],
   [22, 18, 24, 14, 28, 9.5, 32, 11], [32, 11, 28, 8.5, 24, 12, 24.5, 16], [24.5, 16, 25, 21.5, 30.5, 21, 32.5, 14], [32.5, 14, 32.7, 13, 33, 11, 33, 10], [33, 10, 32.5, 14, 32, 20, 34.5, 20],
   [34.5, 20, 36.5, 20, 37.5, 15, 38, 10.5], [38, 10.5, 38.5, 14, 39.5, 18, 41, 20], [41, 20, 43, 18, 45, 14, 45, 10], [45, 10, 45.5, 12.5, 48, 12.5, 50, 10.5],
-  [50, 10.5, 49.5, 14, 49, 20, 51.5, 20], [51.5, 20, 53.5, 20, 55, 18, 56, 16]];
+  [50, 10.5, 49.5, 14, 49, 20, 51.5, 20], [51.5, 20, 54, 20, 55, 18, 57, 18.5], [57, 18.5, 59, 19, 60, 22, 63, 21]];
 const maviPage = () => (location.hash || "#/").split("/").slice(0, /^#\/[tr]\//.test(location.hash) ? 3 : 2).join("/");
 function maviYarn(el) {
   const out = el.querySelector(".mavi-yarn");
@@ -464,18 +495,19 @@ function maviYarn(el) {
   const show = p => {
     at = p;
     const [x, y] = pts[Math.round(p * (pts.length - 1))];
-    ball.setAttribute("transform", `translate(${x} ${y}) rotate(${Math.round(p * 64) * 22.5}) scale(${1.4 - .5 * p})`);
+    ball.setAttribute("visibility", p < 1 ? "visible" : "hidden");
+    ball.setAttribute("transform", `translate(${x} ${y}) rotate(${Math.round(p * 64) * 22.5}) scale(${(1.6 * Math.sqrt(1 - p)).toFixed(3)})`);   /* its area is the yarn still wound up */
     inks.forEach(k => k.setAttribute("visibility", p > 0 && k.dataset.t <= p ? "visible" : "hidden"));
   };
   yarn.gone = () => { run++; yarn.remove(); if (host) host.classList.remove("yarn-room"); };
   /* Rolls out, or back to his paw. */
   yarn.roll = away => {
-    const me = ++run, from = at, to = away ? 1 : 0, ms = away ? 2800 : 1500, start = performance.now() + (away ? 420 : 0);
+    const me = ++run, from = at, to = away ? 1 : 0, ms = away ? 3400 : 1500, start = performance.now() + (away ? 420 : 0);
     if (!maviMoves()) { if (away) show(1); else yarn.gone(); return; }
     const step = now => {
       if (me !== run) return;
       const u = Math.max(0, Math.min(1, (now - start) / ms));
-      show(from + (to - from) * (1 - (1 - u) ** 1.5));
+      show(from + (to - from) * (1 - (1 - u) ** 1.25));
       if (u < 1) requestAnimationFrame(step); else if (!away) setTimeout(() => { if (me === run) yarn.gone(); }, 250);
     };
     show(at);
@@ -501,13 +533,14 @@ function maviAway(el) {
   setTimeout(() => document.documentElement.classList.remove("mavi-away"), 4400);
 }
 
-const hiDefne = el => friendSays(el, "Hi Defne", "(=^ω^=)♡");
-
 const FRIEND_FX = {
   cat: [
-    { move: "bat", run: el => { maviYarn(el); hiDefne(el); }, ms: 1000 },
-    { move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]], run: hiDefne },
-    { move: "hop", bits: [["\"meow!", -70, -14, .7]], front: () => fxProp("fx-snack", "fish"), run: hiDefne }],
+    { says: "Hi Defne", move: "bat", run: maviYarn, ms: 1000 },
+    { says: "Hi Defne", move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]] },
+    { says: "Hi Defne", move: "hop", bits: [["\"meow!", -70, -14, .7]], front: () => fxProp("fx-snack", "fish") }],
+  kitten: [
+    { move: "hop", bits: [["\"mew!", 0, -58, .1], ["heart", -40, -36, .2, 2], ["heart", 40, -40, .35, 2]] },
+    { move: "spin", bits: [["yarn", -46, -30, 0, 2], ["star", 0, -58, .15, 2], ["yarn", 46, -30, .3, 2]] }],
   mug: [
     { move: "tilt", bits: [["puff", -14, -58, 0, 3], ["puff", 6, -74, .2, 3], ["puff", -4, -92, .4, 2], ["heart", 18, -66, .5, 2]] },
     { bits: [["\"yum!", 0, -72, .9]], back: () => fxProp("fx-dunk", "cookie") }],
@@ -549,7 +582,10 @@ function pokeFriend(el, n) {
     n = Number(el.dataset.turn || 0) % list.length;
     el.dataset.turn = n + 1;
   }
-  const fx = list[n], ms = fx.ms || 2200;
+  sayThen(el, list[n].says, () => playFriend(el, list[n]));
+}
+function playFriend(el, fx) {
+  const ms = fx.ms || 2200;
   const layer = (cls, html) => {
     const d = document.createElement("div");
     d.className = "friend-fx " + cls;

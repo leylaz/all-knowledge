@@ -1,5 +1,5 @@
 /* Cloud Nine Post: the post office above the weather. See js/worlds/engine.js for the fields.
-   Its ballet friends (shoes, pup) are a cameo for Mili: every click on one spells the name. */
+   Its ballet shoes are a cameo for Mili: every click on them spells the name. */
 
 /* A satin ribbon unravels from the friend: a thin strand swoops up from the
    ankles, widens, and carries "Mili" across, then it all winds back in. The
@@ -46,9 +46,6 @@ function miliLetters(el, extra) {
   nameFit(d, el, 96, 140);
 }
 
-/* Mochi says hi on every click. */
-const hiSrish = el => friendSays(el, "Hi Srish", "(•ᴗ•)♡");
-
 /* A falling petal, turning. */
 const SAKURA = [[".hh", "hpp", "pp."], ["hhp.", ".ppp"], ["hh.", "pph", ".pp"], [".h", "hp", "pp", "p."]];
 
@@ -62,11 +59,11 @@ WORLDS.sky = {
     ["sheep", "Cumulus", "Half sheep, half forecast.", [{ go: "hop", bits: bitRing(["puff"], 6, 58, 3) }, { go: "tilt", bits: [bitSay("baa"), ...bitUp(["star"], 3)] }]],
     ["whale", "Big Air", "Carries the heavy parcels.", [{ go: "loop", bits: [bitSay("wooo")] }, { go: "tilt", bits: bitUp(["bubble", "letter"], 6, 3) }]],
     ["balloon", "Penny", "Afraid of heights. Doing great.", [{ go: "puff", bits: [bitSay("don't look down")] }, { go: "hop", bits: bitUp(["heart"], 4) }]],
-    ["bunny", "Mochi", "Moon rabbit on the day shift.", [{ go: "hop", bits: bitRing(["star"], 6, 60), run: hiSrish }, { go: "spin", bits: bitRing(["heart"], 5, 60), run: hiSrish }]],
+    ["bunny", "Mochi", "Moon rabbit on the day shift.", [{ says: "Hi Srish", go: "hop", bits: bitRing(["star"], 6, 60) }, { says: "Hi Srish", go: "spin", bits: bitRing(["heart"], 5, 60) }]],
     ["starkid", "Twink", "Grants small wishes only.", [{ go: "spin", bits: bitRing(["star"], 8, 66) }, { go: "hop", bits: [bitSay("IPC +1")] }]],
     ["grumble", "Grumble", "Is not in the mood.", [{ go: "buzz", bits: [bitSay("hmph"), ["bolt", -26, 60, .1, 4], ["bolt", 26, 60, .3, 4]] }, { go: "squish", bits: [bitSay("ok fine"), ["heart", 46, -40, .5, 2]] }]],
     ["pointe", "Demi and Pointe", "Pink satin, never apart. Somebody signed the ribbon.", [{ go: "tilt", run: miliRibbon }, { go: "hop", run: el => miliLetters(el, "blossom") }]],
-    ["pup", "Truffle", "Principal dancer. Will plié for biscuits.", [{ go: "twirl", run: el => miliLetters(el, "star") }, { go: "hop", run: miliRibbon }]]
+    ["cow", "Buttercup", "Jumped over the moon once. Stuck the landing.", [{ go: "over", bits: [["moon", 0, 0, .25, 5], ["star", -62, -20, .4, 2], ["star", 62, -16, .55, 2]] }, { go: "hop", bits: [bitSay("moo"), ["milk", -58, -24, .2, 3], ["heart", 56, -30, .4, 2]] }]]
   ],
   /* Scattered like clouds, on purpose: no two on one line. */
   spots: [[0, "l", 11, 28], ["s1", "l", 20, 80], [1, "l", 29, 72], [6, "l", 47, 24], ["s0", "l", 57, 78], [5, "l", 67, 66], ["s2", "l", 78, 18], ["s1", "l", 90, 55],
@@ -136,27 +133,46 @@ Object.assign(WORLD_SPRITES, {
     ".KWMMPK.",
     ".KPPPPK.",
     "..KKKK.."] },
-  pup: { face: "A", px: [
-    "....KKKKKKK......",
-    "..KKAAASAAAKK....",
-    ".KAAAAASAAAAAK...",
-    "KbbAAAASAAAAbbK..",
-    "KbbAEAASAAEAbbK..",
-    "KbbAFASSSAFAbbK..",
-    "KbbPPSNNNSPPbbK..",
-    "KbbKASSNSSAKbbK..",
-    ".KK.KASPSAK.KK.KK",
-    "....KKKPKKK...KAK",
-    "....KKKKKKK...KAK",
-    "....KASSSAKKKKAK.",
-    "...KKASSSAKAAAK..",
-    ".KMMPPPPPPPMMKK..",
-    "KMPPMPPMPPMPPMK..",
-    ".KKMMKMMMKMMKK...",
-    "...KKAKKKAKK.....",
-    "....KAK.KAK......",
-    "....KhK.KhK......",
-    ".....K...K......."] },
+  /* A calf with cloud wings and a bell. */
+  cow: { face: "W", px: [
+    "....KK......KK....",
+    "...KSSK....KSSK...",
+    "...KSSKKKKKKSSK...",
+    ".KKKKWWWWWWbbKKKK.",
+    "KWWWKWWWWWbbbKbbbK",
+    "KWPPWWWWWWbbbbPPbK",
+    ".KKKWWEWWWWEWWKKK.",
+    "...KWWFWWWWFWWK...",
+    "...KPMMMMMMMMPK...",
+    "...KMMhMMMMhMMK...",
+    "....KMMMhhMMMK....",
+    ".BB.KKKKKKKKKK.BB.",
+    "BWWBKRRRGGRRRKBWWB",
+    "BWWKWWWWGGWWWWKWWB",
+    ".BBKWbbWWWWWWWKBB.",
+    "...KWbbWMMWWWWK...",
+    "...KWWWKKKKWWWK...",
+    "...KxxxK..KxxxK...",
+    "...KKKKK..KKKKK..."] },
+  moon: { px: [
+    "...GGG..",
+    ".GGYY...",
+    ".GYY....",
+    "GGYY....",
+    "GGYY....",
+    "GGYYY..G",
+    ".GGYYYGG",
+    "..GGGGG."] },
+  milk: { px: [
+    ".KKKK.",
+    ".KRRK.",
+    ".KCCK.",
+    "KCWWWK",
+    "KWWWWK",
+    "KWPPWK",
+    "KWPPWK",
+    "KWWWWK",
+    "KKKKKK"] },
   blossom: { px: [
     ".MM.MM.",
     "MPPMPPM",
