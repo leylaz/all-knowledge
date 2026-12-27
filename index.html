@@ -1034,6 +1034,11 @@ header.top { position: relative; z-index: 30; }
 @keyframes fx-off { 0% { opacity: 1; } 96% { opacity: 0; } }
 @keyframes fx-line { 0% { opacity: 1; } 6% { opacity: 0; } 24% { opacity: 1; } 32% { opacity: 0; } }
 @keyframes fx-hi { 0% { opacity: 0; } 32% { opacity: 1; } 40% { opacity: 0; } 46% { opacity: 1; } 86% { opacity: 0; } }
+/* A speech bubble (friendSays in js/names.js). --back is how far it slid left, off the window's edge. */
+.friend-says { position: absolute; z-index: 6; left: calc(50% + 10px - var(--back, 0px)); bottom: calc(100% + 12px); padding: 5px 11px; font: 400 1.5rem/1.1 var(--pixel); color: var(--pad); white-space: nowrap; background: var(--surface); border: 2px solid var(--edge-line); pointer-events: none; animation: friend-says 2.8s steps(28) both; }
+.friend-says span { font: 700 1.05rem/1 "Segoe UI", system-ui, sans-serif; }
+.friend-says::after { content: ""; position: absolute; left: calc(8px + var(--back, 0px)); top: calc(100% - 4px); width: 8px; height: 8px; background: inherit; border: solid var(--edge-line); border-width: 0 2px 2px 0; transform: skewY(45deg); transform-origin: 0 0; }
+@keyframes friend-says { 0% { opacity: 0; transform: translateY(8px); } 8%, 90% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 /* Mavi, the cat (js/friends.js): his yarn and his computer */
 .mavi-yarn { position: absolute; z-index: 4; pointer-events: none; }
 .mavi-press { fill: none; pointer-events: all; cursor: pointer; } .mavi-ink, .mavi-ball { pointer-events: auto; cursor: pointer; }
@@ -1061,7 +1066,7 @@ header.top { position: relative; z-index: 30; }
 @keyframes fx-buzz { 0% { transform: translate(-2px, 1px); } 50% { transform: translate(2px, -1px); } }
 @keyframes fx-tilt { 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
 @keyframes fx-vanish { 15%, 30% { opacity: 0; transform: scale(.8); } 45%, 70% { opacity: 1; transform: scale(1.35); } }
-@media (prefers-reduced-motion: reduce) { .friend-bob, .friend-eyes, .friend-tail, .poked > .friend, .friend-fx *, .chip :is(.cell, .pkt), .win-status::after, .lyr-ico { animation: none !important; } .fx-bit { opacity: 1; } .fx-line { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .friend-bob, .friend-eyes, .friend-tail, .poked > .friend, .friend-fx *, .friend-says, .chip :is(.cell, .pkt), .win-status::after, .lyr-ico { animation: none !important; } .fx-bit { opacity: 1; } .fx-line { opacity: 0; } }
 /* The pixel worlds (js/worlds/): the Defne window look over a scene of their
    own. The scene is a fixed canvas behind the page, so the body is see-through
    and a page's text sits in a window. */
@@ -1437,11 +1442,11 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/names.js?v=f62d57de"></script>
-<script src="js/friends.js?v=9798fce4"></script>
+<script src="js/names.js?v=1dd6971d"></script>
+<script src="js/friends.js?v=59bccb0e"></script>
 <script src="js/worlds/engine.js?v=e9f0468f"></script>
 <script src="js/worlds/sea.js?v=1609d986"></script>
-<script src="js/worlds/sky.js?v=d7721f81"></script>
+<script src="js/worlds/sky.js?v=39821c2a"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=737c3968"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>

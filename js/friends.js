@@ -419,7 +419,8 @@ const fxMail = () => `<svg class="friend fx-boot" shape-rendering="crispEdges" v
     "KWWWWPPPPPPWWWWK", "KWWWWWPPPPWWWWWK", "KWWWWWWPPWWWWWWK", "KWWWWWWWWWWWWWWK", "KKKKKKKKKKKKKKKK"], 0, 0) + "</svg>";
 
 /* ---------- Mavi ----------
-   The cat's name is Mavi ("blue" in Turkish), and some surprises spell it. */
+   The cat's name is Mavi ("blue" in Turkish), and some surprises spell it.
+   He says hi to Defne on every click. */
 const MAVI_BLUE = "#2450B8", maviMoves = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* He pushes the yarn ball off his paw. It swoops down and rolls away under him,
@@ -500,11 +501,13 @@ function maviAway(el) {
   setTimeout(() => document.documentElement.classList.remove("mavi-away"), 4400);
 }
 
+const hiDefne = el => friendSays(el, "Hi Defne", "(=^ω^=)♡");
+
 const FRIEND_FX = {
   cat: [
-    { move: "bat", run: maviYarn, ms: 1000 },
-    { move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]] },
-    { move: "hop", bits: [["\"meow!", 0, -70, .7]], front: () => fxProp("fx-snack", "fish") }],
+    { move: "bat", run: el => { maviYarn(el); hiDefne(el); }, ms: 1000 },
+    { move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]], run: hiDefne },
+    { move: "hop", bits: [["\"meow!", -70, -14, .7]], front: () => fxProp("fx-snack", "fish"), run: hiDefne }],
   mug: [
     { move: "tilt", bits: [["puff", -14, -58, 0, 3], ["puff", 6, -74, .2, 3], ["puff", -4, -92, .4, 2], ["heart", 18, -66, .5, 2]] },
     { bits: [["\"yum!", 0, -72, .9]], back: () => fxProp("fx-dunk", "cookie") }],

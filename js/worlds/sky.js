@@ -1,5 +1,5 @@
 /* Cloud Nine Post: the post office above the weather. See js/worlds/engine.js for the fields.
-   Its ballet friends (shoes, swan) are a cameo for Mili: every click on one spells the name. */
+   Its ballet friends (shoes, pup) are a cameo for Mili: every click on one spells the name. */
 
 /* A satin ribbon unravels from the friend: a thin strand swoops up from the
    ankles, widens, and carries "Mili" across, then it all winds back in. The
@@ -46,6 +46,9 @@ function miliLetters(el, extra) {
   nameFit(d, el, 96, 140);
 }
 
+/* Mochi says hi on every click. */
+const hiSrish = el => friendSays(el, "Hi Srish", "(•ᴗ•)♡");
+
 /* A falling petal, turning. */
 const SAKURA = [[".hh", "hpp", "pp."], ["hhp.", ".ppp"], ["hh.", "pph", ".pp"], [".h", "hp", "pp", "p."]];
 
@@ -59,15 +62,15 @@ WORLDS.sky = {
     ["sheep", "Cumulus", "Half sheep, half forecast.", [{ go: "hop", bits: bitRing(["puff"], 6, 58, 3) }, { go: "tilt", bits: [bitSay("baa"), ...bitUp(["star"], 3)] }]],
     ["whale", "Big Air", "Carries the heavy parcels.", [{ go: "loop", bits: [bitSay("wooo")] }, { go: "tilt", bits: bitUp(["bubble", "letter"], 6, 3) }]],
     ["balloon", "Penny", "Afraid of heights. Doing great.", [{ go: "puff", bits: [bitSay("don't look down")] }, { go: "hop", bits: bitUp(["heart"], 4) }]],
-    ["bunny", "Mochi", "Moon rabbit on the day shift.", [{ go: "hop", bits: bitRing(["star"], 6, 60) }, { go: "spin", bits: [bitSay("boing")] }]],
+    ["bunny", "Mochi", "Moon rabbit on the day shift.", [{ go: "hop", bits: bitRing(["star"], 6, 60), run: hiSrish }, { go: "spin", bits: bitRing(["heart"], 5, 60), run: hiSrish }]],
     ["starkid", "Twink", "Grants small wishes only.", [{ go: "spin", bits: bitRing(["star"], 8, 66) }, { go: "hop", bits: [bitSay("IPC +1")] }]],
     ["grumble", "Grumble", "Is not in the mood.", [{ go: "buzz", bits: [bitSay("hmph"), ["bolt", -26, 60, .1, 4], ["bolt", 26, 60, .3, 4]] }, { go: "squish", bits: [bitSay("ok fine"), ["heart", 46, -40, .5, 2]] }]],
     ["pointe", "Demi and Pointe", "Pink satin, never apart. Somebody signed the ribbon.", [{ go: "tilt", run: miliRibbon }, { go: "hop", run: el => miliLetters(el, "blossom") }]],
-    ["swan", "Odette", "Principal dancer. Lands softer than snow.", [{ go: "twirl", run: el => miliLetters(el, "star") }, { go: "hop", run: miliRibbon }]]
+    ["pup", "Truffle", "Principal dancer. Will plié for biscuits.", [{ go: "twirl", run: el => miliLetters(el, "star") }, { go: "hop", run: miliRibbon }]]
   ],
   /* Scattered like clouds, on purpose: no two on one line. */
   spots: [[0, "l", 11, 28], ["s1", "l", 20, 80], [1, "l", 29, 72], [6, "l", 47, 24], ["s0", "l", 57, 78], [5, "l", 67, 66], ["s2", "l", 78, 18], ["s1", "l", 90, 55],
-    [2, "r", 17, 76], ["s0", "r", 26, 18], [3, "r", 36, 30], ["s2", "r", 46, 84], [7, "r", 57, 70], ["s1", "r", 66, 16], [4, "r", 76, 30], ["s0", "r", 88, 78]],
+    [2, "r", 17, 76], [3, "r", 36, 30], ["s2", "r", 46, 84], [7, "r", 57, 70], ["s1", "r", 66, 16], [4, "r", 76, 30], ["s0", "r", 88, 78]],
   hue: ["#F59AB5", "#A98BF0", "#FFAE7A", "#7DBDF2", "#C6A2E2"],
   paint({ W, H, M, bx, pal, day, mix, rnd, R, disc, side, lift }) {
     /* The moon (a low sun by day), then three banks of cloud, low behind the text. */
@@ -133,27 +136,27 @@ Object.assign(WORLD_SPRITES, {
     ".KWMMPK.",
     ".KPPPPK.",
     "..KKKK.."] },
-  swan: { face: "W", px: [
-    "....G.G.G...........",
-    "...KGGGGGK..........",
-    "..KWWWWWWWK.........",
-    ".KWWEWWWWWK.........",
-    "KOOWFWWWWWK.........",
-    "KOOKWPPWWWK.........",
-    ".KKKKWWWWK..........",
-    "....KWWWK...........",
-    "....KWWWK.....KK....",
-    "....KWWWWKKKKKWWK...",
-    "...KWWWWWWssWWWWWK..",
-    "...KWWWWWWWssWWWK...",
-    "..KPPhPPhPPhPPhPPK..",
-    ".KPMPPMPPMPPMPPMPPK.",
-    "KMMWMMMWMMMWMMMWMMMK",
-    ".KKKKKKKKKKKKKKKKKK.",
-    "........KOK.KOK.....",
-    "........KOK..KOK....",
-    "........KPK..KPK....",
-    ".........K....K....."] },
+  pup: { face: "A", px: [
+    "....KKKKKKK......",
+    "..KKAAASAAAKK....",
+    ".KAAAAASAAAAAK...",
+    "KbbAAAASAAAAbbK..",
+    "KbbAEAASAAEAbbK..",
+    "KbbAFASSSAFAbbK..",
+    "KbbPPSNNNSPPbbK..",
+    "KbbKASSNSSAKbbK..",
+    ".KK.KASPSAK.KK.KK",
+    "....KKKPKKK...KAK",
+    "....KKKKKKK...KAK",
+    "....KASSSAKKKKAK.",
+    "...KKASSSAKAAAK..",
+    ".KMMPPPPPPPMMKK..",
+    "KMPPMPPMPPMPPMK..",
+    ".KKMMKMMMKMMKK...",
+    "...KKAKKKAKK.....",
+    "....KAK.KAK......",
+    "....KhK.KhK......",
+    ".....K...K......."] },
   blossom: { px: [
     ".MM.MM.",
     "MPPMPPM",

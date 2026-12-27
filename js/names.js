@@ -22,6 +22,19 @@ const nameDots = (rows, dx, dy, ink) => rows.map((r, y) => [...r].map((c, x) => 
 /* A sprite-sized SVG for a drawing of w by h pixels. */
 const nameSVG = (cls, w, h, art) => `<svg class="friend ${cls}" shape-rendering="crispEdges" viewBox="0 0 ${w} ${h}" style="--w:${w};--h:${h}">${art}</svg>`;
 
+/* A speech bubble above and to the right of a friend. It slides left near the
+   window's edge, and its tail stays over the friend. */
+function friendSays(el, text, face) {
+  el.querySelectorAll(".friend-says").forEach(b => b.remove());
+  const b = document.createElement("div"), r = el.getBoundingClientRect();
+  b.className = "friend-says";
+  b.innerHTML = `${text} <span>${face}</span>`;
+  el.append(b);
+  const over = Math.max(0, r.left + r.width / 2 + 10 + b.offsetWidth + 8 - document.documentElement.clientWidth);
+  b.style.setProperty("--back", over + "px");
+  setTimeout(() => b.remove(), 2800);
+}
+
 /* Keeps a surprise inside the window and below the header: half is its half
    width, up how far it reaches above the friend's center, in CSS pixels. */
 function nameFit(d, el, half, up) {
