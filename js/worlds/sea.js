@@ -14,6 +14,8 @@ WORLDS.sea = {
   tip: "Try clicking any empty water. Then find the anglerfish.",
   count: n => `bubbles blown: ${n}`,
   small: ["bubble", "shell", "pearl"],
+  /* The usual places, with Luna in the lower right. */
+  spots: [...WORLD_SPOTS.slice(0, 11), [7, "r", 79, 42]],
   cast: [
     ["octopus", "Octavia", "Player 1 through Player 8.", [{ go: "tilt", bits: [bitSay("8-wide!"), ...bitRing(["heart"], 8, 62)] }, { go: "vanish", bits: bitRing(["ink"], 7, 34, 5) }]],
     ["jelly", "Wobble", "Goes wherever the current goes.", [{ go: "squish", bits: bitUp(["bubble", "pearl"], 5) }, { go: "loop", bits: [bitSay("wheee")] }]],
@@ -21,7 +23,8 @@ WORLDS.sea = {
     ["crab", "Floppy", "Hermit crab. Lives in 1.44 MB. Also patrols the window.", [{ go: "hide", bits: [bitSay("saving...", .3)] }, { go: "hop", bits: [bitSay("disk full"), ...bitUp(["shell"], 3)] }]],
     ["axolotl", "Lottie", "Always this happy.", [{ go: "hop", bits: bitUp(["heart"], 5) }, { go: "tilt", bits: [bitSay("blub"), ["fish", 50, -30, .3, 3]] }]],
     ["angler", "Watts", "Keeper of the only lamp. Click, then move your mouse.", [{ go: "buzz", bits: [bitSay("lights out")], run: seaLights }]],
-    ["chest", "Cache", "Always a hit.", [{ go: "squish", bits: [bitSay("cache hit!"), ...bitUp(["coin", "pearl", "coin"], 7, 3)] }]]
+    ["chest", "Cache", "Always a hit.", [{ go: "squish", bits: [bitSay("cache hit!"), ...bitUp(["coin", "pearl", "coin"], 7, 3)] }]],
+    ["moonjelly", "Luna", "Moon jelly. Wobble's best friend, and the reef's night light.", [{ go: "glow", bits: [["\"glow!", 0, -104, .1], ...bitRing(["pearl"], 8, 70)] }, { go: "hop", bits: bitUp(["jellybaby"], 5, 3) }]]
   ],
   hue: ["#3FD0C0", "#5E9BFF", "#FF9A7B", "#F2C94C", "#5AA8B8"],
   paint({ W, H, M, bx, pal, hue, day, BAYER, mix, rnd, R, lift, ground }) {
@@ -73,6 +76,14 @@ WORLDS.sea = {
       const x = ((t * 7 + k * 6) % (W + 60)) - 30, y = H * .5 + (k * 5 % 11) + Math.sin(t + k) * 2;
       if (side(x)) { R(cx, pal.near, x, y, 4, 2); R(cx, pal.near, x - 2, y - 1, 1, 4); R(cx, pal.near, x - 1, y, 1, 2); }
     }
+    /* Far-off jellies, rising a little with every pulse */
+    const far = mix(pal.paper, hue[1], day ? .35 : .4), arm = mix(pal.paper, hue[1], day ? .2 : .22);
+    if (M > 14) for (let k = 0; k < 4; k++) {
+      const x = Math.round((k % 2 ? W - M * (.25 + rnd(k + 20) * .5) : M * (.25 + rnd(k + 20) * .5)) + Math.sin(t * .4 + k * 2) * 3), beat = Math.sin(t * 2 + k * 1.7);
+      const y = Math.round((((H * (.2 + k * .23) - t * 2.2 - beat) % (H + 20)) + H + 20) % (H + 20)) - 10, w = beat > 0 ? 3 : 4;
+      R(cx, far, x - w + 1, y, 2 * w - 2); R(cx, far, x - w, y + 1, 2 * w, beat > 0 ? 3 : 2);
+      for (let i = 0; i < 6; i++) [-2, 0, 2].forEach(d => R(cx, arm, x + d + Math.round(Math.sin(t * 2 + i * .8 + k) * .8), y + 4 + i));
+    }
   },
   empty: e => worldSpot(e, bitUp(["bubble"], 5, 3))
 };
@@ -94,7 +105,7 @@ Object.assign(WORLD_SPRITES, {
     "KPhKPhKP",
     ".KKKPhKP",
     "...KKK.K"] },
-  jelly: { m: 1, face: "U", px: [
+  jelly: { m: 1, drift: 5, face: "U", px: [
     "...KKKK",
     ".KKUUUU",
     "KUUWUUU",
@@ -110,6 +121,35 @@ Object.assign(WORLD_SPRITES, {
     "..U.u.U",
     "..U..u.",
     ".U...u."] },
+  moonjelly: { m: 1, drift: 7, face: "C", px: [
+    "....KKKKK",
+    "..KKCCCCC",
+    ".KCWWCCCC",
+    "KCWWCPPPC",
+    "KCWCCPCPC",
+    "KCCCCPPPC",
+    "KCCCCCCCC",
+    "KCCCECCCC",
+    "KCCCFCCCN",
+    "KCPPCCCCC",
+    "KCCCCCCCC",
+    "KBCBCBCBC",
+    ".KKKKKKKK",
+    "..B.PM.PM",
+    "..B.MP.MP",
+    "...B.PM.P",
+    "...B.MP.M",
+    "..B..P.MP",
+    "..B...M.P",
+    ".......P."] },
+  jellybaby: { m: 1, drift: 2, face: "C", px: [
+    ".KKK",
+    "KCCC",
+    "KCEC",
+    "KPCC",
+    ".KKK",
+    ".B.P",
+    "..B."] },
   puffer: { m: 1, face: "G", px: [
     "....o..o",
     "...KKKKK",

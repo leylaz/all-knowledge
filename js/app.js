@@ -101,6 +101,7 @@ function renderHome(tab = TABS[0]) {
     ${tab.id === "cpu" && typeof floorplanSVG === "function" ? floorplanSVG() : ""}
     ${tab.id === "chip" && typeof stackHTML === "function" ? stackHTML() : ""}
     ${tab.id === "sw" && typeof swStackSVG === "function" ? swStackSVG() : ""}
+    ${TAB_WINDOWS.top(tab.id)}
     <div class="die"><div class="floor" data-tab="${tab.id}">
       ${REGIONS.filter(r => tab.regions.includes(r.id)).map(r => `
         <section class="block${r.mini ? " mini" : ""}" style="grid-area:${r.id}" data-region="${r.id}">
@@ -108,12 +109,13 @@ function renderHome(tab = TABS[0]) {
           ${r.mini ? "" : `<p class="cap">${r.cap}</p>`}
           <ul>${NOTES.filter(n => n.region === r.id).map(n =>
             `<li data-id="${n.id}"><a href="#/${n.id}">${n.title}</a></li>`).join("")}</ul>
-        </section>`).join("")}
+        </section>${TAB_WINDOWS.beside(r.id)}`).join("")}
     </div></div>
     <p class="empty" id="empty" hidden>No notes match that search. Try a shorter term.</p>
   </div>`;
   applySearch();
   if (typeof initChipZoom === "function") initChipZoom();
+  TAB_WINDOWS.start();
 }
 
 function pageSections(page) {

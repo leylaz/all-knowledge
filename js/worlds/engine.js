@@ -14,6 +14,7 @@
      cast                [sprite, name, what it does, [surprises]], where a surprise is
                          { go: move, bits: [[sprite or "text, end x, end y, delay s, zoom]], run, says }
                          (says: a line for its speech bubble, which plays first and by itself)
+     sprites with drift  the last n rows sway like tentacles (drift: n)
      hue                 five accent colors for the scenery
      sprites             its own pixel art
      paint(s), frame(s, t)   the still and the moving scenery, s is WORLD_SCENE
@@ -96,14 +97,19 @@ function worldSVG(name) {
   const px = s.m ? s.px.map(r => r + [...r].reverse().slice(s.m - 1).join("")) : s.px;
   const w = Math.max(...px.map(r => r.length));
   let still = "", eyes = "";
-  px.forEach((r, y) => [...r].forEach((c, x) => {
+  const sway = px.length - (s.drift || 0);
+  px.forEach((r, y) => {
+    if (y >= sway) still += `<g class="drift" style="animation-delay:-${((px.length - y) * .22).toFixed(2)}s">`;
+    [...r].forEach((c, x) => {
     if (c === ".") return;
     const dot = ink => `<rect x="${x}" y="${y}" width="1" height="1" style="fill:${ink}"/>`;
     if (c === "E" || c === "F") {
       still += dot(WORLD_INK[c === "E" ? s.face : s.shut || "N"]);
       eyes += dot(s.eye || WORLD_INK.N);
     } else still += dot(WORLD_INK[c]);
-  }));
+    });
+    if (y >= sway) still += "</g>";
+  });
   return `<svg class="friend" aria-hidden="true" focusable="false" shape-rendering="crispEdges" viewBox="0 0 ${w} ${px.length}" style="--w:${w};--h:${px.length}">${still}${eyes ? `<g class="friend-eyes">${eyes}</g>` : ""}</svg>`;
 }
 
@@ -224,11 +230,12 @@ function dressWorld() {
   document.querySelectorAll(".world-plant").forEach(p => p.hidden = p.dataset.at !== worldPlace());
   const cpu = document.querySelector('.floor[data-tab="cpu"]');
   if (cpu) cpu.parentElement.after(castScroll());
-  const bar = document.querySelector(".win-bar"), status = document.querySelector(".win-status");
+  /* The walker and the tally go on the window at the top of a tab, never on one beside a region. */
+  const bar = document.querySelector(".win-bar:not(.win-beside *)"), status = document.querySelector(".win-status:not(.win-beside *)");
   const walk = (cls, attr, svg) => bar && bar.insertAdjacentHTML("beforeend", `<div class="world-part world-track"><div class="world-walker ${cls}" ${attr}>${svg}</div></div>`);
   if (!T) { walk("prance", 'data-friend="kitten"', kittenSVG()); return; }
   const swap = (el, html) => { if (el) { el.dataset.plain = el.innerHTML; el.innerHTML = html; } };
-  if (bar) swap(bar.firstElementChild, worldSVG(T.win) + T.file);
+  document.querySelectorAll(".win-bar").forEach(b => swap(b.firstElementChild, worldSVG(T.win) + (b.dataset.file || T.file)));
   walk(T.flip ? "flip" : "", `data-cast="${T.walker}"`, worldSVG(T.walker));
   if (status) status.insertAdjacentHTML("beforeend", '<span class="world-part world-tally"></span>');
   swap(document.querySelector(".stack-cat"), `<div data-cast="${T.icon}">${worldSVG(T.icon)}</div>`);

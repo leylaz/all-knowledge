@@ -330,8 +330,9 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
     "eda eda eda eda eda eda"
     "verif verif verif verif verif verif"; }
 .floor[data-tab="ai"] { grid-template-areas:
-    "gen gen gen llm llm llm"
-    "accel accel accel accel accel accel"
+    "gen gen wgen wgen wgen wgen"
+    "wllm wllm wllm wllm llm llm"
+    "accel accel waccel waccel waccel waccel"
     "aisys aisys aisys aisys aisys aisys"; }
 .floor[data-tab="intv"] { grid-template-areas:
     "todo todo cal cal cppd cppd"
@@ -1317,9 +1318,58 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
   .lyr-more { justify-content: flex-start; }
 }
 
+/* ---------- The animated windows on the home page (js/windows.js) ---------- */
+.tab-win { margin: 0 0 30px; min-width: 0; }
+[data-look="pixel"] .tab-win.win-top { margin-top: 74px; }
+[data-look="pixel"] .tab-win .fp-scroll::before { content: none; }
+[data-look="pixel"] .tab-win .fp-scroll { border-block: 0; }
+[data-look="pixel"] .tab-win .chip-bar { margin: 14px 0 0; }
+[data-look="pixel"] .tab-win .fp-legend { margin-top: 10px; }
+[data-look="pixel"] .tab-win .chip-zoom[aria-pressed="true"] { background: var(--pad); color: var(--surface); }
+.win-beside { margin: 0; } .win-beside .win-status { min-height: 2.2em; }
+.beside-gen { grid-area: wgen; } .beside-llm { grid-area: wllm; } .beside-accel { grid-area: waccel; }
+.stage { display: block; width: 100%; min-width: 660px; height: auto; background: var(--c-die); }
+.stage text { font-family: var(--pixel); fill: var(--ink); font-size: 22px; }
+.stage .mut { fill: var(--muted); } .stage .hot { fill: var(--pad); } .stage .mid { text-anchor: middle; } .stage .end { text-anchor: end; }
+.stage .lit { fill: var(--trace); }
+.stage .card { fill: var(--c-core); stroke: var(--rule); stroke-width: 2; }
+.stage .fe { fill: var(--c-fe); stroke: var(--c-fe-l); stroke-width: 2; } .stage .fp2 { fill: var(--c-fp); stroke: var(--c-fp-l); stroke-width: 2; }
+.stage .ls { fill: var(--c-lsu); stroke: var(--c-lsu-l); stroke-width: 2; } .stage .sr { fill: var(--c-sram); stroke: var(--c-sram-l); stroke-width: 2; }
+.stage .co { fill: var(--c-coh); stroke: var(--c-coh-l); stroke-width: 2; } .stage .ms { fill: var(--c-misc); stroke: var(--c-misc-l); stroke-width: 2; }
+.stage .dash { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
+.stage .wire { fill: none; stroke: var(--rule); stroke-width: 3; }
+.stage a { cursor: pointer; } .stage a:hover .hv, .stage a:focus-visible .hv { filter: brightness(1.3); stroke: var(--pad); } .stage a:focus-visible { outline: none; }
+.stage .pinkf { fill: var(--c-fp-l); } .stage .bluef { fill: var(--c-fe-l); } .stage .mintf { fill: var(--c-lsu-l); }
+.stage .now { stroke: var(--pad) !important; stroke-width: 6 !important; }
+.stage .poke { cursor: pointer; }
+.stage .sm .eye, .stage .sm .mouth { fill: var(--muted); } .stage .sm.on .eye, .stage .sm.on .mouth { fill: var(--sp-line); }
+.stage .sm.on rect.b { fill: var(--c-lsu-l); } .stage .sm.yay rect.b { fill: var(--c-fp-l); } .stage .sm.yay .eye, .stage .sm.yay .mouth { fill: var(--sp-line); }
+.stage .pop { pointer-events: none; animation: tab-pop 1.1s steps(12) both; }
+@keyframes tab-pop { to { opacity: 0; translate: 0 -46px; } }
+.stage .goal { fill: none; stroke: var(--ink); stroke-width: 3; stroke-dasharray: 7 5; }
+.stage .pop text { paint-order: stroke; stroke: var(--sp-line); stroke-width: 6px; }
+.friends-still .stage *, .friends-still .drift { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .stage *, .drift, .go-glow > .friend { animation: none !important; } }
+/* Tentacles (drift in js/worlds/engine.js) and Luna's glow */
+.drift { animation: drift 1.76s steps(3) infinite alternate; }
+@keyframes drift { from { transform: translateX(-.75px); } to { transform: translateX(.75px); } }
+.go-glow > .friend { animation: world-glow 2.2s steps(14); }
+@keyframes world-glow { 20%, 70% { filter: drop-shadow(0 0 10px #9ED8FF) drop-shadow(0 0 22px #FF9CCB); transform: scale(1.18); } }
+
+/* Too narrow for a window beside its region: put it underneath */
+@media (max-width: 1080px) {
+  .floor[data-tab="ai"] { grid-template-areas:
+    "gen gen gen gen gen gen"
+    "wgen wgen wgen wgen wgen wgen"
+    "llm llm llm llm llm llm"
+    "wllm wllm wllm wllm wllm wllm"
+    "accel accel accel accel accel accel"
+    "waccel waccel waccel waccel waccel waccel"
+    "aisys aisys aisys aisys aisys aisys"; }
+}
 @media (max-width: 860px) {
   .floor, .floor[data-tab] { grid-template-columns: 1fr; grid-template-areas: none; }
-  .floor .block { grid-area: auto !important; }
+  .floor .block, .floor .win-beside { grid-area: auto !important; }
   .home-tab { padding: 8px 10px; }
   .intro { padding-top: 32px; }
   .page { grid-template-columns: 1fr; gap: 0; padding-top: 16px; }
@@ -1482,15 +1532,16 @@ window.MathJax = {
 <script src="js/visual.js?v=ccc8e0b6"></script>
 <script src="js/names.js?v=09182714"></script>
 <script src="js/friends.js?v=09d93caa"></script>
-<script src="js/worlds/engine.js?v=38e8f45a"></script>
-<script src="js/worlds/sea.js?v=1609d986"></script>
+<script src="js/worlds/engine.js?v=2889eabc"></script>
+<script src="js/worlds/sea.js?v=9b2ad6c2"></script>
 <script src="js/worlds/sky.js?v=e30e4599"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=737c3968"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
+<script src="js/windows.js?v=1bbea432"></script>
 <script src="js/focus.js?v=aa947e77"></script>
 <script src="js/theme.js?v=9dbbe21a"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
-<script src="js/app.js?v=23cabff0"></script>
+<script src="js/app.js?v=9a58d3e6"></script>
 </body>
 </html>

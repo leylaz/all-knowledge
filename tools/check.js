@@ -106,6 +106,7 @@ for (const fn of ["pipelineSVG", "floorplanSVG", "stackHTML", "swStackSVG"]) {
   try { hrefsIn(ctx[fn]()).forEach(h => checkHref(`js/diagrams.js ${fn}()`, h)); }
   catch (e) { err("js/diagrams.js", `${fn}() threw: ${e.message}`); }
 }
+for (const m of fs.readFileSync(path.join(ROOT, "js/windows.js"), "utf8").matchAll(/\blink\("([^"]+)"/g)) checkHref("js/windows.js", "#/" + m[1]);
 if (ctx.GLOSSARY) for (const [term, g] of Object.entries(ctx.GLOSSARY)) {
   if (!g.def) err("js/glossary.js", `"${term}" has no definition`);
   if (g.page) checkHref(`js/glossary.js "${term}"`, "#/" + g.page);
@@ -142,11 +143,14 @@ for (const t of TABS) for (const id of t.regions) {
 for (const r of REGIONS) if (!tabOf.has(r.id)) err("js/site.js", `region "${r.id}" is in no tab`);
 const grids = new Map([...html.matchAll(/\.floor\[data-tab="([^"]+)"\] \{ grid-template-areas:([^;]+);/g)]
   .map(m => [m[1], new Set(m[2].match(/[a-z0-9]+/gi))]));
+/* Regions with an animated window beside them (js/windows.js), whose cell is "w<region>". */
+const beside = new Set([...fs.readFileSync(path.join(ROOT, "js/windows.js"), "utf8").match(/BESIDE = \{([^}]*)\}/)[1].matchAll(/(\w+):/g)].map(m => m[1]));
 for (const t of TABS) {
   const set = grids.get(t.id);
   if (!set) { err("index.html", `tab "${t.id}" has no grid-template-areas`); continue; }
   for (const id of t.regions) if (!set.has(id)) err("index.html", `grid for tab "${t.id}" has no cell for region "${id}"`);
-  for (const a of set) if (!t.regions.includes(a)) err("index.html", `grid for tab "${t.id}" has a cell "${a}" outside the tab`);
+  for (const id of t.regions) if (beside.has(id) && !set.has("w" + id)) err("index.html", `grid for tab "${t.id}" has no cell "w${id}" for its window`);
+  for (const a of set) if (!t.regions.includes(a) && !(beside.has(a.slice(1)) && a[0] === "w" && t.regions.includes(a.slice(1)))) err("index.html", `grid for tab "${t.id}" has a cell "${a}" outside the tab`);
 }
 for (const id of grids.keys()) if (!TABS.some(t => t.id === id)) err("index.html", `grid for unknown tab "${id}"`);
 /* Script order is region order, so each tab's regions load in one run. */
