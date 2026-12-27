@@ -9,6 +9,7 @@
      file, win           the chip window's title, and the sprite beside it
      walker, flip        who strolls along that window (flip: drawn facing right)
      line, tip, count    its story, what an empty-spot click does, the tally text
+     spots               optional, its own WORLD_SPOTS
      small               three little sprites for the margins and the foot row
      cast                [sprite, name, what it does, [surprises]], where a surprise is
                          { go: move, bits: [[sprite or "text, end x, end y, delay s, zoom]], run }
@@ -129,7 +130,7 @@ const WORLD_SPOTS = [[0, "l", 12, 50], ["s0", "l", 28, 26], [1, "l", 40, 56], ["
 /* The friends in the margins and the row at the foot, as { rails, row }. */
 function worldFriends(key) {
   const T = WORLDS[key];
-  const rail = side => `<div class="friend-rail ${side}">` + WORLD_SPOTS.map((s, i) => {
+  const rail = side => `<div class="friend-rail ${side}">` + (T.spots || WORLD_SPOTS).map((s, i) => {
     if (s[1] !== side) return "";
     const n = typeof s[0] === "number" ? T.cast[s[0]][0] : T.small[+s[0][1]];
     return `<div class="friend-spot" style="top:${s[2]}%;left:${s[3]}%"><div class="friend-bob b${i % 3}" data-cast="${n}" style="animation-delay:-${(i * 1.7).toFixed(1)}s">${worldSVG(n)}</div></div>`;

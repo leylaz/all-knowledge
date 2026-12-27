@@ -1096,6 +1096,15 @@ header.top { position: relative; z-index: 30; }
 .world-bits { z-index: 3; }
 .world-bits .fx-bit b { display: block; padding: 2px 8px; background: var(--surface); border: 2px solid var(--edge-line); }
 .world-bits.at { z-index: 15; }
+/* The ribbon and letters that spell Mili (js/worlds/sky.js) */
+.world-bits.slow .fx-bit { animation: mili-leap 2.6s steps(26) both; }
+@keyframes mili-leap { 0% { opacity: 0; transform: translate(-50%, -50%); } 6% { opacity: 1; } 16% { transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50% - 14px)); } 24%, 88% { opacity: 1; transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50%)); } 100% { opacity: 0; transform: translate(calc(var(--x) - 50%), calc(var(--y) - 60%)); } }
+.mili-ribbon { --z: 4; z-index: 1; transform: translate(-50%, calc(-50% - 78px)); animation: mili-unroll 3s steps(36) both; }
+.mili-ribbon g { animation: mili-wave 1.2s steps(6) infinite alternate; }
+@keyframes mili-unroll { 0% { clip-path: inset(-20px 100% -20px 0); } 22%, 86% { clip-path: inset(-20px 0); } 100% { clip-path: inset(-20px 0 -20px 100%); } }
+@keyframes mili-wave { from { transform: translateY(-1px); } to { transform: translateY(1px); } }
+.go-twirl > .friend { animation: world-twirl .5s steps(5) 4; }
+@keyframes world-twirl { 50% { transform: translateY(-10px) scaleX(-1); } }
 .go-puff > .friend { animation: world-puff 2.2s steps(14); }
 .go-squish > .friend { animation: world-squish .7s steps(6) 2; transform-origin: 50% 100%; }
 .go-loop > .friend { animation: world-loop 2.2s steps(24); }
@@ -1379,9 +1388,9 @@ window.MathJax = {
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
 <script src="js/friends.js?v=2be62b72"></script>
-<script src="js/worlds/engine.js?v=de10c2c1"></script>
+<script src="js/worlds/engine.js?v=cdf89fb8"></script>
 <script src="js/worlds/sea.js?v=1609d986"></script>
-<script src="js/worlds/sky.js?v=244244d2"></script>
+<script src="js/worlds/sky.js?v=64eb91fd"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=f66d4367"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
