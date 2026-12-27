@@ -10,11 +10,11 @@ function seaLights() {
 
 /* Turbo the turtle's lap around the window. A copy of him swims, so the text
    under it stays put, and he comes back to wherever his place is by then.
-   how: "" leaves bubbles, "family" brings three hatchlings along, and "turbo"
-   is two quicker laps as a spinning shell. A press on the way is a barrel roll. */
-function turtleSwim(el, how) {
+   He leaves bubbles, and kids is how many hatchlings paddle along behind him.
+   A press on the way is a barrel roll. */
+function turtleSwim(el, kids) {
   if (worldQuiet()) { worldBits(bitUp(["heart"], 5, 3), el); return 0; }
-  const turbo = how === "turbo", ms = turbo ? 19600 : 36800, lag = 1470, kids = how === "family" ? 3 : 0;
+  const ms = 36800, lag = 1470;
   const sea = worldThing("sea-swim", `<div class="swimmer">${worldSVG("turtle")}${worldSVG("turtlekick")}</div>` + `<div class="swimmer hatchling">${worldSVG("hatchling")}</div>`.repeat(kids));
   const crew = [...sea.children], face = crew.map(() => 1), lead = crew[0], art = el.querySelector(".friend");
   sea.style.setProperty("--z", getComputedStyle(art).getPropertyValue("--z"));
@@ -22,7 +22,7 @@ function turtleSwim(el, how) {
   const w = document.documentElement.clientWidth, h = innerHeight, rx = w / 2 - Math.min(90, w * .16), ry = h / 2 - 95, cy = h / 2 + 25;
   const [x0, y0] = home(), a0 = Math.atan2((y0 - cy) / ry, (x0 - w / 2) / rx), way = Math.cos(a0) > 0 ? -1 : 1;   /* he sets off upward */
   const at = t => {
-    const a = a0 + way * t * 6.2832 * (turbo ? 2 : 1), e = Math.max(0, Math.min(1, t / .14, (1 - t) / .14)), k = e * e * (3 - 2 * e), [hx, hy] = home();
+    const a = a0 + way * t * 6.2832, e = Math.max(0, Math.min(1, t / .14, (1 - t) / .14)), k = e * e * (3 - 2 * e), [hx, hy] = home();
     return [hx + (w / 2 + Math.cos(a) * rx - hx) * k, hy + (cy + Math.sin(a) * ry + Math.sin(t * 44) * 7 - hy) * k];
   };
   const drop = (name, x, y) => {
@@ -53,10 +53,10 @@ function turtleSwim(el, how) {
       const [x, y] = at(t), [px, py] = at(t - .004), dx = x - px, dy = y - py;
       if (Math.abs(dx) > .4) face[i] = dx > 0 ? -1 : 1;   /* the sprites look left */
       const lean = Math.max(-50, Math.min(50, Math.atan2(dy, Math.abs(dx) + .01) * 57.3)) * Math.min(1, t / .05, (1 - t) / .05);
-      const turn = turbo ? past * .26 : i ? 0 : Math.max(0, 1 - (now - roll) / 700) * 360;
+      const turn = i ? 0 : Math.max(0, 1 - (now - roll) / 700) * 360;
       c.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scaleX(${face[i]}) rotate(${turn - lean}deg)`;
       c.classList.toggle("kick", Math.floor((past + i * 300) / 600) % 2 === 1);
-      if (!i && now - dropped > (turbo ? 300 : 1000)) { dropped = now; drop(turbo ? "star" : "bubble", x, y); }
+      if (!i && now - dropped > 1000) { dropped = now; drop("bubble", x, y); }
     });
     requestAnimationFrame(step);
   };
@@ -108,8 +108,8 @@ WORLDS.sea = {
     ["moonjelly", "Luna", "Moon jelly. Wobble's best friend, and the reef's night light.", [{ go: "glow", bits: [["\"glow!", 0, -104, .1], ...bitRing(["pearl"], 8, 70)] }, { go: "hop", bits: bitUp(["jellybaby"], 5, 3) }]],
     ["seahorse", "Dither", "Never wears the same color twice in a row.", [{ go: "gallop", run: el => horseChange(el, bitRing(["paint"], 8, 72, 3)) }, { go: "squish", run: horseFoals },
       { go: "vanish", run: el => horseChange(el, [['"can\'t see me', 0, 84, .5]]) }, { go: "loop", run: el => horseChange(el, bitRing(["paint", "star"], 8, 80)) }]],
-    ["turtle", "Turbo", "Base clock: slow. Always says hi to Mom before a lap. Press him mid-swim.", [{ says: "Hi Mom", go: "swim", run: el => turtleSwim(el, "") },
-      { says: "Hi Mom", go: "swim", run: el => turtleSwim(el, "family") }, { says: "Hi Mom", go: "swim", run: el => turtleSwim(el, "turbo") }]]
+    ["turtle", "Turbo", "Base clock: slow. Always says hi to Mom before a lap. Press him mid-swim.", [{ says: "Hi Mom", go: "swim", run: el => turtleSwim(el, 0) },
+      { says: "Hi Mom", go: "swim", run: el => turtleSwim(el, 3) }]]
   ],
   hue: ["#3FD0C0", "#5E9BFF", "#FF9A7B", "#F2C94C", "#5AA8B8"],
   paint({ W, H, M, bx, pal, hue, day, BAYER, mix, rnd, R, lift, ground }) {
