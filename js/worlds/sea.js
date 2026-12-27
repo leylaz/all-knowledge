@@ -11,10 +11,10 @@ function seaLights() {
 /* Turbo the turtle's lap around the window. A copy of him swims, so the text
    under it stays put, and he comes back to wherever his place is by then.
    how: "" leaves bubbles, "family" brings three hatchlings along, and "turbo"
-   is two fast laps as a spinning shell. A press on the way is a barrel roll. */
+   is two quicker laps as a spinning shell. A press on the way is a barrel roll. */
 function turtleSwim(el, how) {
   if (worldQuiet()) { worldBits(bitUp(["heart"], 5, 3), el); return 0; }
-  const turbo = how === "turbo", ms = turbo ? 5600 : 10500, lag = 420, kids = how === "family" ? 3 : 0;
+  const turbo = how === "turbo", ms = turbo ? 19600 : 36800, lag = 1470, kids = how === "family" ? 3 : 0;
   const sea = worldThing("sea-swim", `<div class="swimmer">${worldSVG("turtle")}${worldSVG("turtlekick")}</div>` + `<div class="swimmer hatchling">${worldSVG("hatchling")}</div>`.repeat(kids));
   const crew = [...sea.children], face = crew.map(() => 1), lead = crew[0], art = el.querySelector(".friend");
   sea.style.setProperty("--z", getComputedStyle(art).getPropertyValue("--z"));
@@ -53,10 +53,10 @@ function turtleSwim(el, how) {
       const [x, y] = at(t), [px, py] = at(t - .004), dx = x - px, dy = y - py;
       if (Math.abs(dx) > .4) face[i] = dx > 0 ? -1 : 1;   /* the sprites look left */
       const lean = Math.max(-50, Math.min(50, Math.atan2(dy, Math.abs(dx) + .01) * 57.3)) * Math.min(1, t / .05, (1 - t) / .05);
-      const turn = turbo ? past * .9 : i ? 0 : Math.max(0, 1 - (now - roll) / 700) * 360;
+      const turn = turbo ? past * .26 : i ? 0 : Math.max(0, 1 - (now - roll) / 700) * 360;
       c.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scaleX(${face[i]}) rotate(${turn - lean}deg)`;
-      c.classList.toggle("kick", Math.floor((past + i * 130) / 260) % 2 === 1);
-      if (!i && now - dropped > (turbo ? 90 : 330)) { dropped = now; drop(turbo ? "star" : "bubble", x, y); }
+      c.classList.toggle("kick", Math.floor((past + i * 300) / 600) % 2 === 1);
+      if (!i && now - dropped > (turbo ? 300 : 1000)) { dropped = now; drop(turbo ? "star" : "bubble", x, y); }
     });
     requestAnimationFrame(step);
   };
