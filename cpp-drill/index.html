@@ -5,20 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>C++ STL Data Structures Drill</title>
 <script>
-  /* Follow the All Knowledge theme switch (shared "theme" key: night, or pink = Mili), live too.
+  /* Follow the All Knowledge theme menu (shared "theme" key: night, pink = Mili, defne-light, defne-dark), live too.
      Inside the site's frame the page heading is the site's, so this one hides. */
   (function(){var d=document.documentElement;
-    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}d.setAttribute("data-theme",t==="pink"?"pink":"night");}
+    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}d.setAttribute("data-theme",["pink","defne-light","defne-dark"].indexOf(t)<0?"night":t);}
     apply();addEventListener("storage",function(e){if(e.key==="theme")apply();});
     try{if(window.frameElement)d.classList.add("embedded");}catch(e){}})();
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Jersey+10&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{
   /* Layout: one centered column: mode + level pickers, a dot strip, then the question card.
-     Colors and fonts match the All Knowledge site: Mili (pastel, data-theme="pink") and Night. */
+     Colors and fonts match the All Knowledge site: Mili (pastel, data-theme="pink"), Night, Defne Light and Defne Dark. */
   color-scheme: light;
   --bg:#FFFAFB; --ink:#37352F; --muted:#6B6964; --line:#EFE3E8; --card:#FFFFFF;
   --lav:#DFDDFB; --lav-ink:#5B3F96; --on-primary:#FFFFFF;
@@ -36,6 +36,20 @@
   --blue:#14344A; --peach:#3A2622; --mint:#123A35; --butter:#33301A; --pink:#3D1A2C;
   --ok-ink:#7FE0C8; --bad-ink:#F4A9BF;
   --code-bg:#082029; --field:#082029; --pre-bg:rgba(0,0,0,.25); --shadow:none;
+}
+:root[data-theme="defne-dark"]{
+  color-scheme: dark;
+  --bg:#150D2E; --ink:#F1ECFF; --muted:#B7ABDD; --line:#44358A; --card:#21164A;
+  --lav:#3B2A86; --lav-ink:#9ED8FF; --on-primary:#150D2E;
+  --blue:#23407F; --peach:#4A2A45; --mint:#1D4A5E; --butter:#3E3350; --pink:#5A2560;
+  --ok-ink:#8FE0DC; --bad-ink:#FFB3DA;
+  --code-bg:#1A1140; --field:#1A1140; --pre-bg:rgba(0,0,0,.25); --shadow:none;
+}
+:root[data-theme="defne-light"]{
+  --bg:#F5F0FF; --ink:#2A1B5E; --muted:#5F5390; --line:#D3C6F7;
+  --lav:#E2D8FF; --lav-ink:#5B35C4;
+  --blue:#D6EBFF; --peach:#FFE4DA; --mint:#D8F3F3; --butter:#FFF3CC; --pink:#FFDCEE;
+  --ok-ink:#1F6479; --bad-ink:#B0307A; --code-bg:#EFE9FF;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5}
@@ -93,6 +107,8 @@ pre{margin:0;background:var(--pre-bg);border-radius:10px;padding:10px 12px;font:
 [hidden]{display:none!important}
 /* Mili headings in mono, as on the site's pages. */
 :root[data-theme="pink"] h1{font-family:var(--mono);font-weight:500;letter-spacing:-.02em}
+:root[data-theme^="defne"] h1{font-family:"Jersey 10",var(--mono);font-weight:400;font-size:2.2rem}
+:root[data-theme^="defne"] :is(.card,.seg,.seg button,.btn,.fb,.hint,pre,textarea,.snip){border-radius:0}
 /* Inside the site's frame: blend into the page, which already shows the title. */
 .embedded body{background:transparent}
 .embedded main{padding:0 0 8px;max-width:none}

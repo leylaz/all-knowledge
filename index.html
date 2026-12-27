@@ -6,11 +6,11 @@
 <title>All Knowledge</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Jersey+10&family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
-  /* Night by default; a saved Mili choice from the header switch wins. */
+  /* Night by default; a saved choice from the header menu wins. */
   (function () { var t = "night"; try { t = localStorage.getItem("theme") || "night"; } catch (e) {}
-    document.documentElement.setAttribute("data-theme", t === "pink" ? "pink" : "night"); })();
+    document.documentElement.setAttribute("data-theme", ["pink", "defne-light", "defne-dark"].indexOf(t) < 0 ? "night" : t); })();
 </script>
 <style>
 :root {
@@ -30,6 +30,8 @@
   --sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --serif: "Literata", Georgia, "Times New Roman", serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sp-line: #2A1B5E;
+  --pixel: "Jersey 10", "JetBrains Mono", ui-monospace, monospace;
   color-scheme: dark; box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -51,6 +53,44 @@
   --p-blush: #FFDFE3; --p-heart: #FF6A7E; --p-lav: #DFDDFB; --p-lilac: #E7E7F7; --p-sky: #D2E9F9;
   --p-ice: #E6F5FF; --p-aqua: #DFF8FA; --p-sage: #EDF3EC; --p-mint: #A5D6A7; --p-peach: #FBE8E3;
   --p-cream: #F4F2DF; --p-orchid: #D1B7EC;
+}
+:root[data-theme="defne-dark"] {
+  /* Defne Dark: deep purple and blue with light pink and light blue. */
+  --paper: #150D2E; --surface: #21164A; --ink: #F1ECFF; --muted: #B7ABDD;
+  --rule: #44358A; --trace: #9ED8FF; --trace-soft: #2F2468; --pad: #FFB3DA;
+  --pad-soft: #351A4F; --code-bg: #1A1140; --code-comment: #A9B8FF; --redirect: #C3A6FF;
+  --accent-red: #FF9CCB; --accent-green: #8FE0DC; color-scheme: dark;
+  --ex-bg: #2B1848; --ex-rule: rgba(255, 179, 218, .4);
+  --grid-a: #5A2560; --grid-a-line: #FFB3DA; --grid-b: #23407F; --grid-b-line: #9ED8FF;
+  --stk-ret: #5A2560; --stk-ret-line: #FFB3DA; --stk-rbp: #23407F; --stk-rbp-line: #9ED8FF;
+  --stk-callee: #43309A; --stk-callee-line: #C3A6FF; --stk-canary: #4F4028; --stk-canary-line: #FFE9A8;
+  --stk-local: #2F2468; --stk-local-line: #B7ABDD; --stk-spill: #1D4A5E; --stk-spill-line: #8FE0DC;
+  --stk-arg: #5A3040; --stk-arg-line: #FFB59C;
+  --dot: #33256B; --head: #1B1140; --bar: #3B2A86; --bar-ink: #BFE5FF; --edge-line: #8B6FE8; --drop: #0C0720;
+  --sp-line: #0C0720; --sp-steam: #B7ABDD; --sp-star: #FFE3F3; --sp-pin: #9ED8FF;
+  --c-die: #100926; --c-core: #1A1140;
+  --c-fe: #23407F; --c-fe-l: #9ED8FF; --c-ooo: #43309A; --c-ooo-l: #A78BFA; --c-fp: #5A2560; --c-fp-l: #FF9CCB;
+  --c-lsu: #1D4A5E; --c-lsu-l: #8FE0DC; --c-sram: #4A2A5E; --c-sram-l: #FFB3DA; --c-coh: #351A4F; --c-coh-l: #C58BE0;
+  --c-io: #1E2A5E; --c-io-l: #7FA8F0; --c-misc: #2A2150; --c-misc-l: #8A7DB8;
+}
+:root[data-theme="defne-light"] {
+  /* Defne Light: the same purples and blues on lavender paper. */
+  --paper: #F5F0FF; --surface: #FFFFFF; --ink: #2A1B5E; --muted: #5F5390;
+  --rule: #D3C6F7; --trace: #5B35C4; --trace-soft: #E1EEFF; --pad: #B0307A;
+  --pad-soft: #FFEAF5; --code-bg: #EFE9FF; --code-comment: #2F62A8; --redirect: #2A5FB4;
+  --accent-red: #B0307A; --accent-green: #1F6F86; color-scheme: light;
+  --ex-bg: #FFF0F8; --ex-rule: #F5B9DA;
+  --grid-a: #FFDCEE; --grid-a-line: #B0307A; --grid-b: #D6EBFF; --grid-b-line: #2A5FB4;
+  --stk-ret: #FFDCEE; --stk-ret-line: #B0307A; --stk-rbp: #D6EBFF; --stk-rbp-line: #2A5FB4;
+  --stk-callee: #E2D8FF; --stk-callee-line: #5B35C4; --stk-canary: #FFF3CC; --stk-canary-line: #86660F;
+  --stk-local: #F3EFFC; --stk-local-line: #5F5390; --stk-spill: #D8F3F3; --stk-spill-line: #1F6F86;
+  --stk-arg: #FFE4DA; --stk-arg-line: #A84E30;
+  --dot: #DDD1FA; --head: #E9E0FF; --bar: #D9CCFF; --bar-ink: #3B2491; --edge-line: #8B6FE8; --drop: #CDBFF5;
+  --sp-line: #3A2A7A; --sp-steam: #9A8BC9; --sp-star: #A78BFA; --sp-pin: #5C8BE8;
+  --c-die: #FFFFFF; --c-core: #FAF7FF;
+  --c-fe: #D6EBFF; --c-fe-l: #6FA8E8; --c-ooo: #E2D8FF; --c-ooo-l: #9A7FE8; --c-fp: #FFDCEE; --c-fp-l: #EE86BC;
+  --c-lsu: #D8F3F3; --c-lsu-l: #6FBFC6; --c-sram: #F3DDFB; --c-sram-l: #C58BE0; --c-coh: #EADFF8; --c-coh-l: #A98BD0;
+  --c-io: #DDE3FF; --c-io-l: #8C9CEB; --c-misc: #EEEBF7; --c-misc-l: #ADA3CC;
 }
 *, *::before, *::after { box-sizing: inherit; }
 html { scroll-padding-top: env(safe-area-inset-top, 0px); }
@@ -623,6 +663,111 @@ textarea.todo-text { display: block; resize: none; overflow: hidden; line-height
 .chip-zoom:hover { border-color: var(--trace); color: var(--trace); }
 .chip-zoom[aria-pressed="true"] { background: var(--trace-soft); border-color: var(--trace); }
 svg.chip { touch-action: pan-x pan-y; }
+/* Theme menu */
+header.top { position: relative; z-index: 30; }
+.theme-pick { position: relative; }
+.theme-ico { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; }
+.theme-btn .friend, .theme-menu .friend { --z: 2; fill: initial; stroke: none; width: calc(var(--w) * var(--z) * 1px); height: calc(var(--h) * var(--z) * 1px); margin: -3px 0; }
+.theme-caret { font-size: .8em; }
+.theme-menu { position: absolute; right: 0; top: calc(100% + 6px); width: max-content; min-width: 190px; padding: 5px; background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .22); }
+.theme-menu.from-left { left: 0; right: auto; }
+.theme-menu[hidden] { display: none; }
+.theme-menu button { display: flex; align-items: center; gap: 10px; width: 100%; font: inherit; font-size: .92rem; font-weight: 600; text-align: left; color: var(--ink); background: none; border: 0; border-radius: 5px; padding: 8px 10px; cursor: pointer; }
+.theme-menu button:hover, .theme-menu button:focus-visible { background: var(--trace-soft); }
+.theme-menu [role="menuitemradio"][aria-checked="true"] { color: var(--trace); }
+.theme-menu [role="menuitemradio"][aria-checked="true"]::after { content: "✓"; margin-left: auto; }
+.theme-menu .theme-ico { width: 28px; }
+.theme-menu svg:not(.friend) { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.theme-menu .theme-move { display: none; border-top: 1px solid var(--rule); border-radius: 0; margin-top: 4px; }
+[data-theme^="defne"] .theme-menu .theme-move { display: flex; }
+/* Defne themes: a friendly old computer. Topic blocks are little windows,
+   titles are in a pixel font, and the pixel friends (js/friends.js) float in
+   the side margins, behind the page and never over text. */
+#friends, .friend-row { display: none; }
+.friend { display: block; width: calc(var(--w) * var(--z) * 1px); height: calc(var(--h) * var(--z) * 1px); overflow: visible; }
+[data-theme^="defne"] body { background: var(--paper) radial-gradient(var(--dot) 1px, transparent 1.5px) 0 0 / 16px 16px; }
+[data-theme^="defne"] header.top { background: var(--head); border-bottom: 3px solid var(--rule); }
+[data-theme^="defne"] .brand, [data-theme^="defne"] .theme-btn, [data-theme^="defne"] .theme-menu button, [data-theme^="defne"] .home-tab,
+[data-theme^="defne"] .intro h1, [data-theme^="defne"] .note h1, [data-theme^="defne"] .block h2,
+[data-theme^="defne"] .stack-fig h2, [data-theme^="defne"] .practice > h2 { font-family: var(--pixel); font-weight: 400; letter-spacing: .01em; }
+[data-theme^="defne"] .brand { font-size: 1.6rem; line-height: 1; color: var(--pad); }
+[data-theme^="defne"] .theme-btn, [data-theme^="defne"] .theme-menu button { font-size: 1.2rem; line-height: 1.2; }
+[data-theme^="defne"] .home-tab { font-size: 1.3rem; padding: 6px 12px; }
+[data-theme^="defne"] .intro h1 { font-size: clamp(2.8rem, 7.5vw, 4.4rem); }
+[data-theme^="defne"] .note h1 { font-size: clamp(2.3rem, 6vw, 3.2rem); }
+[data-theme^="defne"] .practice > h2, [data-theme^="defne"] .stack-fig h2 { font-size: 1.5rem; }
+[data-theme^="defne"] .theme-btn, [data-theme^="defne"] .theme-menu { background: var(--bar); border: 2px solid var(--edge-line); border-radius: 0; box-shadow: 3px 3px 0 var(--drop); }
+[data-theme^="defne"] .theme-menu { background: var(--surface); }
+[data-theme^="defne"] .theme-menu button { border-radius: 0; }
+[data-theme^="defne"] .theme-btn { padding: 5px 11px; min-height: 36px; }
+[data-theme^="defne"] .theme-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--drop); }
+[data-theme^="defne"] .search input { border: 2px solid var(--rule); border-radius: 0; }
+[data-theme^="defne"] .die { border: 0; padding: 0; }
+[data-theme^="defne"] .floor { gap: 18px; }
+[data-theme^="defne"] .block, [data-theme^="defne"] .floor .block:nth-child(n) { border: 2px solid var(--edge-line); border-radius: 0; box-shadow: 5px 5px 0 var(--drop); }
+[data-theme^="defne"] .block h2 { display: flex; justify-content: space-between; gap: 10px; margin: -16px -18px 12px; padding: 5px 12px; font-size: 1.4rem; line-height: 1.2; background: var(--bar); border-bottom: 2px solid var(--edge-line); }
+[data-theme^="defne"] .block h2 a { color: var(--bar-ink); }
+[data-theme^="defne"] .block h2 a:hover { text-decoration: underline; }
+[data-theme^="defne"] .block h2::after { content: "♥"; color: var(--pad); }
+[data-theme^="defne"] .block.mini h2 { margin: -8px -14px; border-bottom: 0; }
+[data-theme^="defne"] .block li a, [data-theme^="defne"] .toc a { border-radius: 0; }
+[data-theme^="defne"] .practice { border-width: 2px; border-radius: 0; box-shadow: 5px 5px 0 var(--drop); }
+[data-theme^="defne"] .prob, [data-theme^="defne"] .layer, [data-theme^="defne"] .deep, [data-theme^="defne"] .calc,
+[data-theme^="defne"] .anim, [data-theme^="defne"] .trace, [data-theme^="defne"] .body .example, [data-theme^="defne"] .body .callout, [data-theme^="defne"] .body pre { border-radius: 0; }
+/* The friends. The margin on each side is what the 1180px page leaves over. */
+.friend-rail { position: absolute; top: 60px; bottom: 0; width: calc((100vw - 1180px) / 2); }
+.friend-rail.l { left: 0; } .friend-rail.r { right: 0; }
+.friend-spot { position: absolute; transform: translate(-50%, -50%); }
+.friend-spot.wide { display: none; }
+[data-theme^="defne"] #friends { --z: 3; position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+@media (min-width: 1330px) { [data-theme^="defne"] #friends { display: block; } }
+@media (min-width: 1420px) { [data-theme^="defne"] #friends { --z: 4; } }
+@media (min-width: 1500px) { [data-theme^="defne"] #friends { --z: 5; } }
+@media (min-width: 1760px) { .friend-spot.wide { display: block; } }
+[data-theme^="defne"] .friend-row { --z: 3; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 14px clamp(12px, 2.5vw, 26px); padding: 30px 20px 26px; }
+@media (max-width: 480px) { [data-theme^="defne"] .friend-row { --z: 2; } }
+.friend-bob { animation: friend-bob 5s steps(12) infinite alternate; }
+.friend-bob.b1 { animation-name: friend-sway; animation-duration: 6.5s; }
+.friend-bob.b2 { animation-duration: 7.5s; }
+.friend-bob.small { animation-name: friend-hop; animation-duration: 2.4s; animation-timing-function: steps(4); }
+.friend-eyes { animation: friend-blink 4.6s step-end infinite; }
+.friend-tail { animation: friend-wag 1.4s step-end infinite; }
+.theme-pick .friend-eyes { animation: none; }
+@keyframes friend-bob { from { transform: translate(-3px, 14px); } to { transform: translate(4px, -16px); } }
+@keyframes friend-sway { from { transform: translate(5px, -12px); } to { transform: translate(-5px, 14px); } }
+@keyframes friend-hop { from { transform: none; } to { transform: translateY(-8px); } }
+@keyframes friend-blink { 0% { opacity: 1; } 94% { opacity: 0; } 98% { opacity: 1; } }
+@keyframes friend-wag { 0% { transform: none; } 50% { transform: translate(1px, -1px); } }
+.friends-still .friend-bob, .friends-still .friend-eyes, .friends-still .friend-tail { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .friend-bob, .friend-eyes, .friend-tail { animation: none; } }
+@media print { [data-theme^="defne"] #friends, [data-theme^="defne"] .friend-row { display: none; } }
+/* Defne themes: the chip */
+[data-theme^="defne"] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
+[data-theme^="defne"] .chip .core-edge { fill: var(--c-core); stroke: var(--rule); }
+[data-theme^="defne"] .chip .g-fe { fill: var(--c-fe); stroke: var(--c-fe-l); }
+[data-theme^="defne"] .chip-legend .sw.g-fe { background: var(--c-fe) !important; border-color: var(--c-fe-l) !important; }
+[data-theme^="defne"] .chip .g-ooo { fill: var(--c-ooo); stroke: var(--c-ooo-l); }
+[data-theme^="defne"] .chip-legend .sw.g-ooo { background: var(--c-ooo) !important; border-color: var(--c-ooo-l) !important; }
+[data-theme^="defne"] .chip .g-fp { fill: var(--c-fp); stroke: var(--c-fp-l); }
+[data-theme^="defne"] .chip-legend .sw.g-fp { background: var(--c-fp) !important; border-color: var(--c-fp-l) !important; }
+[data-theme^="defne"] .chip .g-lsu { fill: var(--c-lsu); stroke: var(--c-lsu-l); }
+[data-theme^="defne"] .chip-legend .sw.g-lsu { background: var(--c-lsu) !important; border-color: var(--c-lsu-l) !important; }
+[data-theme^="defne"] .chip .g-sram { fill: var(--c-sram); stroke: var(--c-sram-l); }
+[data-theme^="defne"] .chip-legend .sw.g-sram { background: var(--c-sram) !important; border-color: var(--c-sram-l) !important; }
+[data-theme^="defne"] .chip .g-coh { fill: var(--c-coh); stroke: var(--c-coh-l); }
+[data-theme^="defne"] .chip-legend .sw.g-coh { background: var(--c-coh) !important; border-color: var(--c-coh-l) !important; }
+[data-theme^="defne"] .chip .g-io { fill: var(--c-io); stroke: var(--c-io-l); }
+[data-theme^="defne"] .chip-legend .sw.g-io { background: var(--c-io) !important; border-color: var(--c-io-l) !important; }
+[data-theme^="defne"] .chip .g-misc { fill: var(--c-misc); stroke: var(--c-misc-l); }
+[data-theme^="defne"] .chip-legend .sw.g-misc { background: var(--c-misc) !important; border-color: var(--c-misc-l) !important; }
+[data-theme^="defne"] .chip .dl, [data-theme^="defne"] .chip .gname { fill: var(--ink); }
+[data-theme^="defne"] .chip .ds { fill: var(--muted); }
+[data-theme^="defne"] .chip .ext-ln { stroke: var(--pad); }
+[data-theme^="defne"] .chip .ah-chip-p, [data-theme^="defne"] .chip .core-tag text, [data-theme^="defne"] .chip .ext:hover .ext-t { fill: var(--pad); }
+[data-theme^="defne"] .chip .core-tag:hover text { fill: var(--ink); }
+[data-theme="defne-light"] .chip .sram-ln { stroke: #6A3FD0; stroke-opacity: .1; }
+[data-theme="defne-light"] .chip .dblk:hover .b, [data-theme="defne-light"] .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
+[data-theme="defne-light"] .chip .dblk:focus-visible .b, [data-theme="defne-light"] .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
 /* Night theme: aqua depths with blush and dark pink glints */
 [data-theme="night"] body { background: radial-gradient(1100px 620px at 8% -8%, var(--n-glow-aqua), transparent 70%), radial-gradient(900px 560px at 100% 0%, var(--n-glow-pink), transparent 70%), var(--paper); background-attachment: fixed; }
 [data-theme="night"] header.top { background: rgba(6, 26, 33, .82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom-color: rgba(227, 105, 154, .28); }
@@ -793,7 +938,8 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
     <a class="brand" href="#/">All Knowledge</a>
     <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="side">All sections</button>
     <div class="search"><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"></div>
-    <button class="theme-btn" id="themeBtn" type="button" aria-label="Switch theme"></button>
+    <div class="theme-pick"><button class="theme-btn" id="themeBtn" type="button" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu"></button>
+      <div class="theme-menu" id="themeMenu" role="menu" aria-label="Theme" hidden></div></div>
     <button class="theme-btn" id="authBtn" type="button" title="Sign in to save across devices">Sign in</button>
   </div>
 </header>
@@ -902,7 +1048,8 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/theme.js?v=1763bf15"></script>
+<script src="js/friends.js?v=55c7fe9c"></script>
+<script src="js/theme.js?v=a95cbf27"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=b925a042"></script>
 </body>
