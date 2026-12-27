@@ -330,21 +330,28 @@ const FRIEND_SPOTS = [
   ["cloud", "r", 26, 20, true], ["letter", "r", 57, 80, true], ["heart", "r", 86, 80, true]
 ];
 
-/* Builds the friends once, on first use of a Defne theme. CSS hides them in the others. */
+/* Builds the friends of the Defne themes, or of the world that is on. CSS
+   hides them in the plain themes. */
 function buildFriends() {
-  if (document.getElementById("friends")) return;
+  const world = document.documentElement.getAttribute("data-world"), of = world || "defne", old = document.getElementById("friends");
+  if (old && old.dataset.of === of) return;
+  document.querySelectorAll("#friends, .friend-row").forEach(e => e.remove());
+  const own = world && worldFriends(world);
   const rail = side => `<div class="friend-rail ${side}">` + FRIEND_SPOTS.map((s, i) => s[1] !== side ? "" :
     `<div class="friend-spot${s[4] ? " wide" : ""}" style="top:${s[2]}%;left:${s[3]}%"><div class="friend-bob b${i % 3}" data-friend="${s[0]}" style="animation-delay:-${(i * 1.7).toFixed(1)}s">${friendSVG(s[0])}</div></div>`).join("") + "</div>";
   const box = document.createElement("div");
   box.id = "friends";
   box.setAttribute("aria-hidden", "true");
-  box.innerHTML = rail("l") + rail("r");
+  box.dataset.of = of;
+  box.innerHTML = own ? own.rails : rail("l") + rail("r");
   const row = document.createElement("div");
   row.className = "friend-row";
   row.setAttribute("aria-hidden", "true");
-  row.innerHTML = ["moon", "cat", "heart", "computer", "cloud", "mug", "letter", "chip", "heart", "ghost"].map((n, i) =>
+  row.innerHTML = own ? own.row : ["moon", "cat", "heart", "computer", "cloud", "mug", "letter", "chip", "heart", "ghost"].map((n, i) =>
     `<div class="friend-bob b${i % 3} small" data-friend="${n}" style="animation-delay:-${(i * 1.1).toFixed(1)}s">${friendSVG(n)}</div>`).join("");
   document.body.append(box, row);
+  if (buildFriends.ready) return;
+  buildFriends.ready = true;
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-friend]");
     if (el) pokeFriend(el);

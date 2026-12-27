@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>C++ STL Data Structures Drill</title>
 <script>
-  /* Follow the All Knowledge theme menu (shared "theme" key: night, pink = Mili, defne-light, defne-dark), live too.
+  /* Follow the All Knowledge theme menu (shared "theme" key: night, pink = Mili, defne-light, defne-dark,
+     and <world>-day or <world>-night), live too. data-look="pixel" is the square-cornered look.
      Inside the site's frame the page heading is the site's, so this one hides. */
   (function(){var d=document.documentElement;
-    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}d.setAttribute("data-theme",["pink","defne-light","defne-dark"].indexOf(t)<0?"night":t);}
+    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}var w=/^(sea)-(day|night)$/.test(t);
+      if(!w&&["pink","defne-light","defne-dark"].indexOf(t)<0)t="night";d.setAttribute("data-theme",t);d.setAttribute("data-look",w||t.indexOf("defne")===0?"pixel":"plain");}
     apply();addEventListener("storage",function(e){if(e.key==="theme")apply();});
     try{if(window.frameElement)d.classList.add("embedded");}catch(e){}})();
 </script>
@@ -18,7 +20,7 @@
 <style>
 :root{
   /* Layout: one centered column: mode + level pickers, a dot strip, then the question card.
-     Colors and fonts match the All Knowledge site: Mili (pastel, data-theme="pink"), Night, Defne Light and Defne Dark. */
+     Colors and fonts match the All Knowledge site: Mili (pastel, data-theme="pink"), Night, Defne Light, Defne Dark, and the worlds. */
   color-scheme: light;
   --bg:#FFFAFB; --ink:#37352F; --muted:#6B6964; --line:#EFE3E8; --card:#FFFFFF;
   --lav:#DFDDFB; --lav-ink:#5B3F96; --on-primary:#FFFFFF;
@@ -51,6 +53,23 @@
   --blue:#D6EBFF; --peach:#FFE4DA; --mint:#D8F3F3; --butter:#FFF3CC; --pink:#FFDCEE;
   --ok-ink:#1F6479; --bad-ink:#B0307A; --code-bg:#E5EEFF;
 }
+:root[data-theme="sea-night"]{
+  color-scheme: dark;
+  --bg:#062A30; --ink:#E9FFF6; --muted:#9BD2C8; --line:#1C5A5E; --card:#0B353B;
+  --lav:#1E4C4B; --lav-ink:#6FF0CF; --on-primary:#03151F;
+  --blue:#204067; --peach:#544033; --mint:#165153; --butter:#4F4F2D; --pink:#544341;
+  --ok-ink:#F2C94C; --bad-ink:#FFA488;
+  --code-bg:#072328; --field:#072328; --pre-bg:rgba(0,0,0,.25); --shadow:none;
+}
+:root[data-theme="sea-day"]{
+  color-scheme: light;
+  --bg:#E2F9F3; --ink:#0B3B45; --muted:#2F5F65; --line:#9BD8D0; --card:#FBFFFC;
+  --lav:#CCE0E3; --lav-ink:#006273; --on-primary:#FFFFFF;
+  --blue:#CFE1FF; --peach:#FFE1CE; --mint:#C5F1EC; --butter:#FBEFC9; --pink:#E5C3BD;
+  --ok-ink:#5F6D45; --bad-ink:#8F3828;
+  --code-bg:#E6F7F2; --field:#FBFFFC; --pre-bg:rgba(255,255,255,.75); --shadow:none;
+}
+/* end of the world colors */
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5}
 main{max-width:680px;margin:0 auto;padding:20px 16px 48px;display:flex;flex-direction:column;gap:16px}
@@ -107,8 +126,8 @@ pre{margin:0;background:var(--pre-bg);border-radius:10px;padding:10px 12px;font:
 [hidden]{display:none!important}
 /* Mili headings in mono, as on the site's pages. */
 :root[data-theme="pink"] h1{font-family:var(--mono);font-weight:500;letter-spacing:-.02em}
-:root[data-theme^="defne"] h1{font-family:"Jersey 10",var(--mono);font-weight:400;font-size:2.2rem}
-:root[data-theme^="defne"] :is(.card,.seg,.seg button,.btn,.fb,.hint,pre,textarea,.snip){border-radius:0}
+:root[data-look="pixel"] h1{font-family:"Jersey 10",var(--mono);font-weight:400;font-size:2.2rem}
+:root[data-look="pixel"] :is(.card,.seg,.seg button,.btn,.fb,.hint,pre,textarea,.snip){border-radius:0}
 /* Inside the site's frame: blend into the page, which already shows the title. */
 .embedded body{background:transparent}
 .embedded main{padding:0 0 8px;max-width:none}
