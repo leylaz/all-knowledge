@@ -1,4 +1,19 @@
-/* Midnight Bakery: a night bakery run by a witch's cat. See js/worlds/engine.js for the fields. */
+/* Midnight Bakery: a night bakery run by a witch's cat. See js/worlds/engine.js for the fields.
+   Ichigo, the strawberry daifuku, is a cameo for Mili: every click on it spells the name. */
+
+/* A giant daifuku lands, and a piping bag writes "Mili" across it. */
+function miliDaifuku(el) {
+  const text = nameRows("Mili"), w = 33, h = 21, tw = text[0].length, tx = (w - tw) / 2, inset = [8, 5, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2];
+  let art = nameRect(12, 0, 4, 1, "#62C98C") + nameRect(17, 0, 4, 1, "#62C98C") + nameRect(12, 1, 9, 5, "var(--sp-line)") + nameRect(13, 1, 7, 5, "#EE5D67") +
+    [[14, 2], [17, 2], [15, 4], [18, 4]].map(([x, y]) => nameRect(x, y, 1, 1, "#FFE9A8")).join("");
+  inset.forEach((n, i) => { art += nameRect(n, i + 4, w - 2 * n, 1, "var(--sp-line)"); });
+  inset.slice(0, -1).forEach((n, i) => {
+    if (i) art += nameRect(Math.max(n, inset[i - 1]) + 1, i + 4, w - 2 * Math.max(n, inset[i - 1]) - 2, 1, i > 12 ? "#FFC3DD" : "#FFF6FA");
+  });
+  const d = worldBits([["heart", -82, -120, 2, 3], ["heart", 82, -120, 2.15, 3]], el, 3800);
+  d.insertAdjacentHTML("afterbegin", `<div class="mili-mochi">${nameSVG("", w, h, art + `<g class="mili-icing">${nameDots(text, tx, 7, "#C2307A")}</g>`)}<span class="mili-bag">${worldSVG("bag")}</span></div>`);
+  nameFit(d, el, w * 5 / 2, 145);
+}
 
 WORLDS.bakery = {
   name: "Midnight Bakery", icon: "cupcake", start: "day", file: "oven.exe", win: "cookie", walker: "toast",
@@ -13,8 +28,11 @@ WORLDS.bakery = {
     ["cauldron", "Bubbles", "Soup of the day: unclear.", [{ go: "squish", bits: bitUp(["bubble", "leaf", "star"], 7, 3) }, { go: "buzz", bits: [bitSay("needs salt")] }]],
     ["cupcake", "Sprinkle", "Overdressed for every occasion.", [{ go: "spin", bits: bitRing(["sprinkle", "sprinkle2", "sprinkle3"], 12, 62, 3) }, { go: "tilt", bits: [bitSay("ta-da!")] }]],
     ["onigiri", "Riku", "Calm. Triangular. Reliable.", [{ go: "tilt", bits: [bitSay("nom?")] }, { go: "hop", bits: [["leaf", -44, -40, .1, 3], ["leaf", 44, -40, .2, 3], ["heart", 0, -64, .3, 3]] }]],
-    ["pudding", "Flan", "Structurally optimistic.", [{ go: "squish", bits: [bitSay("boing")] }, { go: "buzz", bits: [bitSay("jiggle jiggle")] }]]
+    ["pudding", "Flan", "Structurally optimistic.", [{ go: "squish", bits: [bitSay("boing")] }, { go: "buzz", bits: [bitSay("jiggle jiggle")] }]],
+    ["daifuku", "Ichigo", "Strawberry daifuku. The icing has a favorite name.", [{ go: "squish", run: miliDaifuku }, { go: "hop", run: el => miliLetters(el, "berry") }]]
   ],
+  spots: [[0, "l", 12, 50], ["s0", "l", 27, 26], [1, "l", 40, 56], ["s1", "l", 54, 76], [2, "l", 66, 44], ["s2", "l", 80, 72],
+    [3, "r", 12, 50], ["s1", "r", 24, 74], [4, "r", 37, 46], [7, "r", 52, 50], [5, "r", 66, 56], ["s0", "r", 80, 30]],
   hue: ["#EE8F9C", "#B98AD0", "#F0A35E", "#8DBB6E", "#D09B78"],
   paint({ W, H, M, bx, pal, hue, mix, rnd, R, side }) {
     /* Striped wallpaper, a tiled floor, and a shelf of jars on each side. */
@@ -53,6 +71,36 @@ WORLDS.bakery = {
 };
 
 Object.assign(WORLD_SPRITES, {
+  daifuku: { m: 1, face: "W", px: [
+    "......ll",
+    "....KlRR",
+    "....KRRR",
+    "..KKKRYR",
+    ".KWWWKRR",
+    "KWWWWWKK",
+    "KWWWWWWW",
+    "KWWEWWWW",
+    "KWWFWWWW",
+    "KWPPWWWh",
+    "KMWWWWWW",
+    ".KMMMMMM",
+    "..KKKKKK"] },
+  berry: { px: [
+    ".l.l.",
+    "KlllK",
+    "KRRRK",
+    "KRYRK",
+    ".KRK.",
+    "..K.."] },
+  bag: { px: [
+    ".....KKKK",
+    "....KSSPK",
+    "...KSSPK.",
+    "..KSSPK..",
+    "..KSPK...",
+    ".KgKK....",
+    ".Kg......",
+    "h........"] },
   toast: { m: 1, face: "A", px: [
     ".KKKKKK",
     "Kaaaaaa",

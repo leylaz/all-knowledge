@@ -1,24 +1,9 @@
 /* Cloud Nine Post: the post office above the weather. See js/worlds/engine.js for the fields.
    Its ballet friends (shoes, swan, music box) are a cameo for Mili: every click on one spells the name. */
 
-/* The name in big pixel letters, 9 rows tall. The l has a foot, so it can't pass for an i. */
-const MILI_FONT = {
-  M: [".......", ".......", "XX...XX", "XXX.XXX", "XXXXXXX", "XX.X.XX", "XX...XX", "XX...XX", "XX...XX"],
-  i: ["..", "XX", "XX", "..", "XX", "XX", "XX", "XX", "XX"],
-  l: ["XX..", "XX..", "XX..", "XX..", "XX..", "XX..", "XX..", "XXXX", ".XXX"]
-};
-
-/* Keeps a surprise of this half width inside the window and below the header. */
-function miliFit(d, el, half) {
-  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, top = r.top + r.height / 2 - 140;
-  const head = Math.max(0, document.querySelector("header.top").getBoundingClientRect().bottom), W = document.documentElement.clientWidth;
-  d.style.marginLeft = Math.max(half + 6 - x, Math.min(0, W - half - 6 - x)) + "px";
-  d.style.marginTop = Math.max(0, head - top) + "px";
-}
-
 /* A satin ribbon unrolls with "Mili" woven in. Each column is a group, so a wave can run along it. */
 function miliRibbon(el) {
-  const text = MILI_FONT.M.map((_, y) => [..."Mili"].map(c => MILI_FONT[c][y]).join("..")), pad = 9, w = text[0].length + 2 * pad;
+  const text = nameRows("Mili"), pad = 9, w = text[0].length + 2 * pad;
   let cols = "";
   for (let x = 0; x < w; x++) {
     const end = Math.min(x, w - 1 - x), tail = end < 6, y0 = tail ? 3 : 0;   /* the tails hang a little lower, behind */
@@ -34,7 +19,7 @@ function miliRibbon(el) {
   }
   const d = worldBits([["blossom", -70, -122, .5, 3], ["blossom", 72, -118, .7, 3], ["petal", -30, -132, .8, 3], ["petal", 34, -130, .6, 3]], el, 3200);
   d.insertAdjacentHTML("afterbegin", `<svg class="friend mili-ribbon" shape-rendering="crispEdges" viewBox="0 0 ${w} 17" style="--w:${w};--h:17">${cols}</svg>`);
-  miliFit(d, el, w * 2);
+  nameFit(d, el, w * 2, 140);
 }
 
 /* The letters leap out one after another and land in a row, with extras around them. */
@@ -42,8 +27,11 @@ function miliLetters(el, extra) {
   const d = worldBits([["miliM", -46, -86, 0, 5], ["milii", -8, -86, .12, 5], ["milil", 23, -86, .24, 5], ["milii", 54, -86, .36, 5],
     [extra, -84, -40, .3, 3], [extra, 84, -44, .5, 3], ["petal", -66, 30, .6, 3], ["petal", 68, 26, .4, 3]], el, 3200);
   d.classList.add("slow");
-  miliFit(d, el, 96);
+  nameFit(d, el, 96, 140);
 }
+
+/* A falling petal, turning. */
+const SAKURA = [[".hh", "hpp", "pp."], ["hhp.", ".ppp"], ["hh.", "pph", ".pp"], [".h", "hp", "pp", "p."]];
 
 WORLDS.sky = {
   name: "Cloud Nine Post", icon: "sheep", start: "day", file: "airmail.exe", win: "letter", walker: "sheep",
@@ -78,8 +66,8 @@ WORLDS.sky = {
       }
     });
   },
-  frame({ W, H, cx, pal, day, bits, mix, rnd, R, disc, side }, t) {
-    /* Stars at night, drifting clouds, and birds by day */
+  frame({ W, H, M, cx, pal, day, bits, mix, rnd, R, disc, side }, t) {
+    /* Stars at night, drifting clouds, and by day birds and cherry petals */
     if (!day) bits.forEach(b => { if (Math.sin(t * 1.5 + b.i * 2) > -.4) R(cx, mix(pal.paper, "#FFF3D6", side(b.x) ? .8 : .35), b.x, b.y * .75); });
     const c = day ? "#FFFFFF" : mix(pal.paper2, pal.edge, .35);
     for (let k = 0; k < 6; k++) {
@@ -89,6 +77,15 @@ WORLDS.sky = {
     if (day) for (let k = 0; k < 4; k++) {
       const x = W - ((t * 6 + k * 9 + (k > 1 ? 70 : 0)) % (W + 40)) + 20, y = 40 + k * 4, f = Math.floor(t * 4 + k) % 2;
       if (side(x)) { R(cx, pal.near, x, y - f, 2); R(cx, pal.near, x + 2, y + 1 - f); R(cx, pal.near, x + 3, y - f, 2); }
+    }
+    /* Sakura season: petals flutter down on the wind, turning as they go. Most
+       keep to the margins, and the few behind the text are pale. */
+    if (day) for (let i = 0; i < 48; i++) {
+      const y = (rnd(i + 230) * (H + 8) + t * (3 + rnd(i + 200) * 4)) % (H + 8) - 4, sway = Math.sin(t * .8 + i) * 4 - t * (1 + rnd(i + 290));
+      const at = i % 6 && M > 8, span = at ? M : W, x = ((rnd(i + 260) * span + sway) % span + span) % span + (at && i % 2 ? W - M : 0);
+      const near = side(x), ink = near ? "#F58DB8" : mix(pal.paper, "#F58DB8", .3), hi = near ? "#FFC3DD" : mix(pal.paper, "#F58DB8", .18);
+      if (y < 20) continue;
+      SAKURA[Math.floor(t * 2 + i) % 4].forEach((r, dy) => [...r].forEach((c, dx) => { if (c !== ".") R(cx, c === "h" ? hi : ink, x + dx, y + dy); }));
     }
   },
   /* A paper plane glides off from the click. */
@@ -327,8 +324,8 @@ Object.assign(WORLD_SPRITES, {
 });
 
 /* Each letter as a sprite of its own: pink, with an outline. */
-for (const [c, rows] of Object.entries(MILI_FONT)) {
-  const at = (x, y) => (rows[y] || "")[x] === "X";
+for (const c of "Mil") {
+  const rows = NAME_FONT[c], at = (x, y) => (rows[y] || "")[x] === "X";
   WORLD_SPRITES["mili" + c] = { px: Array.from({ length: 11 }, (_, y) => Array.from({ length: rows[0].length + 2 }, (_, x) =>
     at(x - 1, y - 1) ? "h" : [-1, 0, 1].some(i => [-1, 0, 1].some(j => at(x - 1 + i, y - 1 + j))) ? "W" : ".").join("")) };
 }
