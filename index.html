@@ -1051,6 +1051,36 @@ header.top { position: relative; z-index: 30; }
 @keyframes mavi-k0 { 0% { opacity: 0; } 8%, 100% { opacity: 1; } } @keyframes mavi-k1 { 0% { opacity: 0; } 18%, 100% { opacity: 1; } }
 @keyframes mavi-k2 { 0% { opacity: 0; } 28%, 100% { opacity: 1; } } @keyframes mavi-k3 { 0% { opacity: 0; } 38%, 100% { opacity: 1; } }
 .mavi-away #friends [data-friend="cat"] { visibility: hidden; pointer-events: none; }
+/* Mavi and the kitten asleep (maviNap), also in the focus timer */
+.napping > .friend { visibility: hidden; }
+.nap-pair { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); }
+.nap-pair > .friend, .focus-cat:is(.focus, .pause) > .friend { transform-origin: 50% 100%; animation: nap-breathe 3.2s steps(3) infinite alternate; }
+@keyframes nap-breathe { from { transform: none; } to { transform: scaleY(.93); } }
+.nap-zzz { position: absolute; left: 34%; bottom: 100%; font: 400 1.5rem/1 var(--pixel); color: var(--pad); }
+.nap-zzz b { position: absolute; left: 0; bottom: 0; font-weight: 400; opacity: 0; animation: nap-z 3.6s steps(18) infinite; } .nap-zzz b:nth-child(2) { animation-delay: 1.2s; } .nap-zzz b:nth-child(3) { animation-delay: 2.4s; }
+@keyframes nap-z { 0% { opacity: 0; transform: none; } 15%, 60% { opacity: 1; } 100% { opacity: 0; transform: translate(20px, -34px) scale(1.4); } }
+.nap-hop { position: fixed; left: 0; top: 0; z-index: 12; --z: 3; pointer-events: none; }
+.nap-hop .step-a, .nap-hop .step-b { animation-duration: .38s; }
+.kitten-away .prance { visibility: hidden; pointer-events: none; }
+/* The focus timer (js/focus.js) */
+#focusBtn { min-width: 66px; justify-content: center; font-variant-numeric: tabular-nums; }
+.focus-win { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 20; width: 206px; font-family: var(--pixel); color: var(--ink); background: var(--surface); border: 2px solid var(--edge-line); box-shadow: 5px 5px 0 var(--drop); }
+.focus-win[hidden] { display: none; }
+.focus-bar { display: flex; align-items: center; justify-content: space-between; padding: 3px 5px 3px 10px; font-size: 1.25rem; line-height: 1.2; color: var(--bar-ink); background: var(--bar); border-bottom: 2px solid var(--edge-line); }
+.focus-win button { font: 400 1.2rem/1.1 var(--pixel); color: var(--bar-ink); background: var(--bar); border: 2px solid var(--edge-line); border-radius: 0; cursor: pointer; }
+.focus-win button:focus-visible { outline: 3px solid var(--pad); outline-offset: 2px; }
+.focus-win button:active { transform: translate(1px, 1px); } .focus-win button:disabled { opacity: .4; cursor: default; }
+.focus-win .focus-hide { width: 26px; height: 24px; padding: 0 0 6px; color: var(--ink); background: var(--surface); }
+.focus-room { --z: 4; display: flex; align-items: flex-end; justify-content: center; height: 92px; margin: 0 12px; border-bottom: 4px solid var(--pad); }
+.focus-cat { position: relative; } .focus-cat.stretch > .friend { transform-origin: 85% 100%; animation: focus-stretch .8s steps(4) 3 alternate; }
+@keyframes focus-stretch { from { transform: none; } to { transform: scale(1.1, .92); } }
+.focus-cat .friend-says { left: auto !important; right: 50%; margin-right: -100px; }
+.focus-time { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 8px; font-size: 2.7rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.focus-time button { width: 30px; height: 30px; padding: 0; font-size: 1.5rem; }
+.focus-win:not([data-phase="idle"], [data-phase="over"]) .focus-time button, .focus-win:is([data-phase="idle"], [data-phase="over"]) [data-do="stop"], .focus-win[data-phase="over"] .focus-time { display: none; }
+.focus-say { margin: 2px 8px 0; font-size: 1.15rem; line-height: 1.2; text-align: center; color: var(--muted); }
+.focus-btns { display: flex; gap: 8px; padding: 9px 12px 12px; } .focus-btns button { flex: 1 1 auto; min-height: 34px; padding: 0 6px; white-space: nowrap; box-shadow: 2px 2px 0 var(--drop); }
+@media print { .focus-win, .nap-hop { display: none; } }
 .go-bat > .friend { animation: mavi-bat .6s .1s steps(6) both; transform-origin: 50% 100%; }
 @keyframes mavi-bat { 35% { transform: translateX(5px) rotate(8deg); } 60%, 80% { transform: translateX(-9px) rotate(-14deg); } }
 .go-hop > .friend { animation: fx-hop .5s steps(5) 3; }
@@ -1187,8 +1217,8 @@ header.top { position: relative; z-index: 30; }
 @keyframes world-across { from { transform: translate(var(--sx), 0); } 50% { transform: translate(calc(var(--sx) + 40vw), -90px) rotate(-6deg); } to { transform: translate(calc(var(--sx) + 110vw), -20px) rotate(6deg); } }
 .world-dark { position: fixed; inset: 0; z-index: 40; pointer-events: none; animation: world-dark 6s steps(24) both; background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255, 233, 168, .12) 0 70px, rgba(2, 10, 16, .55) 130px, rgba(2, 10, 16, .93) 240px); }
 @keyframes world-dark { 0%, 100% { opacity: 0; } 8%, 92% { opacity: 1; } }
-.friends-still :is(.world-walker, .world-walker > .friend, .step-a, .step-b) { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) { .world-walker, .world-walker > .friend, .step-a, .step-b, .world-plant .friend, .world-parade > div { animation: none !important; } .world-parade, .world-flyer { display: none; } }
+.friends-still :is(.world-walker, .world-walker > .friend, .step-a, .step-b, .nap-pair > .friend, .nap-zzz b, .focus-cat > .friend) { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .nap-zzz b { opacity: 1; } .nap-zzz b:nth-child(2) { transform: translate(10px, -14px); } .nap-zzz b:nth-child(3) { transform: translate(20px, -28px); } .nap-pair > .friend, .nap-zzz b, .focus-cat > .friend, .world-walker, .world-walker > .friend, .step-a, .step-b, .world-plant .friend, .world-parade > div { animation: none !important; } .world-parade, .world-flyer { display: none; } }
 @media print { #worldScene, .world-fx, .world-plant, .world-track, .world-cast { display: none !important; } [data-world] .note { border: 0; box-shadow: none; padding: 0; } }
 /* Defne theme and worlds: the chip */
 [data-look="pixel"] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
@@ -1341,6 +1371,7 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
     <div class="search"><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"></div>
     <div class="theme-pick"><button class="theme-btn" id="themeBtn" type="button" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu"></button>
       <div class="theme-menu" id="themeMenu" role="menu" aria-label="Theme" hidden></div></div>
+    <button class="theme-btn" id="focusBtn" type="button" aria-expanded="false">Focus</button>
     <button class="theme-btn" id="authBtn" type="button" title="Sign in to save across devices">Sign in</button>
   </div>
 </header>
@@ -1449,16 +1480,17 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/names.js?v=3b403936"></script>
-<script src="js/friends.js?v=597b28c6"></script>
+<script src="js/names.js?v=09182714"></script>
+<script src="js/friends.js?v=09d93caa"></script>
 <script src="js/worlds/engine.js?v=38e8f45a"></script>
 <script src="js/worlds/sea.js?v=1609d986"></script>
 <script src="js/worlds/sky.js?v=e30e4599"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=737c3968"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
+<script src="js/focus.js?v=aa947e77"></script>
 <script src="js/theme.js?v=9dbbe21a"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
-<script src="js/app.js?v=b925a042"></script>
+<script src="js/app.js?v=23cabff0"></script>
 </body>
 </html>

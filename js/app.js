@@ -1764,5 +1764,6 @@ q.addEventListener("input", () => {
 
 window.addEventListener("hashchange", route);
 if (typeof initThemeToggle === "function") initThemeToggle();
+if (typeof initFocus === "function") initFocus();
 route();
 initAuth();

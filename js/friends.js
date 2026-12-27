@@ -54,6 +54,40 @@ const FRIENDS = {
     "..KwwwwKKKwwwwK..",
     "...KwwwK.KwwwK...",
     "...KKKKK.KKKKK..."] },
+  /* Mavi curled up, stretching after a nap, and the kitten curled up. */
+  catNap: { px: [
+    "..K....K...........",
+    ".KgK..KgK.KKKKKK...",
+    ".KPgKKgPKKggdgdgKK.",
+    ".KgdggdgKggggdgdggK",
+    "KgggwwgggKggggggggK",
+    "KgNNwwNNgKggggggggK",
+    "KPgwPPwgPKgwwwwwggK",
+    ".KwwddwwKKKKKKKwggK",
+    "..KKwwwKwwgggggggK.",
+    "...KKKKKKKKKKKKKK.."] },
+  catStretch: { px: [
+    "................KK..",
+    "...............KwwK.",
+    "...............KggK.",
+    "..K....K....KKKKggK.",
+    ".KgK..KgK.KKgdgdggK.",
+    ".KPgKKgPKKggdgdgggK.",
+    ".KgdggdgKgggggggggK.",
+    "KgggwwgggKggggggwwK.",
+    "KgNNwwNNgKgwwwwKwwK.",
+    "KPgwPPwgPKwwKKKKwwK.",
+    "KKwwddwwKKwwwK.KwwK.",
+    ".KwwwwwwwwwwKK.KwwK.",
+    "..KKKKKKKKKK....KK.."] },
+  kittenNap: { px: [
+    ".K..K......",
+    "KgKKgKKKK..",
+    "KggggKgdgK.",
+    "KNwwNKgdggK",
+    "KPwwPKwwggK",
+    ".KKKKwwggK.",
+    "..KKKKKKK.."] },
   /* The Defne icon in the theme menu. */
   blueberry: { px: [
     "...KKKKKK...",
@@ -404,12 +438,15 @@ function buildFriends() {
   });
   window.addEventListener("hashchange", () => document.querySelectorAll(".mavi-yarn").forEach(y => { if (y.dataset.at !== maviPage()) y.gone(); }));
   /* Now and then a cloud rains by itself, unless movement is off. */
+  let naps = 0;
   setInterval(() => {
     const root = document.documentElement;
     if (document.hidden || !root.getAttribute("data-theme").startsWith("defne") || root.classList.contains("friends-still") ||
         window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const clouds = [...document.querySelectorAll('[data-friend="cloud"]')].filter(c => c.offsetParent !== null);
     if (clouds.length) pokeFriend(clouds[Math.floor(Math.random() * clouds.length)], 1);
+    /* About every three minutes, the first time after one. */
+    if (++naps % 7 === 2) maviNap();
   }, 24000);
 }
 
@@ -533,12 +570,66 @@ function maviAway(el) {
   setTimeout(() => document.documentElement.classList.remove("mavi-away"), 4400);
 }
 
+/* ---------- The nap ----------
+   Now and then the kitten hops off the chip, over to Mavi, and they nap curled
+   up together. Then he hops back. Pressing Mavi wakes them. It needs a Mavi on
+   screen, and on a page without the chip the kitten comes from the text's edge.
+   maviNap.wake is set while it runs, and maviNap.at is the Mavi he went to. */
+const NAP_ZZZ = '<span class="nap-zzz"><b>z</b><b>z</b><b>z</b></span>', NAP_MS = 22000;
+function maviNap() {
+  if (maviNap.at) return;
+  const inView = e => { const r = e.getBoundingClientRect(); return r.width && r.top > 60 && r.bottom < innerHeight && r.left >= 0 && r.right <= innerWidth && getComputedStyle(e).visibility === "visible"; };
+  const el = [...document.querySelectorAll('[data-friend="cat"]')].find(e => inView(e) && !e.classList.contains("poked") && !e.querySelector(".mavi-yarn"));
+  if (!el) return;
+  const root = document.documentElement, z = 3, w = FRIENDS.kitten.px[0].length * z, h = FRIENDS.kitten.px.length * z;
+  /* His place on the chip, or where he would come in when that is out of sight. */
+  const home = () => {
+    const k = document.querySelector(".prance"), r = k && k.getBoundingClientRect(), m = el.getBoundingClientRect(), mid = innerWidth / 2;
+    if (r && r.top > 60 && r.bottom < innerHeight) return [r.left, r.top];
+    return [m.left < mid ? Math.max(m.right + 40, mid - 590) : Math.min(m.left - 40 - w, mid + 590 - w), m.bottom - h];
+  };
+  const beside = () => { const m = el.getBoundingClientRect(); return [m.left + m.width / 2 - w / 2, m.bottom - h]; };
+  const hop = (from, to, then) => {
+    if (!maviMoves()) { then(); return; }
+    const k = document.createElement("div"), n = Math.max(2, Math.round(Math.hypot(to[0] - from[0], to[1] - from[1]) / 110)), flip = to[0] > from[0] ? -1 : 1;
+    k.className = "nap-hop";
+    k.innerHTML = kittenSVG();
+    document.body.append(k);
+    k.animate(Array.from({ length: n * 6 + 1 }, (_, i) => {
+      const t = i / (n * 6), up = Math.sin(i % 6 / 6 * Math.PI) * 34;
+      return { transform: `translate(${Math.round(from[0] + (to[0] - from[0]) * t)}px, ${Math.round(from[1] + (to[1] - from[1]) * t - up)}px) scaleX(${flip})`, easing: "steps(2)" };
+    }), { duration: n * 380, fill: "both" }).onfinish = () => { k.remove(); then(); };
+  };
+  let timer = 0;
+  const over = () => { maviNap.at = null; root.classList.remove("kitten-away"); };
+  maviNap.at = el;
+  root.classList.add("kitten-away");
+  hop(home(), beside(), () => {
+    if (!el.isConnected || el.classList.contains("poked") || el.querySelector(".mavi-yarn")) { hop(beside(), home(), over); return; }
+    const pair = document.createElement("div"), put = (n, dx, dy) => fxDots(FRIENDS[n].px, dx, dy);
+    pair.className = "nap-pair";
+    pair.innerHTML = nameSVG("", 26, 11, put("catNap", 0, 0) + put("kittenNap", 15, 4)) + NAP_ZZZ;
+    el.append(pair);
+    el.classList.add("napping");
+    maviNap.wake = () => {
+      clearTimeout(timer);
+      maviNap.wake = null;
+      const there = el.isConnected;
+      pair.remove();
+      el.classList.remove("napping");
+      if (there) hop(beside(), home(), over); else over();
+    };
+    timer = setTimeout(() => maviNap.wake(), NAP_MS);
+  });
+}
+
 const FRIEND_FX = {
   cat: [
     { says: "Hi Defne", move: "bat", run: maviYarn, ms: 1000 },
     { says: "Hi Defne", move: "hop", bits: [["heart", -36, -58, 0, 2], ["heart", 0, -62, .15, 3], ["heart", 36, -60, .3, 2], ["heart", -16, -78, .5, 2], ["heart", 20, -84, .65, 2]] },
     { says: "Hi Defne", move: "hop", bits: [["\"meow!", -70, -14, .7]], front: () => fxProp("fx-snack", "fish") }],
   kitten: [
+    { bits: [["\"mew!", 0, -58, .1]], run: maviNap },
     { move: "hop", bits: [["\"mew!", 0, -58, .1], ["heart", -40, -36, .2, 2], ["heart", 40, -40, .35, 2]] },
     { move: "spin", bits: [["yarn", -46, -30, 0, 2], ["star", 0, -58, .15, 2], ["yarn", 46, -30, .3, 2]] }],
   mug: [
@@ -576,6 +667,7 @@ const FRIEND_FX = {
 
 /* Plays surprise n, or the friend's next one. */
 function pokeFriend(el, n) {
+  if (maviNap.wake && maviNap.at === el) { maviNap.wake(); return; }   /* a press wakes the nap */
   const list = FRIEND_FX[el.dataset.friend];
   if (!list || el.classList.contains("poked")) return;
   if (n === undefined) {

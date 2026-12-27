@@ -34,6 +34,10 @@ const SAY_FONT = {
   r: ["...", "...", "X.X", "XX.", "X..", "X..", "X.."],
   s: ["....", "....", ".XXX", "X...", ".XX.", "...X", "XXX."],
   h: ["X...", "X...", "XXX.", "X..X", "X..X", "X..X", "X..X"],
+  M: ["X...X", "XX.XX", "X.X.X", "X.X.X", "X...X", "X...X", "X...X"],
+  o: ["....", "....", ".XX.", "X..X", "X..X", "X..X", ".XX."],
+  w: [".....", ".....", "X...X", "X...X", "X.X.X", "X.X.X", ".X.X."],
+  "!": ["X", "X", "X", "X", "X", ".", "X"],
   " ": ["..", "..", "..", "..", "..", "..", ".."],
   "♥": [".......", ".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."]
 };
@@ -43,7 +47,7 @@ const SAY_MS = 2000;
    grid as the sprites. The words type themselves, and the tail's tip points
    back down at the friend. Near the window's edge the bubble slides left while
    the tail stays put. It plays alone: the friend's surprise starts SAY_MS later. */
-function friendSays(el, text) {
+function friendSays(el, text, ms = SAY_MS) {
   const z = 3, line = "var(--sp-line)", glyphs = [...text + " ♥"].map(c => SAY_FONT[c]);
   const w = glyphs.reduce((n, g) => n + g[0].length + 1, -1) + 10, h = 15, r = el.getBoundingClientRect(), gap = 10;
   const over = r.left + r.width / 2 + gap + (w + 2) * z + 6 - document.documentElement.clientWidth;
@@ -63,10 +67,10 @@ function friendSays(el, text) {
   el.querySelectorAll(".friend-says").forEach(b => b.remove());
   const b = document.createElement("div");
   b.className = "friend-says";
-  b.style.cssText = `--z:${z};--ms:${SAY_MS}ms;left:calc(50% + ${gap}px)`;
+  b.style.cssText = `--z:${z};--ms:${ms}ms;left:calc(50% + ${gap}px)`;
   b.innerHTML = nameSVG("", w + 2, h + 4, art);
   el.append(b);
-  setTimeout(() => b.remove(), SAY_MS);
+  setTimeout(() => b.remove(), ms);
 }
 
 /* Says the friend's line, if it has one, and only then runs its surprise.
