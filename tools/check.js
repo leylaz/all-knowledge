@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Repo checks: run `node tools/check.js` before every commit.
-   Loads js/site.js, every sections/ file, and js/diagrams.js in the order
-   index.html lists them, then checks links, anchors, practice problems,
+   Loads js/site.js, every notes file (FILES in tools/manifest.js), and
+   js/diagrams.js, then checks links, anchors, practice problems,
    and the home-page tabs and grids. Exits 1 on any error. */
 const fs = require("fs");
 const path = require("path");
@@ -16,26 +16,32 @@ const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const tags = [...html.matchAll(/<script src="([^"?]+)(?:\?v=([^"]*))?"><\/script>/g)].filter(m => !/^https?:/.test(m[1]));
 const scripts = tags.map(m => m[1]);
 const { stamp } = require("./stamp.js");
+const { FILES, loadNotes, build } = require("./manifest.js");
 for (const [, s, v] of tags) {
   if (!fs.existsSync(path.join(ROOT, s))) err("index.html", `script ${s} does not exist`);
   else if (v !== stamp(s)) err("index.html", `script ${s} has a stale cache stamp, run node tools/stamp.js`);
 }
 for (const dir of ["js", "sections", "coding"])
   for (const f of fs.readdirSync(path.join(ROOT, dir)))
-    if (f.endsWith(".js") && !scripts.includes(`${dir}/${f}`)) err("index.html", `${dir}/${f} is never loaded`);
+    if (f.endsWith(".js") && !scripts.includes(`${dir}/${f}`) && !FILES.includes(`${dir}/${f}`)) err("tools/manifest.js", `${dir}/${f} is never loaded, add it to FILES`);
+for (const f of FILES) if (scripts.includes(f)) err("index.html", `${f} loads on demand, so it needs no script tag`);
 
 /* Only data files run here; js/app.js and the widget scripts need a DOM. */
-const DATA = new Set(["js/site.js", "js/diagrams.js", "js/glossary.js", "js/calc.js", "js/trace.js", "js/visual.js", "coding/interview.js"]);
+const DATA = new Set(["js/site.js", "js/diagrams.js", "js/glossary.js", "js/calc.js", "js/trace.js", "js/visual.js"]);
 /* Top-level consts aren't properties of the context, so copy them out. */
 const EXPOSE = "\n;" + ["REGIONS", "NOTES", "TABS", "GLOSSARY", "CALCS", "TRACES", "ANIMS"].map(k => `if (typeof ${k} !== "undefined") globalThis.${k} = ${k};`).join(" ");
 const ctx = vm.createContext({ console, window: {}, document: undefined });
-for (const s of scripts) {
-  if (!(DATA.has(s) || s.startsWith("sections/"))) continue;
+const runFile = s => {
   const code = fs.readFileSync(path.join(ROOT, s), "utf8");
   try { vm.runInContext(code + EXPOSE, ctx, { filename: s }); }
   catch (e) { err(s, `failed to load: ${e.message}`); }
-}
-for (const s of scripts.filter(s => !DATA.has(s) && !s.startsWith("sections/") && s.endsWith(".js"))) {
+};
+const fileOf = loadNotes(ctx, runFile);
+for (const s of scripts) if (DATA.has(s) && s !== "js/site.js") runFile(s);
+const manifestPath = path.join(ROOT, "js/manifest.js");
+if (!fs.existsSync(manifestPath) || fs.readFileSync(manifestPath, "utf8").replace(/\r\n/g, "\n") !== build(stamp, ctx, fileOf))
+  err("js/manifest.js", "is out of date, run node tools/stamp.js");
+for (const s of scripts.filter(s => !DATA.has(s) && s.endsWith(".js"))) {
   try { new vm.Script(fs.readFileSync(path.join(ROOT, s), "utf8"), { filename: s }); }
   catch (e) { err(s, `syntax error: ${e.message}`); }
 }
@@ -95,7 +101,7 @@ function checkHref(where, href) {
   if (parts[0] === "r") { page = regionById.get(parts[1]); parts.shift(); }
   else page = byId.get(parts[0]);
   if (!page) return err(where, `link ${href} points to no page`);
-  if (parts[1] && !secIds(page).has(parts[1]) && !(page.cats || []).includes(parts[1])) err(where, `link ${href} points to no section`);
+  if (parts[1] && !secIds(page).has(parts[1])) err(where, `link ${href} points to no section`);
 }
 const hrefsIn = s => [...String(s).matchAll(/href="(#[^"]*)"/g)].map(m => m[1]);
 const practiceText = p => JSON.stringify(p || "");
@@ -126,7 +132,7 @@ for (const p of [...REGIONS.map(r => ["r/" + r.id, r]), ...NOTES.map(n => [n.id,
 /* ---------- Practice problems ---------- */
 for (const p of [...REGIONS.map(r => ["r/" + r.id, r]), ...NOTES.map(n => [n.id, n])]) {
   const [where, page] = p;
-  if (INTV_REGIONS.includes(page.region) || INTV_REGIONS.includes(where.slice(2)) || where === "r/todo" || where === "r/cal" || where === "r/cppd" || page.noPractice) continue;
+  if (INTV_REGIONS.includes(page.region) || INTV_REGIONS.includes(where.slice(2)) || where === "r/todo" || where === "r/cal" || page.noPractice) continue;
   const pr = page.practice;
   if (!pr || !(pr.guided || []).length || !(pr.interview || []).length) err(where, "needs Guided and Interview Level practice problems");
   else for (const x of [...pr.guided, ...pr.interview]) if (!x.q || !x.a) err(where, "a practice problem is missing its question or answer");
@@ -156,7 +162,7 @@ for (const id of grids.keys()) if (!TABS.some(t => t.id === id)) err("index.html
 /* Script order is region order, so each tab's regions load in one run. */
 const loadOrder = REGIONS.map(r => tabOf.get(r.id));
 TABS.forEach(t => { const first = loadOrder.indexOf(t.id), last = loadOrder.lastIndexOf(t.id);
-  if (loadOrder.slice(first, last + 1).some(x => x !== t.id)) err("index.html", `regions of tab "${t.id}" are not loaded together`); });
+  if (loadOrder.slice(first, last + 1).some(x => x !== t.id)) err("tools/manifest.js", `regions of tab "${t.id}" are not loaded together`); });
 
 /* ---------- Titles in title case (first letter of each major word) ---------- */
 const SMALL = new Set(["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs.", "with", "from", "into", "per", "via"]);

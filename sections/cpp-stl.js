@@ -1,8 +1,6 @@
 /* Section: Using C++ and the STL (region id "stl")
    One region of the die plus its pages, in display order.
-   Moved here from the study guide inside the C++ STL Data Structures Drill
-   (cpp-drill/), which links back to these pages. The mechanisms behind
-   these rules are in the regions cpph, cppm and cppr (sections/cpp-*.js). */
+   The mechanisms behind these rules are in the regions cpph, cppm and cppr (sections/cpp-*.js). */
 
 section({
   id: "stl",
@@ -10,7 +8,7 @@ section({
   cap: "Containers, iterators, classes, ownership, templates, and layout for writing a C++ simulator",
   sections: [{ id: "pages", label: "How the Pages Fit Together" }, { id: "cheat", label: "Syntax Cheat Sheet" }],
   body: `
-<p>A cycle-level performance model is a C++ program whose data structures stand in for hardware structures: a ROB, an issue queue, a set-associative cache, an event queue. Writing one well takes two kinds of knowledge. The first is which container or language feature matches each structure, so the model behaves like the hardware (fixed capacity, conflicts, age order). The second is what that choice costs on the host machine, because a model runs billions of simulated cycles and its speed is decided by allocations, pointer chases and inlining in a few hot loops. These pages cover the first and give the short reason for each rule. The full mechanism behind each reason, what the compiler and the library turn the code into, is in <a href="#/r/cpph">C++ Objects and Construction</a>, <a href="#/r/cppm">C++ Memory and Ownership</a> and <a href="#/r/cppr">C++ Dispatch, Runtime and Cost</a>, and each section links to the page that explains it. Each topic ends with a link to the matching set in the <a href="#/r/cppd">C++ STL Data Structures Drill</a> in the Interview Prep tab.</p>
+<p>A cycle-level performance model is a C++ program whose data structures stand in for hardware structures: a ROB, an issue queue, a set-associative cache, an event queue. Writing one well takes two kinds of knowledge. The first is which container or language feature matches each structure, so the model behaves like the hardware (fixed capacity, conflicts, age order). The second is what that choice costs on the host machine, because a model runs billions of simulated cycles and its speed is decided by allocations, pointer chases and inlining in a few hot loops. These pages cover the first and give the short reason for each rule. The full mechanism behind each reason, what the compiler and the library turn the code into, is in <a href="#/r/cpph">C++ Objects and Construction</a>, <a href="#/r/cppm">C++ Memory and Ownership</a> and <a href="#/r/cppr">C++ Dispatch, Runtime and Cost</a>, and each section links to the page that explains it.</p>
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <p>The pages follow the order in which you would write a model, so each one uses what the one before introduced:</p>
 <ul>
@@ -43,7 +41,6 @@ section({
 </tbody>
 </table></div>
 <p>Read pointer declarations right to left, because that is the order in which each <code>const</code> or <code>*</code> applies to what came before it: <code>uint64_t* const p</code> reads "p is a const pointer to uint64_t".</p>
-<p class="drill-link"><a href="#/r/cppd/kw">Practice in the drill: Const, Auto, and Using →</a></p>
 <h4>Which Header</h4>
 <p>Include the header that declares what you use, even when the code already compiles without it. libstdc++ headers include each other transitively (for example <code>&lt;map&gt;</code> may pull in pieces of <code>&lt;utility&gt;</code>), so a missing include can compile with GCC and then fail with Clang and libc++, or with the next GCC release.</p>
 <div class="tbl"><table>
@@ -142,7 +139,6 @@ section({
 <p><strong>Capacity-limited hardware gets fixed storage and an explicit full check.</strong> A real BTB has a fixed number of sets and ways, so two branches whose PCs share index bits fight over the same set and evict each other. A hash map keyed by the full PC never conflicts and never fills, so a BTB modeled as <code>unordered_map</code> overstates accuracy. Index sets with PC bits and compare tags, as the hardware does, and the conflicts appear in the model by themselves.</p>
 <p><strong>If you must touch the middle, don't use an adaptor.</strong> <code>queue</code>, <code>stack</code> and <code>priority_queue</code> wrap another container and deliberately expose only its ends, so the adaptor can guarantee its ordering. A ROB has to mark entry #37 complete while it sits in the middle, so it needs a ring buffer with indexed access.</p>
 <div class="callout">Hennessy &amp; Patterson (6th ed.) ch. 2 covers caches and replacement, and ch. 3 covers renaming, the ROB and branch prediction. Those are the structures these containers stand in for.</div>
-<p class="drill-link"><a href="#/r/cppd/pick">Practice in the drill: Pick the Structure →</a></p>
 <h3 id="sec-declare">Declaring and Initializing</h3>
 <p>Most declaration bugs in models come from two places: an initializer that means something other than what it looks like, and storage that was allocated but never initialized. The comments say what each line creates, and the paragraphs below explain the two traps.</p>
 <pre><code><span class="cm">// Empty vector, no allocation yet</span>
@@ -189,7 +185,6 @@ template &lt;typename T&gt; using Table = std::vector&lt;std::vector&lt;T&gt;&gt
 <p><strong>Unordered iteration order.</strong> An <code>unordered_map</code> iterates in bucket order, which depends on the hash function and the bucket count, and changes after every rehash. Stats printed from one aren't reproducible across library versions, which is why the printed stats above use <code>std::map</code>.</p>
 <p><strong>Why <code>std::greater</code> makes a min-heap.</strong> <code>priority_queue</code> keeps on top the element that no other element compares greater than under its comparator. With the default <code>std::less</code> that is the largest value. With <code>std::greater</code> the order flips, and the smallest value is on top.</p>
 <p><strong><code>reserve</code> versus <code>resize</code>.</strong> <code>reserve(n)</code> only allocates: it moves the end-of-storage pointer and leaves <code>size()</code> alone, so no elements exist yet and <code>v[i]</code> after it is undefined behavior. <code>resize(n)</code> constructs or destroys elements until <code>size() == n</code>, and new elements are value-initialized, which costs a fill. Use <code>reserve</code> plus <code>push_back</code> when filling incrementally (no reallocation until capacity runs out), and <code>resize</code> when you need indexable elements right away. Both follow from the three pointers inside a vector (<a href="#/cpp-containers/sizes">The Handle and the Heap</a>).</p>
-<p class="drill-link"><a href="#/r/cppd/syntax">Practice in the drill: Write the Syntax →</a></p>
 <p class="refs">References: Hennessy &amp; Patterson, Computer Architecture: A Quantitative Approach (6th ed.), ch. 2 and 3 · cppreference.com (initializer-list constructors, default initialization) · libstdc++ 15 <code>bits/stl_vector.h</code> · GCC 15.2 (<code>-std=c++20 -O2 -Wall -Wextra</code>), checked in WSL Ubuntu</p>
 `,
   practice: {
@@ -398,7 +393,6 @@ _Z7wrap320m:                    <span class="cm"># return ++i == 320 ? 0 : i;</s
         cmp     rdi, 319
         cmove   rax, rdx
         ret</code></pre>
-<p class="drill-link"><a href="#/r/cppd/acc">Practice in the drill: Access and Move Elements →</a></p>
 <h3 id="sec-ops">Operations and Pitfalls</h3>
 <p>Each of these pitfalls is a direct consequence of a mechanism above, which is why they surprise people who learned the interface without the layout.</p>
 <p><strong><code>m[key]</code> inserts.</strong> As explained above, <code>[]</code> must return a reference, so a missing key gets a default-constructed value inserted. Test membership with <code>contains</code> (C++20), <code>find</code> or <code>count</code>, and use <code>[]</code> only when insert-if-missing is the point, as in <code>++m[pc]</code>, where the inserted 0 is exactly what you want to increment.</p>
@@ -423,7 +417,6 @@ _Z7wrap320m:                    <span class="cm"># return ++i == 320 ? 0 : i;</s
 </tbody>
 </table></div>
 <p>Big-O hides the constant, and on a modern host the constant is mostly cache misses: an O(n) scan of a contiguous vector often beats an O(log n) tree walk for the few dozen entries a hardware structure holds. <a href="#/cpp-cost/containers">Containers Compared</a> puts cycle numbers on that.</p>
-<p class="drill-link"><a href="#/r/cppd/ops">Practice in the drill: Operations and Pitfalls →</a></p>
 <h3 id="sec-iter">Iterators</h3>
 <p>Algorithms like <code>find_if</code> and <code>sort</code> are written once and must work on every container, so they need one way to walk any of them. An iterator is that interface, a generalized pointer: <code>*it</code> reads, <code>it-&gt;field</code> reads a member, <code>++it</code> advances. For a vector it compiles to a raw pointer, and for a list or map it is a struct holding a node pointer whose <code>++</code> follows a link. Ranges are half-open, <code>[begin, end)</code>, with <code>end()</code> one past the last element. That choice makes the empty range simply <code>begin == end</code>, makes the length <code>end - begin</code> with no ±1, and lets a loop test <code>it != end</code> without ever dereferencing <code>end()</code>, which may point at nothing.</p>
 <p>Iterators come in categories, and a container's category is set by what its layout can do cheaply. A list can step back because its nodes have prev pointers, but it can't jump n elements without following n links, so it doesn't offer <code>it + n</code>. Each category includes everything in the rows above it.</p>
@@ -466,7 +459,6 @@ for (auto it = m.begin(); it != m.end(); )            <span class="cm">// erase 
 </tbody>
 </table></div>
 <p>Using an invalidated iterator is undefined behavior. <code>-fsanitize=address</code> catches the cases where the memory was freed (vector reallocation, erased nodes), and <code>-D_GLIBCXX_DEBUG</code> catches the rest, because its debug iterators record which container version they belong to.</p>
-<p class="drill-link"><a href="#/r/cppd/iter">Practice in the drill: Iterators →</a></p>
 <p class="refs">References: libstdc++ 15 headers (<code>bits/stl_vector.h</code>, <code>bits/stl_list.h</code>, <code>bits/stl_deque.h</code>, <code>bits/hashtable.h</code>, <code>bits/stl_tree.h</code>, <code>debug/assertions.h</code>) · cppreference.com (iterator invalidation rules) · GCC 15.2 (<code>-std=c++20 -O2</code>, <code>-masm=intel</code>), assembly produced in WSL Ubuntu · Agner Fog, instruction tables (TZCNT, POPCNT, BLSR)</p>
 `,
   practice: {
@@ -584,7 +576,6 @@ struct Key {
     auto operator&lt;=&gt;(const Key&amp;) const = default;   <span class="cm">// C++20: all six comparisons, memberwise</span>
 };</code></pre>
 <p>The ordered containers and algorithms (<code>std::sort</code>, <code>std::set</code>, <code>std::map</code>) compare elements with <code>&lt;</code> by default, so defining <code>operator&lt;</code> is what makes a type usable there. A defaulted <code>operator&lt;=&gt;</code> generates the comparison by comparing members in declaration order, lexicographically: <code>pc</code> first, then <code>hist</code> only when the <code>pc</code> values are equal. The compiler then derives <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code> from it, and a defaulted <code>&lt;=&gt;</code> also declares a defaulted <code>==</code>, which gives <code>!=</code>. Because the order comes from the declarations, reordering a struct's members changes how it sorts.</p>
-<p class="drill-link"><a href="#/r/cppd/cls">Practice in the drill: Classes and Structs →</a></p>
 <h3 id="sec-own">Memory and Ownership</h3>
 <p>In C, every <code>malloc</code> needs a <code>free</code> on every path out of the function, and an early return or an error path that forgets one leaks. C++ ties the release to a scope instead, a rule called <strong>RAII</strong> (resource acquisition is initialization): an object acquires the resource in its constructor, and its destructor releases it. The compiler calls the destructor at every exit from the scope, including <code>return</code>, <code>break</code> and a thrown exception, which the unwinder handles with cleanup code it generates (<a href="#/cpp-lifetime/unwind">the destructor on every exit path</a>). So you almost never write <code>new</code> or <code>delete</code>: a vector frees its buffer, a <code>unique_ptr</code> deletes its object, and the code that would have leaked can't. Why a vector needs a destructor, and what follows from that for copying and moving, is derived on <a href="#/cpp-lifetime">Object Lifetime and RAII</a>.</p>
 <pre><code>auto l1 = std::make_unique&lt;Cache&gt;(64, 12);    <span class="cm">// sole owner, freed at end of scope</span>
@@ -603,7 +594,6 @@ rob.emplace_back(seq, pc);                    <span class="cm">// construct in p
 <p><strong>Mark move constructors <code>noexcept</code>.</strong> When a vector reallocates, it promises that a throwing element constructor leaves the old buffer intact (the strong exception guarantee). Copying keeps that promise, since the old elements are untouched until every copy succeeds. Moving doesn't, because a move that throws halfway leaves some old elements already gutted. So libstdc++ moves elements only when the move constructor is <code>noexcept</code> (it uses <code>std::move_if_noexcept</code>), and otherwise copies them, which for elements owning heap memory means an allocation and a copy per element (<a href="#/cpp-lifetime/move">move operations</a>).</p>
 <p><strong>Rule of zero and rule of five.</strong> Hold resources in members that already manage themselves (<code>vector</code>, <code>unique_ptr</code>) and write no special members: the compiler-generated destructor, copy and move operations then call the members' own, which are already correct, and the generated moves are <code>noexcept</code> when every member's are. If you do write a destructor, the class manages a resource by hand, and the compiler-generated copy would copy the raw handle, so two objects would free the same resource. That is why you then also write the copy constructor, copy assignment, move constructor and move assignment, or delete the ones that make no sense. The full derivation is on <a href="#/cpp-lifetime/rules">Rules of Three, Five and Zero</a>.</p>
 <p><strong>A pointer into a vector dangles after reallocation</strong>, because growth moves the elements to a new buffer and frees the old one. Use indices, which survive the move and double as ROB IDs, or <code>reserve</code> the hardware capacity up front so the buffer never moves.</p>
-<p class="drill-link"><a href="#/r/cppd/own">Practice in the drill: Memory and Ownership →</a></p>
 <p class="refs">References: Lippman, Inside the C++ Object Model (vptr, constructor and destructor order) · System V AMD64 ABI (parameter passing) · libstdc++ 15 headers (<code>bits/shared_ptr_base.h</code>, <code>ext/atomicity.h</code>, <code>bits/stl_vector.h</code>, <code>bits/move.h</code>) · glibc 2.43 (<code>__libc_single_threaded</code>) · GCC 15.2 (<code>-std=c++20 -O2 -Wall -Wextra</code>, <code>-fsanitize=address,undefined</code>), checked in WSL Ubuntu</p>
 `,
   practice: {
@@ -712,7 +702,6 @@ std::function&lt;void(uint64_t)&gt; on_fill;   <span class="cm">// type-erased: 
 <p><strong>Template definitions live in headers.</strong> The compiler generates a template's code at the point of use, for the arguments used there, and it needs the body to do it. If <code>sim.cpp</code> sees only a declaration, it emits a call to the mangled name of the instantiation it wants, and no .cpp file ever generated that instantiation, so linking fails with an undefined reference.</p>
 <p><strong><code>RingBuffer&lt;RobEntry, 512&gt;</code> and <code>RingBuffer&lt;RobEntry, 320&gt;</code> are different types</strong>, because template arguments are part of the type. Each gets its own copy of every member function, which is what lets each fold its own constant, and also why many instantiations grow the binary.</p>
 <p><strong>In hot paths, take callbacks as a template parameter</strong> (<code>template &lt;typename F&gt; void each(F f)</code>) so they inline, for the same reason a lambda comparator inlines into <code>std::sort</code>. That is also why <code>std::sort</code> with a lambda beats C's <code>qsort</code>: <code>qsort</code> is compiled once inside libc and calls its comparator through a pointer for every comparison, while <code>std::sort</code> is compiled for your comparator.</p>
-<p class="drill-link"><a href="#/r/cppd/tmpl">Practice in the drill: Templates and Lambdas →</a></p>
 <h3 id="sec-perf">Performance and Layout</h3>
 <p>A model's speed comes down to how many host cache lines each simulated cycle touches and how many calls the compiler could inline. Each rule below is one of those two effects. <a href="#/cpp-cost">What Each Feature Costs</a> puts cycle counts on them.</p>
 <p><strong>Prefer vector over list for scans.</strong> A vector's elements are contiguous, so a scan reads consecutive cache lines, and the host's prefetcher sees the stride and fetches ahead. Each list node is a separate allocation, and the address of the next node is only known after the current one is loaded, so a scan is a chain of dependent loads that the prefetcher can't predict, with a possible cache miss per node.</p>
@@ -740,7 +729,6 @@ std::function&lt;void(uint64_t)&gt; on_fill;   <span class="cm">// type-erased: 
 <tr><td>Find the hot spots</td><td><code>perf record -g ./sim</code>, then <code>perf report</code></td><td><code>perf</code> samples the instruction pointer on hardware counter overflow, and <code>-g</code> records the call stack at each sample.</td></tr>
 </tbody>
 </table></div>
-<p class="drill-link"><a href="#/r/cppd/perf">Practice in the drill: Performance and Layout →</a></p>
 <p class="refs">References: Vandevoorde, Josuttis and Gregor, C++ Templates: The Complete Guide (2nd ed.) (instantiation, the inclusion model) · Agner Fog, Optimizing Software in C++ (inlining, data layout) · libstdc++ 15 headers (<code>bits/std_function.h</code>, <code>bit</code>, <code>new</code>) · GCC 15.2 (<code>-std=c++20 -O2 -Wall -Wextra</code>), checked in WSL Ubuntu</p>
 `,
   practice: {
@@ -800,7 +788,7 @@ std::priority_queue&lt;Event, std::vector&lt;Event&gt;, decltype(cmp)&gt; q(cmp)
   id: "stl-skeleton",
   region: "stl",
   title: "Code Traps and a Simulator Skeleton",
-  sections: [{ id: "traps", label: "Reading Code: The Classic Traps" }, { id: "skeleton", label: "Putting It Together: A Cycle-Level Skeleton" }, { id: "beyond", label: "Beyond the Drill" }],
+  sections: [{ id: "traps", label: "Reading Code: The Classic Traps" }, { id: "skeleton", label: "Putting It Together: A Cycle-Level Skeleton" }, { id: "beyond", label: "Beyond the Skeleton" }],
   body: `
 <h3 id="sec-traps">Reading Code: The Classic Traps</h3>
 <p>Interviewers like snippets whose result surprises people who know the syntax but not the rule underneath. Each result below was checked by compiling and running it with g++ 15, and the last column gives the rule that produces it.</p>
@@ -820,7 +808,6 @@ std::priority_queue&lt;Event, std::vector&lt;Event&gt;, decltype(cmp)&gt; q(cmp)
 <tr><td>Empty <code>unordered_map&lt;int, int&gt; m</code>, test <code>m[5] == 0</code>, then <code>m.size()</code></td><td>1</td><td><code>[]</code> must return a reference, so it inserted key 5 with value 0 to have something to refer to.</td></tr>
 </tbody>
 </table></div>
-<p class="drill-link"><a href="#/r/cppd/read">Practice in the drill: Read the Code →</a></p>
 <h3 id="sec-skeleton">Putting It Together: A Cycle-Level Skeleton</h3>
 <p>This program puts the region's rules together in a complete model you can compile and extend. It builds with <code>g++ -std=c++20 -O2 -Wall -Wextra</code> with no warnings and runs clean under <code>-fsanitize=address,undefined</code>. Sizes follow Golden Cove: a 48 KiB, 12-way L1D with 64 B lines, and a 512-entry ROB. Each design choice follows a rule from an earlier page:</p>
 <ul>
@@ -948,7 +935,7 @@ int main() {
 <li>Drive it from a trace file instead of a synthetic loop (see Reading a Binary Trace below), because a synthetic stride never shows the conflict and reuse patterns of real programs.</li>
 <li>Run the same trace through ChampSim and compare MPKI, because agreement with an established simulator on the same input is the cheapest check that the model is right.</li>
 </ul>
-<h3 id="sec-beyond">Beyond the Drill</h3>
+<h3 id="sec-beyond">Beyond the Skeleton</h3>
 <h4>Reproducible Runs</h4>
 <pre><code>std::mt19937_64 rng(42);                                    <span class="cm">// fixed seed: identical runs</span>
 std::uniform_int_distribution&lt;uint32_t&gt; pick(0, ways - 1);

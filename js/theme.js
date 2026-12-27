@@ -2,8 +2,7 @@
    before render; this keeps the menu and the saved choice in sync. Each theme
    has a day and a night (data-theme is "<key>-day" or "<key>-night"), and the
    Daytime switch picks between them. "start" is the one a theme opens in. A new
-   world (js/worlds/) also has to be added to the first script in index.html
-   and in cpp-drill/index.html. */
+   world (js/worlds/) also has to be added to the first script in index.html. */
 
 const THEMES = [
   { key: "defne", name: "Defne", start: "night", icon: () => friendSVG("blueberry") },

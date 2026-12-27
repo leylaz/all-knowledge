@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-/* Cache busting: run `node tools/stamp.js` before committing a change to
-   any script. It sets each local script's src in index.html to
-   `<file>?v=<hash of its contents>`, so browsers fetch a script again
-   whenever it changes instead of using a stale cached copy. check.js
-   fails while any stamp is out of date. */
+/* Page index and cache busting: run `node tools/stamp.js` before committing
+   a change to any script. It rebuilds js/manifest.js (tools/manifest.js),
+   which also stamps the notes files, then sets each local script's src in
+   index.html to `<file>?v=<hash of its contents>`, so browsers fetch a
+   script again whenever it changes instead of using a stale cached copy.
+   check.js fails while any stamp is out of date. */
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -15,6 +16,10 @@ const stamp = file => crypto.createHash("sha1")
 module.exports = { stamp };
 
 if (require.main === module) {
+  const mp = path.join(ROOT, "js/manifest.js");
+  const text = require("./manifest.js").build(stamp);
+  const old = fs.existsSync(mp) ? fs.readFileSync(mp, "utf8").replace(/\r\n/g, "\n") : "";
+  if (text !== old) { fs.writeFileSync(mp, text); console.log("Updated js/manifest.js."); }
   const p = path.join(ROOT, "index.html");
   const html = fs.readFileSync(p, "utf8");
   const out = html.replace(/<script src="(?!https?:)([^"?]+)(?:\?v=[^"]*)?"><\/script>/g,

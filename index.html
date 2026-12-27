@@ -255,7 +255,7 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
     "accel accel waccel waccel waccel waccel"
     "aisys aisys aisys aisys aisys aisys"; }
 .floor[data-tab="intv"] { grid-template-areas:
-    "todo todo cal cal cppd cppd"
+    "todo todo todo cal cal cal"
     "intv intv intv intv intv intv"
     "iqmem iqmem iqmem iqperf iqperf iqperf"
     "iqc iqc iqc iqos iqos iqos"
@@ -513,7 +513,6 @@ textarea.todo-text { display: block; resize: none; overflow: hidden; line-height
 .todo-addsub:hover { color: var(--trace); border-color: var(--trace); }
 .todo-del { font: inherit; font-size: .8rem; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px; padding: 2px 7px; cursor: pointer; }
 .todo-del:hover { color: var(--pad); border-color: var(--pad); }
-.drill-frame { display: block; width: 100%; height: 900px; border: 0; background: transparent; }
 .cal-page { max-width: none; }
 .cal-page .note { max-width: none; }
 .cal-page.panel-open, .cal-page.week-view { grid-template-columns: minmax(0, 1fr); }
@@ -1351,93 +1350,8 @@ window.MathJax = {
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-<script src="js/site.js?v=fa3ce03d"></script>
-<script src="sections/instruction-sets.js?v=cac9377b"></script>
-<script src="sections/pipeline-stages.js?v=3a941d57"></script>
-<script src="sections/front-end.js?v=594e0bb9"></script>
-<script src="sections/out-of-order-core.js?v=a7b909ab"></script>
-<script src="sections/register-renaming.js?v=d739b55e"></script>
-<script src="sections/scheduling-execution.js?v=5c807fe2"></script>
-<script src="sections/memory-ordering.js?v=4bae271e"></script>
-<script src="sections/dependence-prediction.js?v=54234a40"></script>
-<script src="sections/load-prediction.js?v=dc5bb4c9"></script>
-<script src="sections/computer-arithmetic.js?v=51b63d69"></script>
-<script src="sections/memory-hierarchy.js?v=591c2686"></script>
-<script src="sections/sram.js?v=9887a9e3"></script>
-<script src="sections/dram.js?v=3554e7dd"></script>
-<script src="sections/cache-tradeoffs.js?v=66cdfc57"></script>
-<script src="sections/virtual-memory.js?v=6b49a140"></script>
-<script src="sections/cache-coherence.js?v=feeeba05"></script>
-<script src="sections/interconnects.js?v=96cd8af8"></script>
-<script src="sections/performance-analysis.js?v=16943fd5"></script>
-<script src="sections/stalls-bottlenecks.js?v=d818ad9e"></script>
-<script src="sections/profiling-with-perf.js?v=3e6f882c"></script>
-<script src="sections/real-processors.js?v=bdcf0376"></script>
-<script src="sections/c-language.js?v=32e7ee40"></script>
-<script src="sections/cpp-construction.js?v=93f6f20e"></script>
-<script src="sections/cpp-objects.js?v=5939e9bd"></script>
-<script src="sections/cpp-ctor.js?v=5ceb27c4"></script>
-<script src="sections/cpp-member-init.js?v=b47fc6d0"></script>
-<script src="sections/cpp-member-order.js?v=6b979604"></script>
-<script src="sections/cpp-delegate.js?v=09353fbe"></script>
-<script src="sections/cpp-init-forms.js?v=6d21ad4d"></script>
-<script src="sections/cpp-parens.js?v=c043b7f1"></script>
-<script src="sections/cpp-braces.js?v=7e057384"></script>
-<script src="sections/cpp-explicit.js?v=bb12c457"></script>
-<script src="sections/cpp-memory.js?v=a08c4c53"></script>
-<script src="sections/cpp-elision.js?v=47a30192"></script>
-<script src="sections/cpp-copies.js?v=94f19065"></script>
-<script src="sections/cpp-lifetime.js?v=a6e18c9c"></script>
-<script src="sections/cpp-heap.js?v=061bea21"></script>
-<script src="sections/cpp-malloc.js?v=9e6565cc"></script>
-<script src="sections/cpp-heap-growth.js?v=84817d06"></script>
-<script src="sections/cpp-containers.js?v=6b6df43a"></script>
-<script src="sections/cpp-nodes.js?v=9407f42d"></script>
-<script src="sections/cpp-smart.js?v=d679dc31"></script>
-<script src="sections/cpp-dispatch-cost.js?v=41e2196f"></script>
-<script src="sections/cpp-dispatch.js?v=caa92eca"></script>
-<script src="sections/cpp-templates.js?v=8dbd118c"></script>
-<script src="sections/cpp-exceptions.js?v=21230266"></script>
-<script src="sections/cpp-runtime.js?v=038c8aa1"></script>
-<script src="sections/cpp-cost.js?v=fc57e018"></script>
-<script src="sections/cpp-stl.js?v=ae7b2fd1"></script>
-<script src="sections/c-concurrency.js?v=1f1a02a2"></script>
-<script src="sections/cpp-atomics.js?v=6ff52d75"></script>
-<script src="sections/avx-simd.js?v=53e1f551"></script>
-<script src="sections/gpu-kernels.js?v=06be3862"></script>
-<script src="sections/threads-and-launches.js?v=5761c535"></script>
-<script src="sections/gpu-hierarchy-motion.js?v=651586e2"></script>
-<script src="sections/cuda-cores-sm.js?v=fff80d17"></script>
-<script src="sections/warps-simt.js?v=f43caaaf"></script>
-<script src="sections/gpu-memory-system.js?v=055c1068"></script>
-<script src="sections/gpus-ai-workloads.js?v=6e56a005"></script>
-<script src="sections/gpu-performance-modeling.js?v=d370e3a5"></script>
-<script src="sections/kernel-entry.js?v=dd780b8e"></script>
-<script src="sections/processes-and-threads.js?v=7d16a4fd"></script>
-<script src="sections/os-memory-management.js?v=e358c1fa"></script>
-<script src="sections/files-and-io.js?v=341930b1"></script>
-<script src="sections/compilers.js?v=3f988f86"></script>
-<script src="sections/software-stack.js?v=9717919b"></script>
-<script src="sections/fabrication.js?v=307722ab"></script>
-<script src="sections/circuits.js?v=4ee1a398"></script>
-<script src="sections/eda-stack.js?v=311a21d6"></script>
-<script src="sections/verification.js?v=e8d0f7a6"></script>
-<script src="sections/neural-generative-models.js?v=cb6dc67b"></script>
-<script src="sections/language-models.js?v=78de0d74"></script>
-<script src="sections/ai-accelerators.js?v=aa653dfb"></script>
-<script src="sections/ai-systems.js?v=b9f186ce"></script>
-<script src="sections/todo-list.js?v=3261ae22"></script>
-<script src="sections/calendar.js?v=ca5b721f"></script>
-<script src="sections/cpp-drill.js?v=885e158d"></script>
-<script src="coding/interview.js?v=82f86d89"></script>
-<script src="sections/interview-prep.js?v=87f9ef94"></script>
-<script src="sections/resume-prep.js?v=b88195fe"></script>
-<script src="sections/exponentials-logarithms.js?v=69032c0a"></script>
-<script src="sections/sums-and-series.js?v=f57b1e69"></script>
-<script src="sections/probability.js?v=2ad83d3e"></script>
-<script src="sections/statistics-for-measurement.js?v=355166bf"></script>
-<script src="sections/markov-chains.js?v=fe5631f2"></script>
-<script src="sections/queueing.js?v=b0175573"></script>
+<script src="js/site.js?v=0961ba8a"></script>
+<script src="js/manifest.js?v=fe212e00"></script>
 <script src="js/diagrams.js?v=cdf525e1"></script>
 <script src="js/glossary.js?v=59556a6a"></script>
 <script src="js/calc.js?v=6d8c6024"></script>
@@ -1451,8 +1365,8 @@ window.MathJax = {
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/windows.js?v=238cbaa5"></script>
 <script src="js/focus.js?v=aa947e77"></script>
-<script src="js/theme.js?v=9dbbe21a"></script>
+<script src="js/theme.js?v=0397e725"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
-<script src="js/app.js?v=9a58d3e6"></script>
+<script src="js/app.js?v=cf11a442"></script>
 </body>
 </html>

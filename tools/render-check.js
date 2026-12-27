@@ -53,7 +53,11 @@ if (!edge) { console.error("msedge.exe not found, set EDGE"); process.exit(2); }
 const PROBE = String.raw`(async function () {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   for (let i = 0; i < 150 && !(window.MathJax && MathJax.startup && MathJax.startup.promise); i++) await sleep(100);
-  await MathJax.startup.promise; await sleep(500);
+  await MathJax.startup.promise;
+  /* The page's notes load on demand (route() in js/app.js). */
+  for (let i = 0; i < 100 && (!document.querySelector(".note") || document.querySelector("[data-loading]")); i++) await sleep(100);
+  if (document.querySelector("[data-loading]")) return;
+  await sleep(500);
   document.querySelectorAll(".prob details").forEach(d => d.open = true);
   await MathJax.typesetPromise(); await sleep(300);
   const probs = [...document.querySelectorAll(".prob")].map(p => {

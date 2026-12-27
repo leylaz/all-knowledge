@@ -83,7 +83,13 @@ const app = document.getElementById("app");
 const q = document.getElementById("q");
 const menuBtn = document.getElementById("menuBtn");
 const strip = s => s.replace(/<[^>]+>/g, " ");
-const text = n => (n.title + " " + strip(n.body) + " " + JSON.stringify(n.practice || "")).toLowerCase();
+/* A page's text for search, kept once its notes have loaded. */
+const TEXTS = new Map();
+const text = n => {
+  if (n.body === undefined) return n.title.toLowerCase();
+  if (!TEXTS.has(n.id)) TEXTS.set(n.id, (n.title + " " + strip(n.body) + " " + JSON.stringify(n.practice || "")).toLowerCase());
+  return TEXTS.get(n.id);
+};
 
 /* Home-page tabs: the first is the default page at #/, the rest live at #/t/<id>. */
 const tabHref = t => t === TABS[0] ? "#/" : "#/t/" + t.id;
@@ -299,12 +305,14 @@ app.addEventListener("click", e => {
   if (count) count.textContent = String(FLAGS.length);
 });
 
-/* Every interview card in page order, parsed once from the page bodies. */
+/* Every loaded interview card in page order, parsed again only when more
+   notes have loaded since. */
+let FLAG_INDEX_AT = 0;
 function flagIndex() {
-  if (FLAG_INDEX) return FLAG_INDEX;
-  FLAG_INDEX = [];
+  if (FLAG_INDEX && FLAG_INDEX_AT === FILES_READY.size) return FLAG_INDEX;
+  FLAG_INDEX = []; FLAG_INDEX_AT = FILES_READY.size;
   const t = document.createElement("template");
-  for (const n of NOTES.filter(x => isIntv(x.region))) {
+  for (const n of NOTES.filter(x => isIntv(x.region) && x.body !== undefined)) {
     t.innerHTML = n.body;
     t.content.querySelectorAll(".prob[data-qid]").forEach(card =>
       FLAG_INDEX.push({ note: n, snip: cardSnip(card), html: card.outerHTML }));
@@ -798,7 +806,8 @@ app.addEventListener("click", async e => {
   }
 });
 
-/* Every practice and interview card on the site, parsed once. */
+/* Every practice and interview card on the site, parsed once. route() loads
+   every notes file before the drill opens. */
 function drillPool() {
   if (DRILL_POOL) return DRILL_POOL;
   DRILL_POOL = [];
@@ -1599,30 +1608,6 @@ function renderRegion(r, sec) {
     <div class="body">${r.body}</div>${practiceHTML(r.practice)}`);
 }
 
-/* ---------- C++ STL Data Structures Drill (#/r/cppd) ----------
-   The drill is a self-contained app in cpp-drill/, shown in a same-origin
-   iframe so its own in-page anchors never touch this router. The frame
-   grows to fit its content, so the page scrolls as one. The drill follows
-   the site theme itself (it reads the shared "theme" key). */
-function renderCppDrill(cat) {
-  const r = REGIONS.find(x => x.id === "cppd");
-  layout("r/cppd", null, `
-    <p class="region">Section Overview</p>
-    <h1>${r.name}</h1>
-    <p class="flag-note">${r.cap}. Progress is saved in this browser only. The study guide is the <a href="#/r/stl">C++ STL</a> tab.</p>
-    <iframe class="drill-frame" id="drillFrame" src="cpp-drill/index.html${r.cats.includes(cat) ? "#" + cat : ""}" title="${r.name}"></iframe>`);
-  const frame = document.getElementById("drillFrame");
-  frame.addEventListener("load", () => {
-    const doc = frame.contentDocument;
-    if (!doc) return;
-    /* body, not documentElement: inside a frame the root's scrollHeight
-       never drops below the frame's own height, so it could only grow. */
-    const fit = () => { frame.style.height = Math.ceil(doc.body.getBoundingClientRect().height) + "px"; };
-    fit();
-    new ResizeObserver(fit).observe(doc.body);
-  });
-}
-
 function renderNote(n, sec) {
   const region = REGIONS.find(r => r.id === n.region);
   const i = NOTES.indexOf(n), prev = NOTES[i - 1], next = NOTES[i + 1];
@@ -1653,34 +1638,57 @@ function applySearch() {
     if (hits) any = true;
   });
   const e = document.getElementById("empty");
-  if (e) e.hidden = any;
-  showResults(term);
+  const waiting = term ? notReady(ALL_FILES()) : [];
+  if (e) e.hidden = any || !!waiting.length;
+  showResults(term, waiting.length > 0);
+  if (waiting.length) loadForSearch();
 }
+/* Search reads every page, so the first search loads every notes file.
+   Pages match by title until then. */
+const ALL_FILES = () => Object.keys(NOTE_FILES);
+let SEARCH_LOAD = null;
+function loadForSearch() {
+  if (SEARCH_LOAD) return;
+  SEARCH_LOAD = Promise.allSettled(ALL_FILES().map(loadFile)).then(res => {
+    const failed = res.some(r => r.status === "rejected");
+    if (document.getElementById("results") && q.value.trim()) {
+      if (failed) { const s = document.getElementById("searchLoad"); if (s) s.textContent = "Some notes didn't load, so results are incomplete. Type again to retry."; }
+      else applySearch();
+    }
+    SEARCH_LOAD = null;
+  });
+}
+q.addEventListener("focus", () => { if (notReady(ALL_FILES()).length) loadForSearch(); });
 
 /* ---------- Section-level search results ----------
    Each page is split at its <h3 id="sec-..."> headings, so a hit links
    straight to the section that contains it. */
-let SEARCH_INDEX = null;
+const SEARCH_PARTS = new Map(); /* page → its parts, once loaded */
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const plain = s => strip(s).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 function searchIndex() {
-  if (SEARCH_INDEX) return SEARCH_INDEX;
-  SEARCH_INDEX = [];
+  const all = [];
   const pages = [...REGIONS.map(r => ({ base: "r/" + r.id, title: r.name, p: r })),
     ...NOTES.map(x => ({ base: x.id, title: x.title, p: x }))];
   for (const { base, title, p: n } of pages) {
+    if (SEARCH_PARTS.has(base)) { all.push(...SEARCH_PARTS.get(base)); continue; }
+    if (n.body === undefined) { all.push({ base, title, sec: null, label: "", text: "", rest: "", low: title.toLowerCase() }); continue; }
+    const out = [];
     const labels = new Map((n.sections || []).map(s => [s.id, s.label]));
     const parts = (n.body || "").split(/(?=<h3 id="sec-)/);
     for (const part of parts) {
       const m = part.match(/^<h3 id="sec-([^"]+)"/);
       const sec = m ? m[1] : null;
-      SEARCH_INDEX.push({ base, title, sec, label: sec ? (labels.get(sec) || plain(part.match(/<h3[^>]*>(.*?)<\/h3>/)[1])) : "", text: plain(part),
+      out.push({ base, title, sec, label: sec ? (labels.get(sec) || plain(part.match(/<h3[^>]*>(.*?)<\/h3>/)[1])) : "", text: plain(part),
         rest: sec ? plain(part.replace(/^<h3[^>]*>.*?<\/h3>/, "")) : "" });
     }
-    if (n.practice) SEARCH_INDEX.push({ base, title, sec: "practice", label: "Practice Problems",
+    if (n.practice) out.push({ base, title, sec: "practice", label: "Practice Problems",
       text: plain([...(n.practice.guided || []), ...(n.practice.interview || [])].map(x => x.q + " " + x.a).join(" ")) });
+    for (const c of out) c.low = (c.title + " " + c.label + " " + c.text).toLowerCase();
+    SEARCH_PARTS.set(base, out);
+    all.push(...out);
   }
-  return SEARCH_INDEX;
+  return all;
 }
 function snippet(text, term) {
   const i = text.toLowerCase().indexOf(term);
@@ -1688,16 +1696,16 @@ function snippet(text, term) {
   return (start ? "…" : "") + esc(text.slice(start, i)) + "<mark>" + esc(text.slice(i, i + term.length)) + "</mark>" +
     esc(text.slice(i + term.length, end)) + (end < text.length ? "…" : "");
 }
-function showResults(term) {
+function showResults(term, loading) {
   const box = document.getElementById("results");
   if (!box) return;
   if (term.length < 2) { box.hidden = true; box.innerHTML = ""; return; }
-  const hits = searchIndex().filter(c => (c.title + " " + c.label + " " + c.text).toLowerCase().includes(term));
+  const hits = searchIndex().filter(c => c.low.includes(term));
   const MAX = 40;
   box.hidden = false;
-  box.innerHTML = `<h2>${hits.length} match${hits.length === 1 ? "" : "es"}</h2>` + (hits.length ? `<ol>${hits.slice(0, MAX).map(c => `
+  box.innerHTML = `<h2>${hits.length} match${hits.length === 1 ? "" : "es"}</h2>${loading ? '<p class="more" id="searchLoad">Showing title matches while the notes load…</p>' : ""}` + (hits.length ? `<ol>${hits.slice(0, MAX).map(c => `
     <li><a href="#/${c.base}${c.sec ? "/" + c.sec : ""}">${c.title}${c.label ? " › " + c.label : ""}</a>
-      <p>${c.text.toLowerCase().includes(term) ? snippet(c.text, term) : esc(c.text.slice(0, 140)) + "…"}</p></li>`).join("")}</ol>` : "") +
+      <p>${c.text.toLowerCase().includes(term) ? snippet(c.text, term) : c.text ? esc(c.text.slice(0, 140)) + "…" : ""}</p></li>`).join("")}</ol>` : "") +
     (hits.length > MAX ? `<p class="more">Showing the first ${MAX}. Add a word to narrow it down.</p>` : "");
 }
 
@@ -1727,8 +1735,58 @@ function goToSection(sec) {
   el.scrollIntoView({ block: "start" });
 }
 
+/* The notes files a route needs. The home page and its tabs need none. */
+const hashParts = hash => hash.replace(/^#\/?/, "").split("/");
+function routeFiles(parts) {
+  const fileOf = p => p && p.file ? [p.file] : [];
+  const pageFile = (a, b) => a === "r" ? fileOf(REGIONS.find(r => r.id === b)) : fileOf(NOTES.find(n => n.id === a));
+  if (parts[0] === "drill") return ALL_FILES();
+  if (parts[0] === "review" || parts[0] === "flagged") return [
+    ...SEC_FLAGS.flatMap(f => pageFile(...f.key.split("/"))),
+    ...(FLAGS.length ? NOTES.filter(n => isIntv(n.region)).flatMap(fileOf) : [])];
+  const moved = SEC_FLAG_MOVES[parts[0] + "/" + parts[1]];
+  return moved ? pageFile(...moved.split("/")) : pageFile(parts[0], parts[1]);
+}
+
+/* Pointing at, pressing, or tabbing to a link starts loading its notes, so
+   they are usually ready by the click. The short wait skips links the mouse
+   only passes over. The Random Drill needs every file, so it waits for the
+   click. */
+let TOUCH_TIMER = null;
+function touchLink(e) {
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  clearTimeout(TOUCH_TIMER);
+  if (!a) return;
+  const parts = hashParts(a.getAttribute("href"));
+  if (parts[0] === "drill") return;
+  const go = () => loadFiles(notReady(routeFiles(parts))).catch(() => {}); /* route() reports a failure */
+  if (e.type === "pointerover") TOUCH_TIMER = setTimeout(go, 80); else go();
+}
+for (const t of ["pointerover", "pointerdown", "focusin"]) document.addEventListener(t, touchLink, { passive: true });
+
+/* Loads what the page needs, then shows it. A slow load shows the page's
+   title meanwhile, and a newer navigation cancels an older one. */
+let ROUTE_NO = 0;
 function route() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  const parts = hashParts(location.hash), no = ++ROUTE_NO;
+  const files = notReady(routeFiles(parts));
+  if (!files.length) { showRoute(parts); return; }
+  const isR = parts[0] === "r", page = isR ? REGIONS.find(r => r.id === parts[1]) : NOTES.find(n => n.id === parts[0]);
+  const wait = msg => {
+    layout(isR ? "r/" + parts[1] : parts[0], null, `<h1>${page ? page.title || page.name : "All Knowledge"}</h1><p class="flag-note" role="status" data-loading>${msg}</p>`);
+    window.scrollTo(0, 0);
+  };
+  const timer = setTimeout(() => { if (no === ROUTE_NO) wait("Loading…"); }, app.childElementCount ? 150 : 0);
+  loadFiles(files).then(() => { clearTimeout(timer); if (no === ROUTE_NO) showRoute(parts); }, e => {
+    clearTimeout(timer);
+    console.error("Notes failed to load:", e);
+    if (no !== ROUTE_NO) return;
+    wait('These notes didn\'t load. Check your connection. <button type="button" class="chip-zoom" id="retryLoad">Try again</button>');
+    document.getElementById("retryLoad").addEventListener("click", route);
+  });
+}
+
+function showRoute(parts) {
   menuBtn.setAttribute("aria-expanded", "false");
   /* Leaving home ends the search, so coming back shows the full page. */
   if (parts[0] && parts[0] !== "t") q.value = "";
@@ -1737,7 +1795,6 @@ function route() {
   if (parts[0] === "todo" || (parts[0] === "r" && parts[1] === "todo")) { renderTodo(); window.scrollTo(0, 0); return; }
   if (parts[0] === "cal" || (parts[0] === "r" && parts[1] === "cal")) { renderCal(); window.scrollTo(0, 0); return; }
   if (parts[0] === "drill") { renderDrill(); window.scrollTo(0, 0); return; }
-  if (parts[0] === "r" && parts[1] === "cppd") { renderCppDrill(parts[2]); window.scrollTo(0, 0); return; }
   if (parts[0] === "r") {
     const r = REGIONS.find(x => x.id === parts[1]);
     if (r) { renderRegion(r, parts[2]); goToSection(parts[2]); return; }
