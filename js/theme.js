@@ -6,8 +6,8 @@
 const THEMES = [
   { key: "night", name: "Night", icon: () => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>' },
   { key: "pink", name: "Mili", icon: () => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z"/></svg>' },
-  { key: "defne-light", name: "Defne Light", icon: () => friendSVG("catface") },
-  { key: "defne-dark", name: "Defne Dark", icon: () => friendSVG("catface") }
+  { key: "defne-light", name: "Defne Light", icon: () => friendSVG("blueberry") },
+  { key: "defne-dark", name: "Defne Dark", icon: () => friendSVG("blueberry") }
 ];
 
 function initThemeToggle() {

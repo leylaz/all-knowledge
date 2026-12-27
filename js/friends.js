@@ -1,5 +1,5 @@
 /* Pixel art for the Defne themes: the floating friends in the side margins,
-   the row at the foot of every page, and the cat in the theme menu.
+   the row at the foot of every page, and the blueberry in the theme menu.
    Each sprite is a grid of characters, one per pixel. Most map to a color in
    FRIEND_INK. Three are special so the friends can move:
      E, N, H  iris, pupil and glint (drop to the face color in a blink)
@@ -10,41 +10,42 @@
 const FRIEND_INK = {
   K: "var(--sp-line)", W: "#FFFFFF", w: "#FFFFFF", L: "#C6D6FF", V: "#6B8CF0", D: "#1B2A63", B: "#9ED8FF",
   P: "#FF9CCB", M: "#FFB3DA", q: "#F27FBC", h: "#E45FA6", g: "#A3ABBF", d: "#7C859C", N: "#1A1440", O: "#FFC24D",
-  Y: "#FFE9A8", b: "#6B4238", s: "var(--sp-steam)", S: "var(--sp-star)", U: "#5C8BE8", C: "#CFE6FF",
+  Y: "#FFE9A8", b: "#6B4238", s: "var(--sp-steam)", S: "var(--sp-star)", U: "#5C8BE8", c: "#2F6BFF", C: "#CFE6FF",
   p: "var(--sp-pin)", t: "var(--sp-line)", T: "#A3ABBF", u: "#FFFFFF"
 };
 
 const FRIENDS = {
-  /* Grey and white, big dark eyes, pink collar with a bell. */
+  /* A grey and white boy: small round head, big dark eyes, blue collar with a bell. */
   cat: { eye: "#1A1440", face: "g", shut: "N", px: [
-    "...KK........KK.....",
-    "..KgPK......KPgK....",
-    "..KgPPKKKKKKPPgK....",
-    "..KgggdgddgdgggK....",
-    ".KggggggwwggggggK...",
-    ".KgHEggwwwwggHEgK...",
-    ".KgEEggwwwwggEEgK...",
-    ".KgFFgwwPPwwgFFgK...",
-    ".KPPgwwKwwKwwgPPK...",
-    "..KgwwwwKKwwwwgK....",
-    "...KPPPPYYPPPPK.....",
-    "...KggwwwwwwggK..tt.",
-    "...KggwwwwwwggK.tuut",
-    "...KgwwwwwwwwgKKtTTt",
-    "...KgwwKwwKwwgggggK.",
-    "....KKKKKKKKKKKKKK.."] },
-  catface: { eye: "#1A1440", face: "g", shut: "N", px: [
-    "..KK........KK..",
-    ".KgPK......KPgK.",
-    ".KgPPKKKKKKPPgK.",
-    ".KgggdgddgdgggK.",
-    "KggggggwwggggggK",
-    "KgHEggwwwwggHEgK",
-    "KgEEggwwwwggEEgK",
-    "KgFFgwwPPwwgFFgK",
-    "KPPgwwKwwKwwgPPK",
-    ".KgwwwwKKwwwwgK.",
+    ".K........K.....",
+    "KgK......KgK....",
+    "KPgKKKKKKgPK....",
+    "KgggdggdgggK....",
+    "KggggwwggggK....",
+    "KgHEgwwgHEgK....",
+    "KgEEgwwgEEgK....",
+    "KgFFwPPwFFgK....",
+    "KgPwwddwwPgK....",
+    ".KwwwwwwwwK.....",
+    "..KccccccK......",
+    "..KgwYYwgK...tt.",
+    ".KggwwwwggK.tuut",
+    ".KgwwwwwwgKKtTTt",
+    ".KgwKwwKwgggggK.",
     "..KKKKKKKKKKKK.."] },
+  /* The Defne icon in the theme menu. */
+  blueberry: { px: [
+    "...KKKKKK...",
+    "..KVDVVDVK..",
+    ".KVVDDDDVVK.",
+    "KVVDDDDDDVUK",
+    "KVCCVDDVVVUK",
+    "KVCVVVVVVVUK",
+    "KVVVVVVVVVUK",
+    "KVVVVVVVVUUK",
+    ".KVVVVVVUUK.",
+    "..KUUUUUUK..",
+    "...KKKKKK..."] },
   computer: { eye: "#9ED8FF", face: "D", shut: "B", px: [
     "..KKKKKKKKKKKKKKKK..",
     ".KLLLLLLLLLLLLLLLLK.",
@@ -198,7 +199,7 @@ function friendSVG(name) {
     if ("ENHF".includes(c)) {
       still += dot(FRIEND_INK["F" === c ? f.shut : f.face]);
       eyes += dot(c === "N" ? FRIEND_INK.N : c === "H" ? FRIEND_INK.W : f.eye);
-    } else if (c === "t" || c === "T" && x > 14 || c === "u") tail += dot(FRIEND_INK[c]);
+    } else if (c === "t" || c === "T" || c === "u") tail += dot(FRIEND_INK[c]);
     else still += dot(FRIEND_INK[c]);
   }));
   return `<svg class="friend" aria-hidden="true" focusable="false" shape-rendering="crispEdges" viewBox="0 0 ${w} ${h}" style="--w:${w};--h:${h}">${still}${tail ? `<g class="friend-tail">${tail}</g>` : ""}${eyes ? `<g class="friend-eyes">${eyes}</g>` : ""}</svg>`;
