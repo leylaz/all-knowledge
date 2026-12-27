@@ -8,14 +8,95 @@ function seaLights() {
   addEventListener("mousemove", move);
 }
 
+/* Turbo the turtle's lap around the window. A copy of him swims, so the text
+   under it stays put, and he comes back to wherever his place is by then.
+   how: "" leaves bubbles, "family" brings three hatchlings along, and "turbo"
+   is two fast laps as a spinning shell. A press on the way is a barrel roll. */
+function turtleSwim(el, how) {
+  if (worldQuiet()) { worldBits(bitUp(["heart"], 5, 3), el); return 0; }
+  const turbo = how === "turbo", ms = turbo ? 5600 : 10500, lag = 420, kids = how === "family" ? 3 : 0;
+  const sea = worldThing("sea-swim", `<div class="swimmer">${worldSVG("turtle")}${worldSVG("turtlekick")}</div>` + `<div class="swimmer hatchling">${worldSVG("hatchling")}</div>`.repeat(kids));
+  const crew = [...sea.children], face = crew.map(() => 1), lead = crew[0], art = el.querySelector(".friend");
+  sea.style.setProperty("--z", getComputedStyle(art).getPropertyValue("--z"));
+  const home = () => { const r = art.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const w = document.documentElement.clientWidth, h = innerHeight, rx = w / 2 - Math.min(90, w * .16), ry = h / 2 - 95, cy = h / 2 + 25;
+  const [x0, y0] = home(), a0 = Math.atan2((y0 - cy) / ry, (x0 - w / 2) / rx), way = Math.cos(a0) > 0 ? -1 : 1;   /* he sets off upward */
+  const at = t => {
+    const a = a0 + way * t * 6.2832 * (turbo ? 2 : 1), e = Math.max(0, Math.min(1, t / .14, (1 - t) / .14)), k = e * e * (3 - 2 * e), [hx, hy] = home();
+    return [hx + (w / 2 + Math.cos(a) * rx - hx) * k, hy + (cy + Math.sin(a) * ry + Math.sin(t * 44) * 7 - hy) * k];
+  };
+  const drop = (name, x, y) => {
+    const b = document.createElement("div");
+    b.className = "swim-trail";
+    b.style.cssText = `left:${x}px;top:${y}px`;
+    b.innerHTML = worldSVG(name);
+    sea.append(b);
+    setTimeout(() => b.remove(), 1300);
+  };
+  const start = performance.now();
+  let roll = -1e4, dropped = 0;
+  lead.addEventListener("click", e => {
+    e.stopPropagation();
+    if (performance.now() - roll < 800) return;
+    roll = performance.now();
+    const r = lead.getBoundingClientRect();
+    [-26, 0, 26].forEach(d => drop("heart", r.left + r.width / 2 + d, r.top - Math.abs(d) / 3));
+  });
+  el.classList.add("swim-away");
+  const step = () => {
+    const now = performance.now(), past = now - start;
+    if (!sea.isConnected || !el.isConnected || past > ms + kids * lag) { el.classList.remove("swim-away"); sea.remove(); return; }
+    crew.forEach((c, i) => {
+      const t = (past - i * lag) / ms;
+      c.style.visibility = t < 0 || t >= 1 ? "hidden" : "";
+      if (t < 0 || t >= 1) { if (!i && t >= 1) el.classList.remove("swim-away"); return; }
+      const [x, y] = at(t), [px, py] = at(t - .004), dx = x - px, dy = y - py;
+      if (Math.abs(dx) > .4) face[i] = dx > 0 ? -1 : 1;   /* the sprites look left */
+      const lean = Math.max(-50, Math.min(50, Math.atan2(dy, Math.abs(dx) + .01) * 57.3)) * Math.min(1, t / .05, (1 - t) / .05);
+      const turn = turbo ? past * .9 : i ? 0 : Math.max(0, 1 - (now - roll) / 700) * 360;
+      c.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scaleX(${face[i]}) rotate(${turn - lean}deg)`;
+      c.classList.toggle("kick", Math.floor((past + i * 130) / 260) % 2 === 1);
+      if (!i && now - dropped > (turbo ? 90 : 330)) { dropped = now; drop(turbo ? "star" : "bubble", x, y); }
+    });
+    requestAnimationFrame(step);
+  };
+  step();
+  return ms + kids * lag;
+}
+
+/* Dither the seahorse's coats: name, body, shade, belly, fins. Every press puts
+   on the next one, and all the Dithers on the page wear it for the visit. */
+const HORSE_COATS = [
+  ["coral", "#FF8F7A", "#D95F5F", "#FFE0C2", "#FFC94D"], ["lemon", "#FFD65C", "#DFA032", "#FFF6D6", "#FF9F4A"],
+  ["mint", "#7FE0B0", "#3FA67F", "#E4FBE9", "#5FC8E8"], ["sky", "#7DBDF7", "#4A7FD0", "#E0F3FF", "#CDBBFF"],
+  ["grape", "#B79AF5", "#7D5CC9", "#EFE4FF", "#FF9CCB"], ["bubblegum", "#FF9CCB", "#D9609F", "#FFE6F1", "#8FE3E8"],
+  ["rainbow", "#FF8FB8", "#8C6BEA", "#FFE58A", "#55D6C2"]];
+const horseWear = (el, coat) => ["a", "b", "c", "d"].forEach((k, i) => el.style.setProperty("--horse-" + k, coat[i + 1]));
+let horseCoat = 0;
+function horseChange(el, extra) {
+  const coat = HORSE_COATS[horseCoat = (horseCoat + 1) % HORSE_COATS.length];
+  /* The new color pours down him from the crown to the tail. */
+  if (!worldQuiet()) el.querySelectorAll(".friend rect").forEach(r => r.style.transition = `fill .15s ${(r.getAttribute("y") * .035).toFixed(2)}s`);
+  el.getBoundingClientRect();
+  horseWear(document.documentElement, coat);
+  worldBits([['"' + coat[0] + "!", 0, -104, .1], ...(extra || [])], el);
+}
+/* Seahorse fathers carry the babies: five pop out of his pouch, each in its own coat. */
+function horseFoals(el) {
+  horseChange(el);
+  const d = worldBits(bitRing(["foal"], 5, 84, 3), el);
+  [...d.children].forEach((b, i) => horseWear(b, HORSE_COATS[(horseCoat + i + 1) % HORSE_COATS.length]));
+}
+
 WORLDS.sea = {
   name: "Sunken Arcade", icon: "jelly", start: "night", file: "reef.exe", win: "shell", walker: "crab", flip: true,
   line: "An arcade that slid into the ocean in 1989 and never stopped running. Kelp in the aisles, bubbles in the coin slots.",
   tip: "Try clicking any empty water. Then find the anglerfish.",
   count: n => `bubbles blown: ${n}`,
   small: ["bubble", "shell", "pearl"],
-  /* The usual places, with Luna in the lower right. */
-  spots: [...WORLD_SPOTS.slice(0, 11), [7, "r", 79, 42]],
+  /* The space above the turtle is for his greeting. */
+  spots: [[0, "l", 11, 50], ["s0", "l", 23, 26], [1, "l", 34, 60], [8, "l", 54, 40], ["s1", "l", 66, 80], [2, "l", 76, 46], ["s2", "l", 89, 74],
+    [3, "r", 11, 50], ["s1", "r", 21, 74], [4, "r", 31, 44], [9, "r", 54, 52], ["s2", "r", 63, 22], [5, "r", 71, 56], [7, "r", 87, 42]],
   cast: [
     ["octopus", "Octavia", "Player 1 through Player 8.", [{ go: "tilt", bits: [bitSay("8-wide!"), ...bitRing(["heart"], 8, 62)] }, { go: "vanish", bits: bitRing(["ink"], 7, 34, 5) }]],
     ["jelly", "Wobble", "Goes wherever the current goes.", [{ go: "squish", bits: bitUp(["bubble", "pearl"], 5) }, { go: "loop", bits: [bitSay("wheee")] }]],
@@ -24,7 +105,11 @@ WORLDS.sea = {
     ["axolotl", "Lottie", "Always this happy.", [{ go: "hop", bits: bitUp(["heart"], 5) }, { go: "tilt", bits: [bitSay("blub"), ["fish", 50, -30, .3, 3]] }]],
     ["angler", "Watts", "Keeper of the only lamp. Click, then move your mouse.", [{ go: "buzz", bits: [bitSay("lights out")], run: seaLights }]],
     ["chest", "Cache", "Always a hit.", [{ go: "squish", bits: [bitSay("cache hit!"), ...bitUp(["coin", "pearl", "coin"], 7, 3)] }]],
-    ["moonjelly", "Luna", "Moon jelly. Wobble's best friend, and the reef's night light.", [{ go: "glow", bits: [["\"glow!", 0, -104, .1], ...bitRing(["pearl"], 8, 70)] }, { go: "hop", bits: bitUp(["jellybaby"], 5, 3) }]]
+    ["moonjelly", "Luna", "Moon jelly. Wobble's best friend, and the reef's night light.", [{ go: "glow", bits: [["\"glow!", 0, -104, .1], ...bitRing(["pearl"], 8, 70)] }, { go: "hop", bits: bitUp(["jellybaby"], 5, 3) }]],
+    ["seahorse", "Dither", "Never wears the same color twice in a row.", [{ go: "gallop", run: el => horseChange(el, bitRing(["paint"], 8, 72, 3)) }, { go: "squish", run: horseFoals },
+      { go: "vanish", run: el => horseChange(el, [['"can\'t see me', 0, 84, .5]]) }, { go: "loop", run: el => horseChange(el, bitRing(["paint", "star"], 8, 80)) }]],
+    ["turtle", "Turbo", "Base clock: slow. Always says hi to Mom before a lap. Press him mid-swim.", [{ says: "Hi Mom", go: "swim", run: el => turtleSwim(el, "") },
+      { says: "Hi Mom", go: "swim", run: el => turtleSwim(el, "family") }, { says: "Hi Mom", go: "swim", run: el => turtleSwim(el, "turbo") }]]
   ],
   hue: ["#3FD0C0", "#5E9BFF", "#FF9A7B", "#F2C94C", "#5AA8B8"],
   paint({ W, H, M, bx, pal, hue, day, BAYER, mix, rnd, R, lift, ground }) {
@@ -88,7 +173,81 @@ WORLDS.sea = {
   empty: e => worldSpot(e, bitUp(["bubble"], 5, 3))
 };
 
+/* Dither's inks: body, shade, belly and fins. */
+Object.assign(WORLD_INK, Object.fromEntries(["a", "b", "c", "d"].map((k, i) => [i + 1, `var(--horse-${k}, ${HORSE_COATS[0][i + 1]})`])));
+
+/* The turtle's two swimming strokes share everything but the flippers. */
+const TURTLE_TOP = [
+    ".........KKKKKKK......",
+    ".......KKlllllllKK....",
+    "......KlllPPlPPlleK...",
+    ".KKKK.KlllPPPPPlleeK..",
+    "KLLLLKlllllPPPllleeK..",
+    "KLELLLKlllllPlllleeeK.",
+    "KLFLLLKelleelleelleeKK",
+    "KLPPLLKAAAAAAAAAAAAAKLK",
+    ".KKLLLLKSSSSSSSSSSSKLLK",
+    "...KKLLLLKKKKKKKKKKKKK."];
+
 Object.assign(WORLD_SPRITES, {
+  turtle: { face: "L", px: [...TURTLE_TOP,
+    ".....KKLLLK...KLLK....",
+    "......KLLLLK..KLLK....",
+    ".......KLLLLK..KK.....",
+    "........KKKKK........."] },
+  turtlekick: { face: "L", px: [...TURTLE_TOP,
+    "......KLLLLLLKKLLLLK..",
+    ".......KKKKKKK.KKKK...",
+    "......................",
+    "......................"] },
+  hatchling: { face: "L", px: [
+    "....KKKK..",
+    ".KKKlPPlK.",
+    "KLLKlllleK",
+    "KELKeeeeeK",
+    "KLPLAAAAAK",
+    ".KKLLKKLLK",
+    "...KK..KK."] },
+  seahorse: { face: "1", fins: "4", px: [
+    "......4.4......",
+    ".....K4K4K.....",
+    "....K11111K....",
+    "...K1111111K4..",
+    "KKKK1E11112K44.",
+    "K1111F11112K4..",
+    "KKKK1hh1112K...",
+    "...KKK11112K4..",
+    ".....K11112K44.",
+    "....K331112K444",
+    "...K3331112K44.",
+    "...K2231112K444",
+    "...K3331112K44.",
+    "...K2231112K4..",
+    "....K331112K...",
+    "....K22112K....",
+    ".....K3112K....",
+    ".KKK..K112K....",
+    "K111K.K112K....",
+    "K1K1K.K112K....",
+    "K1KKKK112K.....",
+    ".K111112K......",
+    "..KKKKKK......."] },
+  foal: { face: "1", px: [
+    "..KKK.",
+    "KK1E1K",
+    "K1111K",
+    "KKK11K",
+    "..K31K",
+    "..K31K",
+    "KKK11K",
+    "K1K1K.",
+    ".KKK.."] },
+  paint: { px: [
+    "..1..",
+    ".111.",
+    "13111",
+    "11112",
+    ".122."] },
   octopus: { m: 1, face: "P", px: [
     "....KKKK",
     "..KKPPPP",

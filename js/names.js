@@ -34,6 +34,7 @@ const SAY_FONT = {
   l: ["X.", "X.", "X.", "X.", "X.", "X.", ".X"],
   e: ["....", "....", ".XX.", "X..X", "XXXX", "X...", ".XXX"],
   f: [".XX", "X..", "XXX", "X..", "X..", "X..", "X.."],
+  m: [".....", ".....", "XXXX.", "X.X.X", "X.X.X", "X.X.X", "X.X.X"],
   n: ["....", "....", "XXX.", "X..X", "X..X", "X..X", "X..X"],
   r: ["...", "...", "X.X", "XX.", "X..", "X..", "X.."],
   s: ["....", "....", ".XXX", "X...", ".XX.", "...X", "XXX."],
@@ -45,19 +46,21 @@ const SAY_FONT = {
   " ": ["..", "..", "..", "..", "..", "..", ".."],
   "♥": [".......", ".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."]
 };
-/* Each greeting ends with its own face, 9 rows tall: X is the text's ink, P and h are pinks. */
+/* Each greeting ends with its own face, 9 rows tall: X is the text's ink, and SAY_INK has the colors. */
 const SAY_FACES = {
   /* a cat: whiskers, a pink nose and happy eyes */
   "Hi Defne": ["..X...........................X..", ".X.............................X.", "X.........X...........X.........X", "X...PPP..X.X...hhh...X.X..PPP...X", "X.......X...X...h...X...X.......X", "X...PPP.......X.X.X.......PPP...X", "X..............X.X..............X", ".X.............................X.", "..X...........................X.."],
   /* arms up, eyes squeezed shut, laughing */
   "Hi Srish": ["X.....X.......................X.....X", "X....X..XX.................XX..X....X", ".X..X.....X...............X.....X..X.", ".X..X......X....XXXXX....X......X..X.", "..X.X.....X.....XhhhX.....X.....X.X..", "....X...XX...PP.XhPhX.PP...XX...X....", "....X........PP..XXX..PP........X....", ".....X.........................X.....", "......X.......................X......"],
   /* curly eyes, rosy cheeks and a bow */
-  "Hi Annabelle": ["..X...........................Xhh...hh", ".X...XX..................XX....hPh.hPh", "X...X..X................X..X...hPPhPPh", "X....XX..................XX....hPh.hPh", "X...X.X.X...............X.X.X..hh...hh", "X...X..X..PPP.X.X.X.PPP.X..X....X.....", "X....XX.X.PPP..X.X..PPP..XX.X...X.....", ".X.............................X......", "..X...........................X......."]
+  "Hi Annabelle": ["..X...........................Xhh...hh", ".X...XX..................XX....hPh.hPh", "X...X..X................X..X...hPPhPPh", "X....XX..................XX....hPh.hPh", "X...X.X.X...............X.X.X..hh...hh", "X...X..X..PPP.X.X.X.PPP.X..X....X.....", "X....XX.X.PPP..X.X..PPP..XX.X...X.....", ".X.............................X......", "..X...........................X......."],
+  /* three emojis: heart eyes, a tulip and a turtle */
+  "Hi Mom": ["...YYYYY.....P..P..P.............", ".YYYYYYYYY...PP.P.PP......GGGG...", "YRYRYYYRYRY..PPPhPPP.....GgGGgG..", "YRRRYYYRRRY..PPhhhPP..LL.GGggGGG.", "YYRYYYYYRYY...PPhPP...LXLGgGGgGG.", "YYYYYYYYYYY.....G.....LLLGGGGGGGL", "YYXYYYYYXYY..G..G..G....LLLLLLLL.", ".YYXXXXXYY....GGGGG.....LL...LL..", "...YYYYY........G................"]
 };
-const SAY_INK = { X: "#1B2A63", P: "#FF9CCB", h: "#E45FA6" };
+const SAY_INK = { X: "#1B2A63", P: "#FF9CCB", h: "#E45FA6", Y: "#FFC94D", R: "#EE5D67", G: "#3FA672", g: "#2F7A56", L: "#8FDDA9" };
 /* Greetings with the face on a second line, in a bubble small enough to stay in
    the side margin, off the page's text. */
-const SAY_STACKED = ["Hi Annabelle"];
+const SAY_STACKED = ["Hi Annabelle", "Hi Mom"];
 const SAY_MS = 2000, sayTime = text => SAY_FACES[text] ? 3400 : SAY_MS;   /* longer with a face, to see it */
 
 /* A pixel speech bubble above and to the right of a friend, on the same kind of

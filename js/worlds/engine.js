@@ -13,8 +13,10 @@
      small               three little sprites for the margins and the foot row
      cast                [sprite, name, what it does, [surprises]], where a surprise is
                          { go: move, bits: [[sprite or "text, end x, end y, delay s, zoom]], run, says }
-                         (says: a line for its speech bubble, which plays first and by itself)
+                         (says: a line for its speech bubble, which plays first and by itself.
+                         run may return how many ms it needs, and presses wait until then)
      sprites with drift  the last n rows sway like tentacles (drift: n)
+     sprites with fins   the pixels of that one ink flutter together (fins: "4")
      hue                 five accent colors for the scenery
      sprites             its own pixel art
      paint(s), frame(s, t)   the still and the moving scenery, s is WORLD_SCENE
@@ -90,7 +92,7 @@ function worldSVG(name) {
   const s = WORLD_SPRITES[name];
   const px = s.m ? s.px.map(r => r + [...r].reverse().slice(s.m - 1).join("")) : s.px;
   const w = Math.max(...px.map(r => r.length));
-  let still = "", eyes = "";
+  let still = "", eyes = "", fins = "";
   const sway = px.length - (s.drift || 0);
   px.forEach((r, y) => {
     if (y >= sway) still += `<g class="drift" style="animation-delay:-${((px.length - y) * .22).toFixed(2)}s">`;
@@ -100,11 +102,12 @@ function worldSVG(name) {
     if (c === "E" || c === "F") {
       still += dot(WORLD_INK[c === "E" ? s.face : s.shut || "N"]);
       eyes += dot(s.eye || WORLD_INK.N);
-    } else still += dot(WORLD_INK[c]);
+    } else if (c === s.fins) fins += dot(WORLD_INK[c]);
+    else still += dot(WORLD_INK[c]);
     });
     if (y >= sway) still += "</g>";
   });
-  return `<svg class="friend" aria-hidden="true" focusable="false" shape-rendering="crispEdges" viewBox="0 0 ${w} ${px.length}" style="--w:${w};--h:${px.length}">${still}${eyes ? `<g class="friend-eyes">${eyes}</g>` : ""}</svg>`;
+  return `<svg class="friend" aria-hidden="true" focusable="false" shape-rendering="crispEdges" viewBox="0 0 ${w} ${px.length}" style="--w:${w};--h:${px.length}">${fins ? `<g class="fins">${fins}</g>` : ""}${still}${eyes ? `<g class="friend-eyes">${eyes}</g>` : ""}</svg>`;
 }
 
 /* Bits for the surprises: a ring around the friend, a speech label, a rising row. */
@@ -302,8 +305,8 @@ function pokeCast(el) {
   sayThen(el, fx.says, () => {
     el.classList.add("poked", "go-" + fx.go);
     if (fx.bits) worldBits(fx.bits, el);
-    if (fx.run) fx.run(el);
-    setTimeout(() => el.classList.remove("poked", "go-" + fx.go), 2250);
+    const ms = fx.run && fx.run(el) || 2250;
+    setTimeout(() => el.classList.remove("poked", "go-" + fx.go), ms);
   });
   if (!c) return;
   const met = tallyOf(key).met, before = met.size;

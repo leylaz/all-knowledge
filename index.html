@@ -1116,6 +1116,19 @@ header.top { position: relative; z-index: 30; }
 .go-puff > .friend { animation: world-puff 2.2s steps(14); }
 .go-squish > .friend { animation: world-squish .7s steps(6) 2; transform-origin: 50% 100%; }
 .go-loop > .friend { animation: world-loop 2.2s steps(24); }
+/* Sunken Arcade's turtle, who swims a lap around the window, and its seahorse (js/worlds/sea.js) */
+.sea-swim { position: fixed; inset: 0; z-index: 15; overflow: hidden; pointer-events: none; }
+.swimmer { position: absolute; left: 0; top: 0; will-change: transform; } .swimmer:not(.hatchling) { pointer-events: auto; cursor: pointer; }
+.swimmer:not(.hatchling, .kick) > .friend + .friend, .swimmer.kick:not(.hatchling) > .friend:first-child { display: none; }
+.swim-trail { --z: 2; position: absolute; animation: swim-trail 1.3s steps(12) both; }
+@keyframes swim-trail { from { transform: translate(-50%, -50%); } 60% { opacity: 1; } to { opacity: 0; transform: translate(-50%, calc(-50% - 46px)); } }
+.swim-away > .friend { opacity: 0; }
+.go-gallop > .friend { animation: sea-gallop .55s steps(6) 4; transform-origin: 50% 80%; }
+@keyframes sea-gallop { 25% { transform: translate(-5px, -14px) rotate(-12deg); } 50% { transform: none; } 75% { transform: translate(5px, -8px) rotate(11deg); } }
+.friend .fins { animation: sea-fins .44s step-end infinite; }
+@keyframes sea-fins { 50% { transform: translateX(-.6px); } }
+.friends-still .friend .fins { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .friend .fins, .go-gallop > .friend { animation: none !important; } }
 [data-cast].go-vanish > .friend { animation: world-vanish 2.2s steps(12); }
 [data-cast].go-hide > .friend { visibility: visible; animation: world-shell 2.2s steps(10); transform-origin: 50% 100%; }
 @keyframes world-puff { 18%, 70% { transform: scale(1.65); } 80% { transform: scale(.85) rotate(-14deg); } 90% { transform: scale(1.05) rotate(8deg); } }
@@ -1357,10 +1370,10 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/names.js?v=44605313"></script>
+<script src="js/names.js?v=c0fee3b1"></script>
 <script src="js/friends.js?v=09d93caa"></script>
-<script src="js/worlds/engine.js?v=12d92299"></script>
-<script src="js/worlds/sea.js?v=9b2ad6c2"></script>
+<script src="js/worlds/engine.js?v=6231f7bf"></script>
+<script src="js/worlds/sea.js?v=0f1e7e6a"></script>
 <script src="js/worlds/sky.js?v=a52391df"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/windows.js?v=238cbaa5"></script>
