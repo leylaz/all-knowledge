@@ -1,4 +1,4 @@
-/* Pixel art for the Defne themes: the floating friends in the side margins,
+/* Pixel art for the Defne theme: the floating friends in the side margins,
    the row at the foot of every page, and the blueberry in the theme menu.
    Each sprite is a grid of characters, one per pixel. Most map to a color in
    FRIEND_INK. Three are special so the friends can move:
@@ -330,8 +330,8 @@ const FRIEND_SPOTS = [
   ["cloud", "r", 26, 20, true], ["letter", "r", 57, 80, true], ["heart", "r", 86, 80, true]
 ];
 
-/* Builds the friends of the Defne themes, or of the world that is on. CSS
-   hides them in the plain themes. */
+/* Builds the friends of the Defne theme, or of the world that is on. CSS
+   hides the ones in the margins on a narrow window. */
 function buildFriends() {
   const world = document.documentElement.getAttribute("data-world"), of = world || "defne", old = document.getElementById("friends");
   if (old && old.dataset.of === of) return;

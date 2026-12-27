@@ -1,16 +1,13 @@
 /* Theme menu in the header. The page's first script applies the saved theme
-   before render; this keeps the menu and the saved choice in sync. The keys
-   are the data-theme values ("pink" is Mili). A world (js/worlds/) is one
-   entry, and the Daytime switch picks its "<key>-day" or "<key>-night". A new
-   theme or world also has to be added to the first script in index.html and in
-   cpp-drill/index.html. */
+   before render; this keeps the menu and the saved choice in sync. Each theme
+   has a day and a night (data-theme is "<key>-day" or "<key>-night"), and the
+   Daytime switch picks between them. "start" is the one a theme opens in. A new
+   world (js/worlds/) also has to be added to the first script in index.html
+   and in cpp-drill/index.html. */
 
 const THEMES = [
-  { key: "night", name: "Night", icon: () => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>' },
-  { key: "pink", name: "Mili", icon: () => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z"/></svg>' },
-  { key: "defne-light", name: "Defne Light", icon: () => friendSVG("blueberry") },
-  { key: "defne-dark", name: "Defne Dark", icon: () => friendSVG("blueberry") },
-  ...Object.entries(WORLDS).map(([key, w]) => ({ key, name: w.name, world: true, icon: () => worldSVG(w.icon) }))
+  { key: "defne", name: "Defne", start: "night", icon: () => friendSVG("blueberry") },
+  ...Object.entries(WORLDS).map(([key, w]) => ({ key, name: w.name, start: w.start, world: true, icon: () => worldSVG(w.icon) }))
 ];
 
 function initThemeToggle() {
@@ -18,7 +15,7 @@ function initThemeToggle() {
   if (!btn || !menu) return;
   const root = document.documentElement;
   const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-  const cur = () => THEMES.find(t => t.key === (root.getAttribute("data-world") || root.getAttribute("data-theme"))) || THEMES[0];
+  const cur = () => THEMES.find(t => t.key === (root.getAttribute("data-world") || "defne"));
   const isDay = () => root.getAttribute("data-theme").endsWith("-day");
   const ico = t => `<span class="theme-ico${t.world ? " theme-world" : ""}">${t.icon()}</span>`;
   let still = false;
@@ -34,7 +31,7 @@ function initThemeToggle() {
   const sync = () => {
     const t = cur();
     root.classList.toggle("friends-still", still);
-    if (root.getAttribute("data-look") === "pixel") buildFriends();
+    buildFriends();
     enterWorld();
     btn.innerHTML = `${ico(t)}<span>${t.name}</span><span class="theme-caret" aria-hidden="true">▾</span>`;
     btn.setAttribute("aria-label", "Theme: " + t.name);
@@ -60,11 +57,9 @@ function initThemeToggle() {
     const b = e.target.closest("button");
     if (!b) return;
     if (b === move) { still = !still; save("friendsStill", still ? "1" : "0"); sync(); return; }
-    const w = WORLDS[b.dataset.key];
-    if (b === day) pick(cur().key + (isDay() ? "-night" : "-day"));
-    else if (!w) pick(b.dataset.key);
-    else if (b.dataset.key !== cur().key) pick(b.dataset.key + "-" + w.start);
-    if (b === day) return;
+    if (b === day) { pick(cur().key + (isDay() ? "-night" : "-day")); return; }
+    const t = THEMES.find(t => t.key === b.dataset.key);
+    if (t !== cur()) pick(t.key + "-" + t.start);
     open(false);
     btn.focus();
   });

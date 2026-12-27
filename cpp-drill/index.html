@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-look="pixel">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>C++ STL Data Structures Drill</title>
 <script>
-  /* Follow the All Knowledge theme menu (shared "theme" key: night, pink = Mili, defne-light, defne-dark,
-     and <world>-day or <world>-night), live too. data-look="pixel" is the square-cornered look.
+  /* Follow the All Knowledge theme menu (shared "theme" key: "<name>-day" or "<name>-night"), live too.
+     The fallbacks match applyTheme in the site's index.html.
      Inside the site's frame the page heading is the site's, so this one hides. */
-  (function(){var d=document.documentElement;
-    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}var w=/^(sea|sky|garden|bakery|dungeon)-(day|night)$/.test(t);
-      if(!w&&["pink","defne-light","defne-dark"].indexOf(t)<0)t="night";d.setAttribute("data-theme",t);d.setAttribute("data-look",w||t.indexOf("defne")===0?"pixel":"plain");}
+  (function(){var d=document.documentElement,old={"defne-light":"defne-day",pink:"sky-day"};
+    function apply(){var t;try{t=localStorage.getItem("theme");}catch(e){}t=old[t]||t;
+      d.setAttribute("data-theme",/^(defne|sea|sky|garden|bakery|dungeon)-(day|night)$/.test(t)?t:"defne-night");}
     apply();addEventListener("storage",function(e){if(e.key==="theme")apply();});
     try{if(window.frameElement)d.classList.add("embedded");}catch(e){}})();
 </script>
@@ -20,38 +20,24 @@
 <style>
 :root{
   /* Layout: one centered column: mode + level pickers, a dot strip, then the question card.
-     Colors and fonts match the All Knowledge site: Mili (pastel, data-theme="pink"), Night, Defne Light, Defne Dark, and the worlds. */
+     Colors and fonts match the All Knowledge site: Defne and the worlds. These are Defne by day. */
   color-scheme: light;
-  --bg:#FFFAFB; --ink:#37352F; --muted:#6B6964; --line:#EFE3E8; --card:#FFFFFF;
-  --lav:#DFDDFB; --lav-ink:#5B3F96; --on-primary:#FFFFFF;
-  --blue:#D2E9F9; --peach:#FBE8E3; --mint:#DDEEDB; --butter:#F4F2DF; --pink:#FFDFE3;
-  --ok-ink:#3B7556; --bad-ink:#C23A55;
-  --code-bg:#F7F5E6; --field:#FFFFFF; --pre-bg:rgba(255,255,255,.75); --shadow:0 6px 24px -14px rgba(126,85,160,.3);
+  --bg:#EFF5FF; --ink:#16265C; --muted:#4A5D92; --line:#C3D5F7; --card:#FFFFFF;
+  --lav:#C2D8FF; --lav-ink:#2450B8; --on-primary:#FFFFFF;
+  --blue:#D6EBFF; --peach:#FFE4DA; --mint:#D8F3F3; --butter:#FFF3CC; --pink:#FFDCEE;
+  --ok-ink:#1F6479; --bad-ink:#B0307A;
+  --code-bg:#E5EEFF; --field:#FFFFFF; --pre-bg:rgba(255,255,255,.75); --shadow:0 6px 24px -14px rgba(126,85,160,.3);
   --display:"Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --body:"Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --mono:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
-:root[data-theme="night"]{
-  color-scheme: dark;
-  --bg:#061A21; --ink:#EAF4F5; --muted:#9DBAC2; --line:#1B3F4B; --card:#0B2530;
-  --lav:#2B2A4F; --lav-ink:#C9B6F5; --on-primary:#061A21;
-  --blue:#14344A; --peach:#3A2622; --mint:#123A35; --butter:#33301A; --pink:#3D1A2C;
-  --ok-ink:#7FE0C8; --bad-ink:#F4A9BF;
-  --code-bg:#082029; --field:#082029; --pre-bg:rgba(0,0,0,.25); --shadow:none;
-}
-:root[data-theme="defne-dark"]{
+:root[data-theme="defne-night"]{
   color-scheme: dark;
   --bg:#0B1330; --ink:#EEF4FF; --muted:#A9BCE8; --line:#2C4387; --card:#13204F;
   --lav:#24439A; --lav-ink:#9EDCFF; --on-primary:#0B1330;
   --blue:#1F4590; --peach:#4A2A45; --mint:#15505E; --butter:#33375A; --pink:#4F2A66;
   --ok-ink:#8FE8E0; --bad-ink:#FFB3DA;
   --code-bg:#0F1A42; --field:#0F1A42; --pre-bg:rgba(0,0,0,.25); --shadow:none;
-}
-:root[data-theme="defne-light"]{
-  --bg:#EFF5FF; --ink:#16265C; --muted:#4A5D92; --line:#C3D5F7;
-  --lav:#C2D8FF; --lav-ink:#2450B8;
-  --blue:#D6EBFF; --peach:#FFE4DA; --mint:#D8F3F3; --butter:#FFF3CC; --pink:#FFDCEE;
-  --ok-ink:#1F6479; --bad-ink:#B0307A; --code-bg:#E5EEFF;
 }
 :root[data-theme="sea-night"]{
   color-scheme: dark;
@@ -188,8 +174,6 @@ pre{margin:0;background:var(--pre-bg);border-radius:10px;padding:10px 12px;font:
 .guide-link{margin:0;font-size:.9rem;color:var(--muted)}
 .guide-link a{color:var(--lav-ink);font-weight:600}
 [hidden]{display:none!important}
-/* Mili headings in mono, as on the site's pages. */
-:root[data-theme="pink"] h1{font-family:var(--mono);font-weight:500;letter-spacing:-.02em}
 :root[data-look="pixel"] h1{font-family:"Jersey 10",var(--mono);font-weight:400;font-size:2.2rem}
 :root[data-look="pixel"] :is(.card,.seg,.seg button,.btn,.fb,.hint,pre,textarea,.snip){border-radius:0}
 /* Inside the site's frame: blend into the page, which already shows the title. */

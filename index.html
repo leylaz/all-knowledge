@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-look="pixel">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,64 +8,31 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Jersey+10&family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
-  /* Sets the theme (js/theme.js uses it too). data-look="pixel" turns on the
-     pixel windows, for the Defne themes and the worlds, and data-world names
-     the world (js/worlds/). Anything unknown is Night. */
+  /* Sets the theme (js/theme.js uses it too): "<name>-day" or "<name>-night".
+     data-world names the world (js/worlds/), and Defne has none. Themes that
+     are gone map to their closest one, and anything unknown is Defne at night. */
   function applyTheme(t) {
-    var d = document.documentElement, world = /^(sea|sky|garden|bakery|dungeon)-(day|night)$/.exec(t);
-    var set = function (k, v) { if (v) d.setAttribute(k, v); else d.removeAttribute(k); };
-    if (!world && ["pink", "defne-light", "defne-dark"].indexOf(t) < 0) t = "night";
-    set("data-theme", t);
-    set("data-world", world && world[1]);
-    set("data-look", (world || t.indexOf("defne") === 0) && "pixel");
+    var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day" };
+    var m = /^(defne|sea|sky|garden|bakery|dungeon)-(day|night)$/.exec(old[t] || t) || ["defne-night", "defne"];
+    d.setAttribute("data-theme", m[0]);
+    if (m[1] === "defne") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
   }
-  /* Night by default; a saved choice from the header menu wins. */
-  (function () { var t = "night"; try { t = localStorage.getItem("theme") || "night"; } catch (e) {} applyTheme(t); })();
+  /* The saved choice from the header menu. */
+  (function () { var t; try { t = localStorage.getItem("theme"); } catch (e) {} applyTheme(t); })();
 </script>
 <style>
 :root {
-  /* Night: deep aqua blues with blush and dark pink accents. */
-  --paper: #061A21; --surface: #0B2530; --ink: #EAF4F5; --muted: #9DBAC2;
-  --rule: #1B3F4B; --trace: #F4A9BF; --trace-soft: #123642; --pad: #E3699A;
-  --pad-soft: #2A1424; --code-bg: #082029; --code-comment: #6FD6C8; --redirect: #3FB8C4;
-  --accent-red: #E3699A; --accent-green: #5FD3C8;
-  --ex-bg: #2A1424; --ex-rule: rgba(227, 105, 154, .35);
-  --grid-a: #5C2440; --grid-a-line: #F4A9BF; --grid-b: #173F5A; --grid-b-line: #6FA8DC;
-  /* Stack frame slots (c-stack): fill, then outline. */
-  --stk-ret: #5C2440; --stk-ret-line: #F4A9BF; --stk-rbp: #173F5A; --stk-rbp-line: #6FA8DC;
-  --stk-callee: #33295A; --stk-callee-line: #B9A6F2; --stk-canary: #4A3A12; --stk-canary-line: #F2C66D;
-  --stk-local: #123642; --stk-local-line: #9DBAC2; --stk-spill: #0F4038; --stk-spill-line: #5FD3C8;
-  --stk-arg: #4A2A1A; --stk-arg-line: #F0A673;
-  --n-aqua: #3FB8C4; --n-blue: #6FA8DC; --n-glow-aqua: rgba(63, 184, 196, .10); --n-glow-pink: rgba(227, 105, 154, .09);
+  --n-blue: #6FA8DC; /* figures in sections/ */
   --sans: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --serif: "Literata", Georgia, "Times New Roman", serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-  --sp-line: #2A1B5E;
   --pixel: "Jersey 10", "JetBrains Mono", ui-monospace, monospace;
-  color-scheme: dark; box-sizing: border-box;
+  box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-:root[data-theme="pink"] {
-  /* Pastel palette after a Notion "pastel dashboard": blush, lavender, sky,
-     sage, aqua, peach, and cream on white, with Notion's warm ink. Text
-     colors are a shade darker than the swatches to keep 4.5:1 contrast. */
-  --paper: #FFFAFB; --surface: #FFFFFF; --ink: #37352F; --muted: #6B6964;
-  --rule: #EFE3E8; --trace: #B03F7C; --trace-soft: #FFDFE3; --pad: #7E55A0;
-  --pad-soft: #F6F3F8; --code-bg: #F7F5E6; --code-comment: #3B7556; --redirect: #C23A55;
-  --accent-red: #C23A55; --accent-green: #3B7556; color-scheme: light;
-  --ex-bg: #FFF1F4; --ex-rule: #F6CBD6;
-  --grid-a: #FFDFE3; --grid-a-line: #B03F7C; --grid-b: #E4E1F7; --grid-b-line: #7E55A0;
-  --stk-ret: #FFDFE3; --stk-ret-line: #B03F7C; --stk-rbp: #D2E9F9; --stk-rbp-line: #2F6FA3;
-  --stk-callee: #DFDDFB; --stk-callee-line: #6A4FB0; --stk-canary: #F4F2DF; --stk-canary-line: #8A6D12;
-  --stk-local: #F6F3F8; --stk-local-line: #6B6964; --stk-spill: #EDF3EC; --stk-spill-line: #3B7556;
-  --stk-arg: #FBE8E3; --stk-arg-line: #B0573A;
-  --p-blush: #FFDFE3; --p-heart: #FF6A7E; --p-lav: #DFDDFB; --p-lilac: #E7E7F7; --p-sky: #D2E9F9;
-  --p-ice: #E6F5FF; --p-aqua: #DFF8FA; --p-sage: #EDF3EC; --p-mint: #A5D6A7; --p-peach: #FBE8E3;
-  --p-cream: #F4F2DF; --p-orchid: #D1B7EC;
-}
-:root[data-theme="defne-dark"] {
-  /* Defne Dark: deep blueberry blue with light blue, light pink, and a little lilac. */
+:root[data-theme="defne-night"] {
+  /* Defne at night: deep blueberry blue with light blue, light pink, and a little lilac. */
   --paper: #0B1330; --surface: #13204F; --ink: #EEF4FF; --muted: #A9BCE8;
   --rule: #2C4387; --trace: #9EDCFF; --trace-soft: #1D3170; --pad: #FFB3DA;
   --pad-soft: #2C2354; --code-bg: #0F1A42; --code-comment: #A9C4FF; --redirect: #C3B1FF;
@@ -84,8 +51,8 @@
   --c-lsu: #15505E; --c-lsu-l: #8FE8E0; --c-sram: #1A2D68; --c-sram-l: #6B8CF0; --c-coh: #3A2A66; --c-coh-l: #C3A6FF;
   --c-io: #17406E; --c-io-l: #7FC4F0; --c-misc: #202C52; --c-misc-l: #7C8FC4;
 }
-:root[data-theme="defne-light"] {
-  /* Defne Light: the same blues on pale sky paper. */
+:root[data-theme="defne-day"] {
+  /* Defne by day: the same blues on pale sky paper. */
   --paper: #EFF5FF; --surface: #FFFFFF; --ink: #16265C; --muted: #4A5D92;
   --rule: #C3D5F7; --trace: #2450B8; --trace-soft: #DCEBFF; --pad: #B0307A;
   --pad-soft: #FFEAF5; --code-bg: #E5EEFF; --code-comment: #2A6496; --redirect: #5B40B8;
@@ -907,9 +874,8 @@ header.top { position: relative; z-index: 30; }
 .theme-menu [role="menuitemradio"][aria-checked="true"]::after { content: "✓"; margin-left: auto; }
 .theme-menu .theme-ico { width: 32px; }
 .theme-menu svg:not(.friend) { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.theme-menu :is(.theme-move, .theme-day) { display: none; border-top: 1px solid var(--rule); border-radius: 0; margin-top: 4px; }
-[data-look="pixel"] .theme-menu .theme-move { display: flex; }
-/* Defne themes, and the base of the worlds: a friendly old computer. Topic blocks are little windows,
+.theme-menu .theme-day { border-top: 1px solid var(--rule); margin-top: 4px; }
+/* Defne theme, and the base of the worlds: a friendly old computer. Topic blocks are little windows,
    titles are in a pixel font, and the pixel friends (js/friends.js) float in
    the side margins, never over text. A click on one plays a surprise. */
 #friends, .friend-row { display: none; }
@@ -970,7 +936,7 @@ header.top { position: relative; z-index: 30; }
 .friends-still .friend-bob, .friends-still .friend-eyes, .friends-still .friend-tail, .friends-still :is(.cell, .pkt) { animation-play-state: paused; }
 
 @media print { [data-look="pixel"] #friends, [data-look="pixel"] .friend-row { display: none; } }
-/* Defne themes: the big diagrams (chip, industry stack, software stack, pipeline) as pixel windows */
+/* Defne theme: the big diagrams (chip, industry stack, software stack, pipeline) as pixel windows */
 [data-look="pixel"] .fp rect { rx: 0; ry: 0; }
 [data-look="pixel"] .fp-fig .fp-scroll, [data-look="pixel"] .sw-fig { border: 2px solid var(--edge-line); background: var(--surface); box-shadow: 5px 5px 0 var(--drop); }
 [data-look="pixel"] .fp-fig .fp-scroll::before, [data-look="pixel"] .sw-fig::before, [data-look="pixel"] .stack-fig h2 { display: block; padding: 5px 12px; font-family: var(--pixel); font-weight: 400; font-size: 1.4rem; line-height: 1.2; letter-spacing: .01em; color: var(--bar-ink); background: var(--bar); border-bottom: 2px solid var(--edge-line); }
@@ -1095,8 +1061,6 @@ header.top { position: relative; z-index: 30; }
 [data-world] .block h2::after { content: ""; flex: none; align-self: center; width: 26px; height: 26px; background: var(--ico) center / contain no-repeat; }
 [data-world] .win-btns i:nth-child(1) { background: var(--h1); } [data-world] .win-btns i:nth-child(2) { background: var(--h3); } [data-world] .win-btns i:nth-child(3) { background: var(--h4); }
 :root[data-world] .chip .ds { fill: var(--ink); fill-opacity: .85; }
-[data-world] .theme-menu .theme-day { display: flex; }
-[data-world] .theme-menu .theme-move { border-top: 0; margin-top: 0; }
 .theme-btn .theme-world .friend, .theme-menu .theme-world .friend { --z: 1.5; }
 [data-cast] { position: relative; pointer-events: auto; cursor: pointer; }
 [data-cast]::after { content: ""; position: absolute; inset: -8px; }
@@ -1155,7 +1119,7 @@ header.top { position: relative; z-index: 30; }
 .friends-still :is(.world-walker, .world-walker > .friend) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .world-walker, .world-walker > .friend, .world-plant .friend, .world-parade > div { animation: none !important; } .world-parade, .world-flyer { display: none; } }
 @media print { #worldScene, .world-fx, .world-plant, .world-track, .world-cast { display: none !important; } [data-world] .note { border: 0; box-shadow: none; padding: 0; } }
-/* Defne themes and worlds: the chip */
+/* Defne theme and worlds: the chip */
 [data-look="pixel"] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
 [data-look="pixel"] .chip .core-edge { fill: var(--c-core); stroke: var(--rule); }
 [data-look="pixel"] .chip .g-fe { fill: var(--c-fe); stroke: var(--c-fe-l); }
@@ -1192,84 +1156,15 @@ header.top { position: relative; z-index: 30; }
 [data-look="pixel"] .chip .pkt { fill: var(--pad); }
 [data-look="pixel"] .chip:not(.zoomed) .scan { display: inline; pointer-events: none; }
 [data-look="pixel"] .chip .scan-ln { fill: #060B20; fill-opacity: .2; }
-:is([data-theme="defne-light"], [data-theme$="-day"]) .chip .dghost .gl { opacity: .9; }
-:is([data-theme="defne-light"], [data-theme$="-day"]) .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
+[data-theme$="-day"] .chip .dghost .gl { opacity: .9; }
+[data-theme$="-day"] .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
 [data-look="pixel"] .chip .ext-ln { stroke: var(--pad); }
 [data-look="pixel"] .chip .ah-chip-p, [data-look="pixel"] .chip .core-tag text, [data-look="pixel"] .chip .ext:hover .ext-t { fill: var(--pad); }
 [data-look="pixel"] .chip .core-tag:hover text { fill: var(--ink); }
-:is([data-theme="defne-light"], [data-theme$="-day"]) .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
-:is([data-theme="defne-light"], [data-theme$="-day"]) .chip .dblk:hover .b, :is([data-theme="defne-light"], [data-theme$="-day"]) .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
-:is([data-theme="defne-light"], [data-theme$="-day"]) .chip .dblk:focus-visible .b, :is([data-theme="defne-light"], [data-theme$="-day"]) .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
-/* Night theme: aqua depths with blush and dark pink glints */
-[data-theme="night"] body { background: radial-gradient(1100px 620px at 8% -8%, var(--n-glow-aqua), transparent 70%), radial-gradient(900px 560px at 100% 0%, var(--n-glow-pink), transparent 70%), var(--paper); background-attachment: fixed; }
-[data-theme="night"] header.top { background: rgba(6, 26, 33, .82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-bottom-color: rgba(227, 105, 154, .28); }
-[data-theme="night"] .brand { color: var(--trace); }
-[data-theme="night"] .theme-btn { color: var(--trace); border-color: rgba(244, 169, 191, .35); }
-[data-theme="night"] .theme-btn:hover { background: var(--pad-soft); border-color: var(--pad); color: #FFD3E0; }
-[data-theme="night"] .die { border-color: rgba(227, 105, 154, .55); border-radius: 12px; }
-[data-theme="night"] .floor .block:nth-child(4n+4) { border-top-color: var(--n-blue); }
-[data-theme="night"] .layer.sys { --edge: var(--n-aqua); }
-[data-theme="night"] .stack-key i.sys { background: var(--n-aqua); }
-/* Pink theme: pastel dashboard look */
-[data-theme="pink"] .intro h1, [data-theme="pink"] .note h1, [data-theme="pink"] .block h2,
-[data-theme="pink"] .stack-fig h2, [data-theme="pink"] .practice > h2 { font-family: var(--mono); font-weight: 500; letter-spacing: -0.02em; }
-[data-theme="pink"] .die { border: 0; background: var(--p-blush); border-radius: 14px; }
-[data-theme="pink"] .block, [data-theme="pink"] .floor .block:nth-child(n) { border: 1px solid var(--rule); border-radius: 10px; }
-[data-theme="pink"] .floor .block:nth-child(7n+1) { background: var(--p-cream); }
-[data-theme="pink"] .floor .block:nth-child(7n+2) { background: var(--p-lav); }
-[data-theme="pink"] .floor .block:nth-child(7n+3) { background: var(--p-sky); }
-[data-theme="pink"] .floor .block:nth-child(7n+4) { background: var(--p-ice); }
-[data-theme="pink"] .floor .block:nth-child(7n+5) { background: var(--p-aqua); }
-[data-theme="pink"] .floor .block:nth-child(7n+6) { background: var(--p-peach); }
-[data-theme="pink"] .floor .block:nth-child(7n+7) { background: var(--p-lilac); }
-[data-theme="pink"] .block li a { background: rgba(255, 255, 255, .75); }
-[data-theme="pink"] .block li a:hover { background: var(--trace); color: #FFFFFF; }
-[data-theme="pink"] .block .cap { color: #5F5D58; }
-[data-theme="pink"] .practice { border: 0; background: var(--pad-soft); border-radius: 10px; }
-[data-theme="pink"] .prob, [data-theme="pink"] .layer, [data-theme="pink"] .ex, [data-theme="pink"] .deep { border-radius: 8px; }
-[data-theme="pink"] .deep { --deep-accent: var(--pad); background: var(--pad-soft); }
-[data-theme="pink"] .layer { --edge: var(--p-mint); }
-[data-theme="pink"] .layer.sys { --edge: var(--p-heart); }
-[data-theme="pink"] .layer.design { --edge: #A99BE0; }
-[data-theme="pink"] .layer:not(.nolink):hover, [data-theme="pink"] .layer:focus-within { background: var(--p-blush); }
-[data-theme="pink"] .lyr-size { color: var(--ink); }
-[data-theme="pink"] .stack-key i { background: var(--p-mint); }
-[data-theme="pink"] .stack-key i.sys { background: var(--p-heart); }
-[data-theme="pink"] .stack-key i.design { background: #A99BE0; }
-[data-theme="pink"] .fpb.preg .b { fill: var(--p-orchid); stroke: var(--p-orchid); }
-[data-theme="pink"] .pl-key .k-reg { fill: var(--p-orchid); }
+[data-theme$="-day"] .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
+[data-theme$="-day"] .chip .dblk:hover .b, [data-theme$="-day"] .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
+[data-theme$="-day"] .chip .dblk:focus-visible .b, [data-theme$="-day"] .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
 /* Pink theme: the chip in pastels */
-[data-theme="pink"] .chip .die-bg { fill: #FFFFFF; stroke: #EADDE3; }
-[data-theme="pink"] .chip .core-edge { fill: #FFF7F9; stroke: #EADDE3; }
-[data-theme="pink"] .chip .g-fe { fill: #D2E9F9; stroke: #7FB3DE; }
-[data-theme="pink"] .chip .g-ooo { fill: #E3F2E3; stroke: #8CC690; }
-[data-theme="pink"] .chip .g-fp { fill: #FFDFE3; stroke: #F28A9B; }
-[data-theme="pink"] .chip .g-lsu { fill: #DFF8FA; stroke: #7ACAD2; }
-[data-theme="pink"] .chip .g-sram { fill: #DFDDFB; stroke: #A99BE0; }
-[data-theme="pink"] .chip .g-coh { fill: #EBDDF5; stroke: #B58BD6; }
-[data-theme="pink"] .chip .g-io { fill: #FBE8E3; stroke: #E9A48F; }
-[data-theme="pink"] .chip .g-misc { fill: #F4F2DF; stroke: #CBC28E; }
-[data-theme="pink"] .chip .sram-ln { stroke: #7E55A0; stroke-opacity: .1; }
-[data-theme="pink"] .chip :is(.dl, .cname, .fw) { fill: #37352F; }
-[data-theme="pink"] .chip :is(.plate, .near-bg) { fill: #FFFFFF; }
-[data-theme="pink"] .chip .plate { stroke: #F28A9B; }
-[data-theme="pink"] .chip .cell { fill: #A99BE0; }
-[data-theme="pink"] .chip .pkt { fill: #B58BD6; }
-[data-theme="pink"] .chip .ds, [data-theme="pink"] .chip .gname { fill: #6B6964; }
-[data-theme="pink"] .chip .dblk:hover .b, [data-theme="pink"] .chip .dblk:focus-visible .b { filter: saturate(1.9) brightness(.97); }
-[data-theme="pink"] .chip .dblk:focus-visible .b, [data-theme="pink"] .chip .dghost:focus-visible .core-edge { stroke: #37352F; }
-[data-theme="pink"] .chip .ext-ln { stroke: var(--trace); }
-[data-theme="pink"] .chip .core-tag text { fill: var(--trace); }
-[data-theme="pink"] .chip .ah-chip-p { fill: var(--trace); }
-[data-theme="pink"] .chip .ext:hover .ext-t { fill: var(--trace); }
-[data-theme="pink"] .chip-legend .sw.g-fe { background: #D2E9F9 !important; border-color: #7FB3DE !important; }
-[data-theme="pink"] .chip-legend .sw.g-ooo { background: #E3F2E3 !important; border-color: #8CC690 !important; }
-[data-theme="pink"] .chip-legend .sw.g-fp { background: #FFDFE3 !important; border-color: #F28A9B !important; }
-[data-theme="pink"] .chip-legend .sw.g-lsu { background: #DFF8FA !important; border-color: #7ACAD2 !important; }
-[data-theme="pink"] .chip-legend .sw.g-sram { background: #DFDDFB !important; border-color: #A99BE0 !important; }
-[data-theme="pink"] .chip-legend .sw.g-coh { background: #EBDDF5 !important; border-color: #B58BD6 !important; }
-[data-theme="pink"] .chip-legend .sw.g-io { background: #FBE8E3 !important; border-color: #E9A48F !important; }
-[data-theme="pink"] .chip-legend .sw.g-misc { background: #F4F2DF !important; border-color: #CBC28E !important; }
 
 /* Linux software stack (top of the Systems Software tab) */
 .sw-fig { max-width: 820px; margin: 0 auto 32px; }
@@ -1284,7 +1179,6 @@ header.top { position: relative; z-index: 30; }
 .fpb.band:hover .b, .fpb.band:focus-visible .b { fill: var(--accent-green); }
 .fpb.nolink { cursor: default; pointer-events: none; }
 .sw-cap { margin-top: 8px; font-size: .86rem; color: var(--muted); text-align: center; }
-[data-theme="pink"] .fpb.band .b { fill: var(--p-sage); stroke: var(--accent-green); }
 @media (max-width: 640px) { .sw-wide { display: none !important; } .sw-tall { display: block !important; } }
 
 /* Semiconductor industry stack (top of the Chip Design and Verification tab) */
@@ -1479,19 +1373,19 @@ window.MathJax = {
 <script src="sections/statistics-for-measurement.js?v=355166bf"></script>
 <script src="sections/markov-chains.js?v=fe5631f2"></script>
 <script src="sections/queueing.js?v=b0175573"></script>
-<script src="js/diagrams.js?v=670fd6d4"></script>
+<script src="js/diagrams.js?v=cdf525e1"></script>
 <script src="js/glossary.js?v=59556a6a"></script>
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/friends.js?v=116a84f1"></script>
+<script src="js/friends.js?v=2be62b72"></script>
 <script src="js/worlds/engine.js?v=de10c2c1"></script>
 <script src="js/worlds/sea.js?v=1609d986"></script>
 <script src="js/worlds/sky.js?v=244244d2"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=f66d4367"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
-<script src="js/theme.js?v=676c7e3c"></script>
+<script src="js/theme.js?v=9dbbe21a"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=b925a042"></script>
 </body>

@@ -89,8 +89,8 @@ function pipelineSVG() {
    Die proportions come from AMD's published areas (66.3 mm2 CCD, about
    3.84 mm2 per core, about 25 mm2 of L3). Dashed blocks are not labeled in
    the annotation, so their placement inside a partition is inferred.
-   Colors are fixed in the Night palette (aquas, pinks, a hint of blue);
-   the pink (Mili) theme swaps in pastels via the g-<group> classes. */
+   The colors here are fallbacks: each theme sets its own via the g-<group>
+   classes and its --c-* tokens. */
 
 const Z4_GROUPS = {
   fe:   { name: "Front end",                  fill: "#163A5C", stroke: "#6FA8DC" },
@@ -140,7 +140,7 @@ const Z4_LAYOUT = CORE_TRACE.map(([x0, y0, x1, y1, g, href, lines, tip, inf]) =>
   [(x0 - 50) * TRACE_S + 0.8, (y0 - 505) * TRACE_S + 0.8, (x1 - x0) * TRACE_S - 1.6, (y1 - y0) * TRACE_S - 1.6, g, href, lines, tip, !!inf]);
 const Z4_W = 426, Z4_H = 200;
 
-/* Light top-left and dark bottom-right edges, like an old button. Only the Defne themes show it. */
+/* Light top-left and dark bottom-right edges, like an old button. */
 function bevel(x, y, w, h, t) {
   const l = x + t, r = x + w - t, a = y + t, b = y + h - t;
   return `<g class="bev" stroke-width="${t}"><path class="hi" d="M${l},${b} V${a} H${r}"/><path class="lo" d="M${l},${b} H${r} V${a}"/></g>`;
@@ -172,7 +172,7 @@ function coreDetail(ox, oy) {
    A few big words instead of the block labels, which would be unreadable at
    this size. Core 0 zooms in when clicked; the other tiles are links. */
 
-/* A pixel friend inside the diagram (the Defne themes show it). */
+/* A pixel friend inside the diagram. */
 function farFace(name, x, y, zoom, delay) {
   if (typeof friendSVG !== "function") return "";
   const f = FRIENDS[name].px;
@@ -234,7 +234,7 @@ const L3_TOPICS = [
   ["mesi", "Shared L3 slice 6: coherence states (MOESI family)"], ["directory", "Shared L3 slice 7: the L3 tracks which cores hold each line (opens Directory-based coherence)"]
 ];
 
-/* The status line under the die (Defne themes): zoomed out, zoomed in. */
+/* The status line under the die: zoomed out, zoomed in. */
 const CHIP_MSG = ["8 cores online! Click Core 0 to zoom in", "Core 0 loaded! Click a block to open its notes"];
 
 function floorplanSVG() {
@@ -370,7 +370,7 @@ function stackTargetExists(href) {
   return a === "r" ? REGIONS.some(r => r.id === b) : NOTES.some(n => n.id === a);
 }
 
-/* A pixel picture per layer, in the same order. The Defne themes show them. */
+/* A pixel picture per layer, in the same order. */
 const STACK_ICONS = ["computer", "package", "stepper", "factory", "waves", "brick", "chip", "crystal"];
 
 function stackHTML() {
