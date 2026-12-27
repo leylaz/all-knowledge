@@ -9,7 +9,7 @@
      and <world>-day or <world>-night), live too. data-look="pixel" is the square-cornered look.
      Inside the site's frame the page heading is the site's, so this one hides. */
   (function(){var d=document.documentElement;
-    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}var w=/^(sea|sky)-(day|night)$/.test(t);
+    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}var w=/^(sea|sky|garden)-(day|night)$/.test(t);
       if(!w&&["pink","defne-light","defne-dark"].indexOf(t)<0)t="night";d.setAttribute("data-theme",t);d.setAttribute("data-look",w||t.indexOf("defne")===0?"pixel":"plain");}
     apply();addEventListener("storage",function(e){if(e.key==="theme")apply();});
     try{if(window.frameElement)d.classList.add("embedded");}catch(e){}})();
@@ -84,6 +84,22 @@
   --blue:#E5DCFB; --peach:#FFE1CE; --mint:#D8EBFB; --butter:#FBEFC9; --pink:#E6C2D1;
   --ok-ink:#526295; --bad-ink:#913063;
   --code-bg:#F7F0FF; --field:#FFFDFA; --pre-bg:rgba(255,255,255,.75); --shadow:none;
+}
+:root[data-theme="garden-night"]{
+  color-scheme: dark;
+  --bg:#1A2812; --ink:#F7F8E2; --muted:#BFCDA2; --line:#3E5A2B; --card:#22341A;
+  --lav:#3F4D2B; --lav-ink:#D7F07E; --on-primary:#0C170F;
+  --blue:#484158; --peach:#5A4128; --mint:#555127; --butter:#565023; --pink:#574753;
+  --ok-ink:#F0CC5A; --bad-ink:#F7AEE4;
+  --code-bg:#17230F; --field:#17230F; --pre-bg:rgba(0,0,0,.25); --shadow:none;
+}
+:root[data-theme="garden-day"]{
+  color-scheme: light;
+  --bg:#F4F8E0; --ink:#26391A; --muted:#4F6339; --line:#C6DDA0; --card:#FFFFF7;
+  --lav:#D7E1CF; --lav-ink:#37680F; --on-primary:#FFFFFF;
+  --blue:#EEE1FB; --peach:#FFE1CE; --mint:#FBF0CE; --butter:#FBEFC9; --pink:#E0C2D8;
+  --ok-ink:#716F31; --bad-ink:#8B3371;
+  --code-bg:#F1F7DD; --field:#FFFFF7; --pre-bg:rgba(255,255,255,.75); --shadow:none;
 }
 /* end of the world colors */
 *{box-sizing:border-box}
