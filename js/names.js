@@ -1,4 +1,4 @@
-/* The names hidden in the themes: Mili (js/worlds/sky.js and bakery.js) and
+/* The names hidden in the themes: Mili (js/worlds/sky.js) and
    Mavi, the Defne cat (js/friends.js). One pixel font, 9 rows tall, and the
    helpers they share. The l has a foot, so it can't pass for an i.
    No DOM access at the top level. */

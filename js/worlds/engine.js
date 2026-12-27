@@ -69,12 +69,6 @@ const WORLD_SPRITES = {
     "..GG",
     "...G",
     "...G"] },
-  leaf: { px: [
-    "..lll",
-    ".lLll",
-    "lLlll",
-    "lLll.",
-    "ell.."] },
   gem: { m: 2, px: [
     ".KKK",
     "KCBB",
@@ -127,8 +121,6 @@ const worldKey = () => document.documentElement.getAttribute("data-world");
 const worldTally = {}; /* per world: { clicks, met } for this visit */
 const tallyOf = k => worldTally[k] = worldTally[k] || { clicks: 0, met: new Set() };
 const worldQuiet = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-/* Which page is showing, for the flowers planted on it. Home is "" at first and "#/" after. */
-const worldPlace = () => worldKey() + (location.hash || "#/");
 
 /* [cast index or small sprite, side, top in % of the window, position across the margin in %] */
 const WORLD_SPOTS = [[0, "l", 12, 50], ["s0", "l", 28, 26], [1, "l", 40, 56], ["s1", "l", 54, 76], [2, "l", 66, 44], ["s2", "l", 80, 72],
@@ -227,7 +219,6 @@ function dressWorld() {
   document.querySelectorAll(".world-part").forEach(e => e.remove());
   document.querySelectorAll("[data-plain]").forEach(e => { e.innerHTML = e.dataset.plain; e.removeAttribute("data-plain"); });
   const key = worldKey(), T = WORLDS[key];
-  document.querySelectorAll(".world-plant").forEach(p => p.hidden = p.dataset.at !== worldPlace());
   const cpu = document.querySelector('.floor[data-tab="cpu"]');
   if (cpu) cpu.parentElement.after(castScroll());
   /* The walker and the tally go on the window at the top of a tab, never on one beside a region. */

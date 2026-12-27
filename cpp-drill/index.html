@@ -8,9 +8,9 @@
   /* Follow the All Knowledge theme menu (shared "theme" key: "<name>-day" or "<name>-night"), live too.
      The fallbacks match applyTheme in the site's index.html.
      Inside the site's frame the page heading is the site's, so this one hides. */
-  (function(){var d=document.documentElement,old={"defne-light":"defne-day",pink:"sky-day"};
+  (function(){var d=document.documentElement,old={"defne-light":"defne-day",pink:"sky-day","garden-day":"defne-day","bakery-day":"defne-day"};
     function apply(){var t;try{t=localStorage.getItem("theme");}catch(e){}t=old[t]||t;
-      d.setAttribute("data-theme",/^(defne|sea|sky|garden|bakery|dungeon)-(day|night)$/.test(t)?t:"defne-night");}
+      d.setAttribute("data-theme",/^(defne|sea|sky|dungeon)-(day|night)$/.test(t)?t:"defne-night");}
     apply();addEventListener("storage",function(e){if(e.key==="theme")apply();});
     try{if(window.frameElement)d.classList.add("embedded");}catch(e){}})();
 </script>
@@ -70,38 +70,6 @@
   --blue:#E5DCFB; --peach:#FFE1CE; --mint:#D8EBFB; --butter:#FBEFC9; --pink:#E6C2D1;
   --ok-ink:#526295; --bad-ink:#913063;
   --code-bg:#F7F0FF; --field:#FFFDFA; --pre-bg:rgba(255,255,255,.75); --shadow:none;
-}
-:root[data-theme="garden-night"]{
-  color-scheme: dark;
-  --bg:#1A2812; --ink:#F7F8E2; --muted:#BFCDA2; --line:#3E5A2B; --card:#22341A;
-  --lav:#3F4D2B; --lav-ink:#D7F07E; --on-primary:#0C170F;
-  --blue:#484158; --peach:#5A4128; --mint:#555127; --butter:#565023; --pink:#574753;
-  --ok-ink:#F0CC5A; --bad-ink:#F7AEE4;
-  --code-bg:#17230F; --field:#17230F; --pre-bg:rgba(0,0,0,.25); --shadow:none;
-}
-:root[data-theme="garden-day"]{
-  color-scheme: light;
-  --bg:#F4F8E0; --ink:#26391A; --muted:#4F6339; --line:#C6DDA0; --card:#FFFFF7;
-  --lav:#D7E1CF; --lav-ink:#37680F; --on-primary:#FFFFFF;
-  --blue:#EEE1FB; --peach:#FFE1CE; --mint:#FBF0CE; --butter:#FBEFC9; --pink:#E0C2D8;
-  --ok-ink:#716F31; --bad-ink:#8B3371;
-  --code-bg:#F1F7DD; --field:#FFFFF7; --pre-bg:rgba(255,255,255,.75); --shadow:none;
-}
-:root[data-theme="bakery-night"]{
-  color-scheme: dark;
-  --bg:#2A1613; --ink:#FFF0DA; --muted:#DDB99B; --line:#6A4032; --card:#3A211C;
-  --lav:#513A2F; --lav-ink:#FFC680; --on-primary:#170B14;
-  --blue:#4B3450; --peach:#61392B; --mint:#3D4331; --butter:#5D4826; --pink:#613C48;
-  --ok-ink:#8DBB6E; --bad-ink:#FFA5B6;
-  --code-bg:#25130F; --field:#25130F; --pre-bg:rgba(0,0,0,.25); --shadow:none;
-}
-:root[data-theme="bakery-day"]{
-  color-scheme: light;
-  --bg:#FFF3E0; --ink:#4A2618; --muted:#75493A; --line:#EBCBA9; --card:#FFFCF5;
-  --lav:#EAD7CF; --lav-ink:#96380F; --on-primary:#FFFFFF;
-  --blue:#EADCF1; --peach:#FFE1CE; --mint:#DDEBD4; --butter:#FBEFC9; --pink:#E5BFCC;
-  --ok-ink:#666B40; --bad-ink:#99284B;
-  --code-bg:#FFF2DF; --field:#FFFCF5; --pre-bg:rgba(255,255,255,.75); --shadow:none;
 }
 :root[data-theme="dungeon-night"]{
   color-scheme: dark;
