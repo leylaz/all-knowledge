@@ -9,7 +9,7 @@
      and <world>-day or <world>-night), live too. data-look="pixel" is the square-cornered look.
      Inside the site's frame the page heading is the site's, so this one hides. */
   (function(){var d=document.documentElement;
-    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}var w=/^(sea|sky|garden|bakery)-(day|night)$/.test(t);
+    function apply(){var t="night";try{t=localStorage.getItem("theme")||"night";}catch(e){}var w=/^(sea|sky|garden|bakery|dungeon)-(day|night)$/.test(t);
       if(!w&&["pink","defne-light","defne-dark"].indexOf(t)<0)t="night";d.setAttribute("data-theme",t);d.setAttribute("data-look",w||t.indexOf("defne")===0?"pixel":"plain");}
     apply();addEventListener("storage",function(e){if(e.key==="theme")apply();});
     try{if(window.frameElement)d.classList.add("embedded");}catch(e){}})();
@@ -116,6 +116,22 @@
   --blue:#EADCF1; --peach:#FFE1CE; --mint:#DDEBD4; --butter:#FBEFC9; --pink:#E5BFCC;
   --ok-ink:#666B40; --bad-ink:#99284B;
   --code-bg:#FFF2DF; --field:#FFFCF5; --pre-bg:rgba(255,255,255,.75); --shadow:none;
+}
+:root[data-theme="dungeon-night"]{
+  color-scheme: dark;
+  --bg:#1D1A28; --ink:#F6F1E4; --muted:#BDB6CB; --line:#453E5C; --card:#292536;
+  --lav:#4A3928; --lav-ink:#FFC062; --on-primary:#0E0C14;
+  --blue:#40355A; --peach:#5B392B; --mint:#344D30; --butter:#574826; --pink:#3B5334;
+  --ok-ink:#86D86A; --bad-ink:#9BEA78;
+  --code-bg:#1A1724; --field:#1A1724; --pre-bg:rgba(0,0,0,.25); --shadow:none;
+}
+:root[data-theme="dungeon-day"]{
+  color-scheme: light;
+  --bg:#F3E8CB; --ink:#33261A; --muted:#604B2E; --line:#D3BC86; --card:#FCF6E3;
+  --lav:#E6D6CF; --lav-ink:#83340F; --on-primary:#FFFFFF;
+  --blue:#E5DDFB; --peach:#FFE1CE; --mint:#DBF3D2; --butter:#FBEFC9; --pink:#BFCFBF;
+  --ok-ink:#55713B; --bad-ink:#28602A;
+  --code-bg:#F4EACB; --field:#FCF6E3; --pre-bg:rgba(255,255,255,.75); --shadow:none;
 }
 /* end of the world colors */
 *{box-sizing:border-box}

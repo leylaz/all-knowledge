@@ -12,7 +12,7 @@
      pixel windows, for the Defne themes and the worlds, and data-world names
      the world (js/worlds/). Anything unknown is Night. */
   function applyTheme(t) {
-    var d = document.documentElement, world = /^(sea|sky|garden|bakery)-(day|night)$/.exec(t);
+    var d = document.documentElement, world = /^(sea|sky|garden|bakery|dungeon)-(day|night)$/.exec(t);
     var set = function (k, v) { if (v) d.setAttribute(k, v); else d.removeAttribute(k); };
     if (!world && ["pink", "defne-light", "defne-dark"].indexOf(t) < 0) t = "night";
     set("data-theme", t);
@@ -264,6 +264,46 @@
   --c-fe: #FADDE1; --c-fe-l: #D6818C; --c-ooo: #EADCF1; --c-ooo-l: #A77CBB; --c-fp: #FBE3CF; --c-fp-l: #D89355;
   --c-lsu: #DDEBD4; --c-lsu-l: #7FA863; --c-sram: #F1E1D7; --c-sram-l: #BB8C6C; --c-coh: #F2E0E0; --c-coh-l: #C08888;
   --c-io: #ECE4DA; --c-io-l: #AB9578; --c-misc: #E0D2CB; --c-misc-l: #8A5F4B;
+}
+:root[data-theme="dungeon-night"] {
+  --paper: #1D1A28; --paper2: #0E0C14; --surface: #292536; --ink: #F6F1E4; --muted: #BDB6CB;
+  --rule: #453E5C; --trace: #FFC062; --trace-soft: #4B3E3D; --pad: #9BEA78;
+  --pad-soft: #22331F; --code-bg: #1A1724; --code-comment: #FFB04A; --redirect: #A98CF0;
+  --accent-red: #9BEA78; --accent-green: #86D86A; color-scheme: dark;
+  --ex-bg: #22331F; --ex-rule: rgba(155, 234, 120, .4);
+  --grid-a: #3B5334; --grid-a-line: #9BEA78; --grid-b: #40355A; --grid-b-line: #B298EF;
+  --stk-ret: #3B5334; --stk-ret-line: #9BEA78; --stk-rbp: #40355A; --stk-rbp-line: #B298EF;
+  --stk-callee: #4B3047; --stk-callee-line: #D18CBA; --stk-canary: #574826; --stk-canary-line: #F2C94C;
+  --stk-local: #4B3E3D; --stk-local-line: #BDB6CB; --stk-spill: #5B4025; --stk-spill-line: #FFB04A;
+  --stk-arg: #5B392B; --stk-arg-line: #FF9A5C;
+  --bv-hi: rgba(255, 255, 255, .14); --bv-lo: rgba(0, 0, 0, .32);
+  --head: #1B1826; --bar: #51446F; --bar-ink: #FFF3D9; --edge-line: #8F80B8; --drop: #07060B;
+  --sp-line: #07060B; --sp-steam: #BDB6CB; --sp-star: #FFE9A8; --sp-pin: #A98CF0;
+  --h1: #FFB04A; --h2: #A98CF0; --h3: #EE6F78; --h4: #86D86A; --h5: #8B93B5;
+  --c-die: #0E0C14; --c-core: #1A1724;
+  --c-fe: #5B4025; --c-fe-l: #FFB04A; --c-ooo: #40355A; --c-ooo-l: #A98CF0; --c-fp: #562C34; --c-fp-l: #EE6F78;
+  --c-lsu: #344D30; --c-lsu-l: #86D86A; --c-sram: #363748; --c-sram-l: #8B93B5; --c-coh: #4B3047; --c-coh-l: #CC7EB4;
+  --c-io: #48472A; --c-io-l: #C3C45A; --c-misc: #403E4C; --c-misc-l: #A9A8C2;
+}
+:root[data-theme="dungeon-day"] {
+  --paper: #F3E8CB; --paper2: #E3D0A2; --surface: #FCF6E3; --ink: #33261A; --muted: #604B2E;
+  --rule: #D3BC86; --trace: #83340F; --trace-soft: #EDDFCA; --pad: #28602A;
+  --pad-soft: #E9F0D2; --code-bg: #F4EACB; --code-comment: #89602E; --redirect: #745E94;
+  --accent-red: #28602A; --accent-green: #55713B; color-scheme: light;
+  --ex-bg: #E9F0D2; --ex-rule: rgba(40, 96, 42, .4);
+  --grid-a: #BFCFBF; --grid-a-line: #28602A; --grid-b: #E5DDFB; --grid-b-line: #705B8C;
+  --stk-ret: #BFCFBF; --stk-ret-line: #245626; --stk-rbp: #E5DDFB; --stk-rbp-line: #705B8C;
+  --stk-callee: #F0D8E9; --stk-callee-line: #83536C; --stk-canary: #FBEFC9; --stk-canary-line: #7C652C;
+  --stk-local: #EDDFCA; --stk-local-line: #604B2E; --stk-spill: #FFE7C9; --stk-spill-line: #89602E;
+  --stk-arg: #FFE1CE; --stk-arg-line: #905B38;
+  --bv-hi: rgba(255, 255, 255, .85); --bv-lo: rgba(60, 40, 60, .13);
+  --head: #EBDDB4; --bar: #DDC184; --bar-ink: #3E2810; --edge-line: #8F6B3A; --drop: #C4AA70;
+  --sp-line: #4A3420; --sp-steam: #604B2E; --sp-star: #8F6B3A; --sp-pin: #987ED8;
+  --h1: #E69E43; --h2: #987ED8; --h3: #D6646C; --h4: #79C25F; --h5: #7D84A3;
+  --c-die: #FCF6E3; --c-core: #F4EACB;
+  --c-fe: #FFE7C9; --c-fe-l: #E69E43; --c-ooo: #E5DDFB; --c-ooo-l: #987ED8; --c-fp: #FAD4D7; --c-fp-l: #D6646C;
+  --c-lsu: #DBF3D2; --c-lsu-l: #79C25F; --c-sram: #DCDFE9; --c-sram-l: #7D84A3; --c-coh: #F0D8E9; --c-coh-l: #B871A2;
+  --c-io: #EDEDCE; --c-io-l: #B0B051; --c-misc: #D4D2D1; --c-misc-l: #665E5A;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1450,6 +1490,7 @@ window.MathJax = {
 <script src="js/worlds/sky.js?v=244244d2"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=f66d4367"></script>
+<script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/theme.js?v=676c7e3c"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=b925a042"></script>
