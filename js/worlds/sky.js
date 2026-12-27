@@ -46,6 +46,51 @@ function miliLetters(el, extra) {
   nameFit(d, el, 96, 140);
 }
 
+/* The whale's spout: water shoots out of his blowhole, arcs over and falls. It
+   is there only while this runs. The canvas has one cell per sprite pixel, and
+   its bottom middle sits on the blowhole. */
+function whaleSpout(el) {
+  const W = 33, H = 30, g = .34, wet = 24, end = 50, cv = document.createElement("canvas"), c = cv.getContext("2d");
+  let drops = [], k = 0;
+  cv.className = "whale-spout";
+  cv.width = W;
+  cv.height = H;
+  el.append(cv);
+  const step = () => {
+    k++;
+    drops.forEach(d => { d.x += d.vx; d.y += d.vy; d.vy += g; });
+    drops = drops.filter(d => d.y < H + 4);
+    /* The pressure builds up, holds, and runs out. */
+    const push = Math.min(1, (k + 3) / 8, (wet - k + 4) / 8);
+    if (k <= wet) for (let i = 0; i < 5; i++) {
+      const s = (i - 2) / 2;
+      drops.push({ x: W / 2, y: H - 1, vx: s * .5 + (Math.random() - .5) * .16, vy: -(3.9 - Math.abs(s) * .5 - Math.random() * .35) * push, ink: ["#5FB4F2", "#9ED8FF", "#FFFFFF", "#9ED8FF", "#5FB4F2"][i] });
+    }
+  };
+  const draw = () => {
+    c.clearRect(0, 0, W, H);
+    /* Fast drops are streaks, so the jet has no gaps. The dark edge goes under all of them. */
+    const each = f => drops.forEach(d => f(Math.floor(d.x), Math.round(d.y), Math.max(1, Math.round(Math.abs(d.vy))), d));
+    c.fillStyle = "#3E7FD0";
+    each((x, y, n) => c.fillRect(x - 1, y, 3, n + 1));
+    each((x, y, n, d) => { c.fillStyle = d.ink; c.fillRect(x, y, 1, n); });
+  };
+  if (worldQuiet()) {
+    while (k < 20) step();
+    draw();
+    setTimeout(() => cv.remove(), 2200);
+    return;
+  }
+  /* He squishes down first. */
+  setTimeout(() => {
+    const t = setInterval(() => {
+      if (k >= end || !cv.isConnected) { clearInterval(t); cv.remove(); return; }
+      step();
+      draw();
+    }, 55);
+  }, 350);
+}
+
 /* A falling petal, turning. */
 const SAKURA = [[".hh", "hpp", "pp."], ["hhp.", ".ppp"], ["hh.", "pph", ".pp"], [".h", "hp", "pp", "p."]];
 
@@ -57,7 +102,7 @@ WORLDS.sky = {
   small: ["letter", "star", "puff"],
   cast: [
     ["sheep", "Cumulus", "Half sheep, half forecast.", [{ go: "hop", bits: bitRing(["puff"], 6, 58, 3) }, { go: "tilt", bits: [bitSay("baa"), ...bitUp(["star"], 3)] }]],
-    ["whale", "Big Air", "Carries the heavy parcels.", [{ go: "loop", bits: [bitSay("wooo")] }, { go: "tilt", bits: bitUp(["bubble", "letter"], 6, 3) }]],
+    ["whale", "Big Air", "Carries the heavy parcels.", [{ go: "squish", run: whaleSpout }, { says: "Hi Annabelle", go: "squish", run: whaleSpout, bits: bitUp(["heart"], 5, 3) }, { go: "loop", bits: [bitSay("wooo")] }, { go: "tilt", bits: bitUp(["bubble", "letter"], 6, 3) }]],
     ["balloon", "Penny", "Afraid of heights. Doing great.", [{ go: "puff", bits: [bitSay("don't look down")] }, { go: "hop", bits: bitUp(["heart"], 4) }]],
     ["bunny", "Mochi", "Moon rabbit on the day shift.", [{ says: "Hi Srish", go: "hop", bits: bitRing(["star"], 6, 60) }, { says: "Hi Srish", go: "spin", bits: bitRing(["heart"], 5, 60) }]],
     ["starkid", "Twink", "Grants small wishes only.", [{ go: "spin", bits: bitRing(["star"], 8, 66) }, { go: "hop", bits: [bitSay("IPC +1")] }]],
@@ -202,9 +247,7 @@ Object.assign(WORLD_SPRITES, {
     "...KxK...",
     "...KKK..."] },
   whale: { face: "V", px: [
-    "....C.C...............",
-    "..C..C..C.............",
-    ".....C..........KK.KK.",
+    "................KK.KK.",
     "...KKKKKKK.....KVVKVVK",
     ".KKVVVVVVVKK....KVVVK.",
     "KVVVVVVVVVVVKK..KVVK..",

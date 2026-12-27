@@ -1040,6 +1040,9 @@ header.top { position: relative; z-index: 30; }
 @keyframes friend-says { 0% { transform: scale(.35); } 4% { transform: scale(.7); } 8% { transform: scale(1.08); } 12% { transform: none; } 94% { transform: scale(.7); } 97% { transform: scale(.35); } }
 .says-key { animation: says-key .01s step-end both; } @keyframes says-key { from { opacity: 0; } to { opacity: 1; } }
 .says-heart { transform-box: fill-box; transform-origin: 50% 50%; animation: says-key .01s step-end both, says-beat .5s .9s step-end 2; } @keyframes says-beat { 0% { transform: scale(1.3); } 50% { transform: none; } }
+.says-face { transform-box: fill-box; transform-origin: 50% 100%; animation: says-key .01s step-end both, says-nod .5s 1.5s step-end 3; } @keyframes says-nod { 0% { transform: translateY(-1px); } 50% { transform: none; } }
+/* The Cloud Nine whale's water (whaleSpout in js/worlds/sky.js), on his blowhole */
+.whale-spout { position: absolute; z-index: 2; left: calc(var(--z) * -10px); bottom: calc(100% - var(--z) * 1px); width: calc(var(--z) * 33px); height: calc(var(--z) * 30px); image-rendering: pixelated; pointer-events: none; }
 /* Mavi, the cat (js/friends.js): his yarn and his computer */
 .mavi-yarn { position: absolute; z-index: 4; pointer-events: none; }
 .mavi-press { fill: none; pointer-events: all; cursor: pointer; } .mavi-ink, .mavi-ball { pointer-events: auto; cursor: pointer; }
@@ -1530,11 +1533,11 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/names.js?v=09182714"></script>
+<script src="js/names.js?v=339d2c06"></script>
 <script src="js/friends.js?v=09d93caa"></script>
 <script src="js/worlds/engine.js?v=2889eabc"></script>
 <script src="js/worlds/sea.js?v=9b2ad6c2"></script>
-<script src="js/worlds/sky.js?v=e30e4599"></script>
+<script src="js/worlds/sky.js?v=cd8cdfd3"></script>
 <script src="js/worlds/garden.js?v=4ef01cf3"></script>
 <script src="js/worlds/bakery.js?v=737c3968"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>

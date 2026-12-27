@@ -27,7 +27,11 @@ const SAY_FONT = {
   H: ["X...X", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X"],
   D: ["XXXX.", "X...X", "X...X", "X...X", "X...X", "X...X", "XXXX."],
   S: [".XXXX", "X....", "X....", ".XXX.", "....X", "....X", "XXXX."],
+  A: [".XXX.", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X"],
   i: ["X", ".", "X", "X", "X", "X", "X"],
+  a: ["....", "....", ".XX.", "...X", ".XXX", "X..X", ".XXX"],
+  b: ["X...", "X...", "XXX.", "X..X", "X..X", "X..X", "XXX."],
+  l: ["X.", "X.", "X.", "X.", "X.", "X.", ".X"],
   e: ["....", "....", ".XX.", "X..X", "XXXX", "X...", ".XXX"],
   f: [".XX", "X..", "XXX", "X..", "X..", "X..", "X.."],
   n: ["....", "....", "XXX.", "X..X", "X..X", "X..X", "X..X"],
@@ -41,14 +45,25 @@ const SAY_FONT = {
   " ": ["..", "..", "..", "..", "..", "..", ".."],
   "♥": [".......", ".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."]
 };
-const SAY_MS = 2000;
+/* Each greeting ends with its own face, 9 rows tall: X is the text's ink, P and h are pinks. */
+const SAY_FACES = {
+  /* a cat: whiskers, a pink nose and happy eyes */
+  "Hi Defne": ["..X...........................X..", ".X.............................X.", "X.........X...........X.........X", "X...PPP..X.X...hhh...X.X..PPP...X", "X.......X...X...h...X...X.......X", "X...PPP.......X.X.X.......PPP...X", "X..............X.X..............X", ".X.............................X.", "..X...........................X.."],
+  /* arms up, eyes squeezed shut, laughing */
+  "Hi Srish": ["X.....X.......................X.....X", "X....X..XX.................XX..X....X", ".X..X.....X...............X.....X..X.", ".X..X......X....XXXXX....X......X..X.", "..X.X.....X.....XhhhX.....X.....X.X..", "....X...XX...PP.XhPhX.PP...XX...X....", "....X........PP..XXX..PP........X....", ".....X.........................X.....", "......X.......................X......"],
+  /* curly eyes, rosy cheeks and a bow */
+  "Hi Annabelle": ["..X...........................Xhh...hh", ".X...XX..................XX....hPh.hPh", "X...X..X................X..X...hPPhPPh", "X....XX..................XX....hPh.hPh", "X...X.X.X...............X.X.X..hh...hh", "X...X..X..PPP.X.X.X.PPP.X..X....X.....", "X....XX.X.PPP..X.X..PPP..XX.X...X.....", ".X.............................X......", "..X...........................X......."]
+};
+const SAY_INK = { X: "#1B2A63", P: "#FF9CCB", h: "#E45FA6" };
+const SAY_MS = 2000, sayTime = text => SAY_FACES[text] ? 3400 : SAY_MS;   /* longer with a face, to see it */
 
 /* A pixel speech bubble above and to the right of a friend, on the same kind of
    grid as the sprites. The words type themselves, and the tail's tip points
    back down at the friend. Near the window's edge the bubble slides left while
-   the tail stays put. It plays alone: the friend's surprise starts SAY_MS later. */
-function friendSays(el, text, ms = SAY_MS) {
-  const z = 3, line = "var(--sp-line)", glyphs = [...text + " ♥"].map(c => SAY_FONT[c]);
+   the tail stays put. It plays alone: the friend's surprise starts sayTime later. */
+function friendSays(el, text, ms = sayTime(text)) {
+  const z = 3, line = "var(--sp-line)", face = SAY_FACES[text];
+  const glyphs = [...text + " "].map(c => SAY_FONT[c]).concat(face ? [face, SAY_FONT[" "]] : [], [SAY_FONT["♥"]]);
   const w = glyphs.reduce((n, g) => n + g[0].length + 1, -1) + 10, h = 15, r = el.getBoundingClientRect(), gap = 10;
   const over = r.left + r.width / 2 + gap + (w + 2) * z + 6 - document.documentElement.clientWidth;
   const x0 = 2 - Math.max(0, Math.min(w - 11, Math.ceil(over / z)));
@@ -61,7 +76,8 @@ function friendSays(el, text, ms = SAY_MS) {
   let x = x0 + 5;
   glyphs.forEach((g, i) => {
     const heart = i === glyphs.length - 1;
-    art += `<g class="says-key${heart ? " says-heart" : ""}" style="animation-delay:${(.2 + i * .07).toFixed(2)}s">${nameDots(g, x, 4, heart ? "#E45FA6" : "#1B2A63")}</g>`;
+    const ink = g === face ? g.map((row, gy) => [...row].map((c, gx) => c === "." ? "" : nameRect(x + gx, gy + 3, 1, 1, SAY_INK[c])).join("")).join("") : nameDots(g, x, 4, heart ? "#E45FA6" : SAY_INK.X);
+    art += `<g class="says-key${g === face ? " says-face" : heart ? " says-heart" : ""}" style="animation-delay:${(.2 + i * .07).toFixed(2)}s">${ink}</g>`;
     x += g[0].length + 1;
   });
   el.querySelectorAll(".friend-says").forEach(b => b.remove());
@@ -79,7 +95,7 @@ function sayThen(el, text, play) {
   if (!text) { play(); return; }
   el.classList.add("poked");
   friendSays(el, text);
-  setTimeout(() => { el.classList.remove("poked"); if (el.isConnected) play(); }, SAY_MS);
+  setTimeout(() => { el.classList.remove("poked"); if (el.isConnected) play(); }, sayTime(text));
 }
 
 /* Keeps a surprise inside the window and below the header: half is its half
