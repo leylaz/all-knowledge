@@ -23,7 +23,7 @@ function section(region, notes) {
 }
 /* Adds pages to a region that an earlier file created with section(), for
    regions split into one file per page (cpph, cppm, cppr) and for a page in its
-   own file (cpp-orders and cpp-atomics in conc). Load order is page order,
+   own file (cpp-orders, cpp-atomics and cpp-condvar in conc). Load order is page order,
    unless `after` names the page that these pages follow. */
 function addPages(regionId, notes, after) {
   for (const n of notes) {

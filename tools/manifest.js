@@ -63,6 +63,7 @@ const FILES = [
   "sections/c-concurrency.js",
   "sections/cpp-orders.js",
   "sections/cpp-atomics.js",
+  "sections/cpp-condvar.js",
   "sections/avx-simd.js",
   "sections/gpu-kernels.js",
   "sections/threads-and-launches.js",

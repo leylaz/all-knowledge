@@ -5,7 +5,7 @@
 section({
   id: "conc",
   name: "Concurrency in C and C++",
-  cap: "Memory ordering, barriers, cache-line layout, and atomics on x86",
+  cap: "Memory ordering, barriers, cache-line layout, atomics on x86, and condition variables",
   sections: [
     { id: "pages", label: "How the Pages Fit Together" }
   ],
@@ -20,6 +20,7 @@ section({
 <li><a href="#/barrier">Sense-Reversing Barriers</a> uses those orderings to build a reusable thread barrier, and shows why each atomic in it needs exactly the order it has.</li>
 <li><a href="#/false-sharing">False Sharing and Cache-Line Isolation</a> turns to the cost side: because coherence tracks whole lines, data layout alone can turn independent writes into line transfers.</li>
 <li><a href="#/cpp-atomics">What Atomics Compile To</a> shows the instructions GCC emits for <code>std::atomic</code> and what each one costs, which is where the ordering rules and the coherence traffic meet.</li>
+<li><a href="#/condition-variables">Condition Variables and the Bounded Queue</a> covers the threads that have nothing to do yet: when a wait is too long to spin, a thread has to sleep without missing its wakeup, and the page derives the rules for that and builds the queue behind a thread pool from them.</li>
 </ol>`,
   practice: {
     guided: [
