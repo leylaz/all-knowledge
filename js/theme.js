@@ -5,7 +5,7 @@
    world (js/worlds/) also has to be added to the first script in index.html. */
 
 const THEMES = [
-  { key: "defne", name: "Defne", start: "night", icon: () => friendSVG("blueberry") },
+  { key: "defne", name: "Defne's Blueberry OS", start: "night", icon: () => friendSVG("blueberry") },
   ...Object.entries(WORLDS).map(([key, w]) => ({ key, name: w.name, start: w.start, world: true, icon: () => worldSVG(w.icon) }))
 ];
 
