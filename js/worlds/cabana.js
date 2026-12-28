@@ -198,51 +198,62 @@ WORLDS.cabana = {
   ],
   hue: ["#FF5B70", "#46B57A", "#FFC94D", "#4FB8DC", "#FF9F4A"],
   paint(s) {
-    const { W, H, M, day, mix, rnd, R, disc, glow } = s, c = (a, b) => day ? a : b;
+    const { W, H, M, day, mix, rnd, R, disc, glow, pal } = s, c = (a, b) => day ? a : b;
     let bx = s.bx;
     const sea = s.sea = H - 44, shore = s.shore = H - 21;
-    /* Sun or moon */
-    const sx = s.sx = Math.round(M > 24 ? W - M * .2 : W - 14), sy = s.sy = Math.round(H * .17);
-    if (M > 20) { glow(bx, c("#FFE9A0", "#5E8C8E"), sx, sy, 19); disc(bx, c("#FFD250", "#FFF1CC"), sx, sy, 8); if (day) disc(bx, "#FFE58A", sx - 2, sy - 2, 4); else { disc(bx, "#E3D6A8", sx - 3, sy - 1, 2); disc(bx, "#E3D6A8", sx + 3, sy + 3, 1); } }
+    /* The sun: high by day. Night is a sunset, light blue down to orange, with a big low sun that the sea cuts off. */
+    const sx = s.sx = Math.round(M > 24 ? W - M * (day ? .2 : .5) : W - 14), sy = s.sy = day ? Math.round(H * .17) : sea - 6;
+    if (!day) {
+      const sky = [pal.paper, "#CDE8F5", "#F3E3DC", "#FFD2B0", "#FFB67C", pal.paper2], n = sky.length - 1, steps = n * 3;
+      const band = Array.from({ length: steps + 1 }, (_, i) => { const v = i / steps * n, k = Math.min(n - 1, Math.floor(v)); return mix(sky[k], sky[k + 1], v - k); });
+      for (let y = 0; y < sea; y++) { const v = y / sea * steps, k = Math.floor(v); for (let x = 0; x < W; x++) R(bx, band[v % 1 > (s.BAYER[(y & 3) * 4 + (x & 3)] + .5) / 16 ? k + 1 : k], x, y); }
+    }
+    if (M > 20) {
+      glow(bx, c("#FFE9A0", "#FFD98A"), sx, sy, day ? 19 : 30);
+      if (day) { disc(bx, "#FFD250", sx, sy, 8); disc(bx, "#FFE58A", sx - 2, sy - 2, 4); }
+      else { disc(bx, "#FF7A3C", sx, sy, 14); disc(bx, "#FFA345", sx, sy - 1, 12); disc(bx, "#FFD05E", sx, sy - 3, 8); }
+    }
     /* Islands far out, then the sea in flat bands */
-    for (let x = 0; x < W; x++) { const h = 9 * Math.sin(x / 19 + 1) + 6 * Math.sin(x / 8) - 4; if (h > 0) R(bx, c("#A7D8DE", "#12454D"), x, sea - h * .8, 1, h); }
-    const top = c("#5CCBE0", "#17616E"), low = c("#B8F0EA", "#2C8A8C");
+    for (let x = 0; x < W; x++) { const h = 9 * Math.sin(x / 19 + 1) + 6 * Math.sin(x / 8) - 4; if (h > 0) R(bx, c("#A7D8DE", "#C98CA6"), x, sea - h * .8, 1, h); }
+    const top = c("#5CCBE0", "#6FBEDD"), low = c("#B8F0EA", "#FFC79A");
     for (let y = sea; y < H; y++) R(bx, mix(top, low, Math.floor((y - sea) / 4) / 6), 0, y, W, 1);
+    /* The low sun's path on the water */
+    if (!day && M > 20) for (let y = sea; y < shore; y++) { const w = 13 - (y - sea) * .3 + rnd(y) * 5; R(bx, y % 3 ? "#FFC27A" : "#FFE3A8", sx - w + rnd(y + 40) * 4, y, w * 2, 1); }
     /* Sand, with a wavy edge */
     s.edge = x => shore + 2 + Math.sin(x / 17) * 2 + Math.sin(x / 6.3) * .8;
-    const sand = c("#FFE3A8", "#7A6A5C"), wet = c("#E8C484", "#5C544E");
+    const sand = c("#FFE3A8", "#F6C08A"), wet = c("#E8C484", "#D9976A");
     for (let x = 0; x < W; x++) { const y = Math.round(s.edge(x)); R(bx, wet, x, y, 1, 3); R(bx, sand, x, y + 3, 1, H); }
-    for (let i = 0; i < W * 1.2; i++) R(bx, c(i % 3 ? "#F3CD86" : "#FFF3D0", i % 3 ? "#695B50" : "#8F7D6B"), rnd(i) * W, shore + 7 + rnd(i + 900) * 16, 1 + i % 2, 1);
+    for (let i = 0; i < W * 1.2; i++) R(bx, c(i % 3 ? "#F3CD86" : "#FFF3D0", i % 3 ? "#E8A874" : "#FFDDB0"), rnd(i) * W, shore + 7 + rnd(i + 900) * 16, 1 + i % 2, 1);
     /* What stands on the sand gets its own layer, so the tide can run behind it. */
     s.front = s.front || document.createElement("canvas"); s.front.width = W; s.front.height = H;
     if (M < 20) return;
     bx = s.front.getContext("2d");
     /* Left: a palm, an umbrella, a towel with somebody on it, and the cooler */
     const g = H - 6, px = Math.round(Math.min(M * .2, 16)), tall = 47;
-    for (let j = 0; j < tall; j++) { const x = px + Math.round(Math.pow(j / tall, 2) * 9); R(bx, c("#A9713F", "#4E3E42"), x, g - j, j < 4 ? 5 : 4, 1); R(bx, c("#C98F56", "#66525A"), x, g - j, 2, 1); if (j % 4 === 0) R(bx, c("#7E5230", "#382D34"), x, g - j, 4, 1); }
+    for (let j = 0; j < tall; j++) { const x = px + Math.round(Math.pow(j / tall, 2) * 9); R(bx, c("#A9713F", "#6E3F4C"), x, g - j, j < 4 ? 5 : 4, 1); R(bx, c("#C98F56", "#9A5C5C"), x, g - j, 2, 1); if (j % 4 === 0) R(bx, c("#7E5230", "#4F2C40"), x, g - j, 4, 1); }
     const hx = px + 11, hy = g - tall;
-    [[-1, .42, 20], [-1, .05, 17], [-1, 1.05, 15], [1, .42, 20], [1, .02, 18], [1, 1.05, 14]].forEach(([d, a, n], k) => { for (let j = 0; j < n; j++) { const x = hx + d * j * Math.cos(a * .5), y = hy - Math.sin(1.15 - a) * j * .8 + j * j * .045; R(bx, c("#2F9160", "#1D5A4B"), x, y, 2, 2); R(bx, c("#5DC483", "#2E7C62"), x, y - 1, 2, 1); if (j > 2) R(bx, c("#2F9160", "#1D5A4B"), x, y + 2, 1, Math.max(1, 4 - Math.abs(j - n * .55) * .35 | 0) + (j & 1)); } });
-    disc(bx, c("#7E5230", "#382D34"), hx - 1, hy + 2, 1); disc(bx, c("#8F6038", "#443640"), hx + 3, hy + 3, 1);
+    [[-1, .42, 20], [-1, .05, 17], [-1, 1.05, 15], [1, .42, 20], [1, .02, 18], [1, 1.05, 14]].forEach(([d, a, n], k) => { for (let j = 0; j < n; j++) { const x = hx + d * j * Math.cos(a * .5), y = hy - Math.sin(1.15 - a) * j * .8 + j * j * .045; R(bx, c("#2F9160", "#3F6A5E"), x, y, 2, 2); R(bx, c("#5DC483", "#6FA078"), x, y - 1, 2, 1); if (j > 2) R(bx, c("#2F9160", "#3F6A5E"), x, y + 2, 1, Math.max(1, 4 - Math.abs(j - n * .55) * .35 | 0) + (j & 1)); } });
+    disc(bx, c("#7E5230", "#4F2C40"), hx - 1, hy + 2, 1); disc(bx, c("#8F6038", "#5C3546"), hx + 3, hy + 3, 1);
     const ux = Math.round(M > 60 ? M * .62 : M * .7), uw = M > 60 ? 15 : 10;
-    R(bx, c("#FFFFFF", "#B9C6C2"), ux, g - 27, 1, 26);
-    for (let j = 0; j < 8; j++) { const w = Math.round(uw * Math.sqrt(1 - Math.pow(1 - (j + 1) / 8, 2))); for (let x = -w; x <= w; x++) R(bx, Math.floor((x / (w + .01) + 1) * 3.5) & 1 ? c("#FFFFFF", "#C9D8D2") : c("#FF5B70", "#C2455A"), ux + x, g - 31 + j); }
-    for (let x = -uw; x <= uw; x++) if (Math.floor((x + uw) / 3) & 1) R(bx, c("#2F9160", "#23705A"), ux + x, g - 23);
-    R(bx, c("#FF5B70", "#C2455A"), ux, g - 33, 1, 2);
-    const tw = uw * 2 - 3; for (let i = 0; i < tw; i++) R(bx, i >> 1 & 1 ? c("#FFFFFF", "#C9D8D2") : c("#4FB8DC", "#2E7F97"), ux - uw + 3 + i, g, 1, 3);
+    R(bx, c("#FFFFFF", "#FFF1E0"), ux, g - 27, 1, 26);
+    for (let j = 0; j < 8; j++) { const w = Math.round(uw * Math.sqrt(1 - Math.pow(1 - (j + 1) / 8, 2))); for (let x = -w; x <= w; x++) R(bx, Math.floor((x / (w + .01) + 1) * 3.5) & 1 ? c("#FFFFFF", "#FFF1E0") : c("#FF5B70", "#F0566A"), ux + x, g - 31 + j); }
+    for (let x = -uw; x <= uw; x++) if (Math.floor((x + uw) / 3) & 1) R(bx, c("#2F9160", "#2F8060"), ux + x, g - 23);
+    R(bx, c("#FF5B70", "#F0566A"), ux, g - 33, 1, 2);
+    const tw = uw * 2 - 3; for (let i = 0; i < tw; i++) R(bx, i >> 1 & 1 ? c("#FFFFFF", "#FFF1E0") : c("#4FB8DC", "#4FA8D0"), ux - uw + 3 + i, g, 1, 3);
     pic(bx, ["kk.....kk...........", "kkWWWWWkk.kkkkkkk...", ".WWWWWWW.kkkWWWWWkk.", ".WkkWkkW.kkkWWWWWWkk", ".WWWkWWW.kkkkWWWWkkk"], ux - uw + 4, g - 5, MINK);
-    if (M > 66) { const kx = ux + uw + 3; R(bx, c("#1F6F56", "#143F3A"), kx, g - 8, 13, 10); R(bx, c("#E8483F", "#A93A40"), kx + 1, g - 4, 11, 5); R(bx, "#FFFFFF", kx + 1, g - 7, 11, 2); for (let i = 0; i < 3; i++) { R(bx, "#2E2A38", kx + 2 + i * 3, g - 11, 2, 4); R(bx, "#E8483F", kx + 2 + i * 3, g - 9, 2, 1); } }
+    if (M > 66) { const kx = ux + uw + 3; R(bx, c("#1F6F56", "#2A5F58"), kx, g - 8, 13, 10); R(bx, c("#E8483F", "#D8453F"), kx + 1, g - 4, 11, 5); R(bx, "#FFFFFF", kx + 1, g - 7, 11, 2); for (let i = 0; i < 3; i++) { R(bx, "#2E2A38", kx + 2 + i * 3, g - 11, 2, 4); R(bx, "#E8483F", kx + 2 + i * 3, g - 9, 2, 1); } }
     /* A smaller umbrella that is half a slice of tangerine, with a few tangerines in its shade */
     const wide = M > 60, ox = wide ? Math.round(M * .3) : 15, or = wide ? 11 : 7, oy = g - (wide ? 16 : 11);
-    R(bx, c("#FFFFFF", "#B9C6C2"), ox, oy, 1, g - oy);
+    R(bx, c("#FFFFFF", "#FFF1E0"), ox, oy, 1, g - oy);
     for (let j = 0; j <= or; j++) for (let x = -or; x <= or; x++) {
       const d = Math.hypot(x, j * 1.12); if (d > or + .3) continue;
       const seg = Math.atan2(j * 1.12, x) / Math.PI * 5, rib = Math.abs(seg - Math.round(seg)) * d * .63 < .5;
-      R(bx, d > or - .8 ? c("#E8701C", "#B4541F") : d > or - 1.9 && wide || rib ? c("#FFF0CF", "#D9C3A0") : c("#FF9A33", "#D67A30"), ox + x, oy - j);
+      R(bx, d > or - .8 ? c("#E8701C", "#D9601C") : d > or - 1.9 && wide || rib ? c("#FFF0CF", "#FFE8C4") : c("#FF9A33", "#F58A2C"), ox + x, oy - j);
     }
-    const ot = oy - Math.round(or / 1.12); R(bx, c("#7E5230", "#382D34"), ox, ot - 2, 1, 2); R(bx, c("#46B57A", "#2E7C62"), ox + 1, ot - 3, 3, 2);
-    (wide ? [[-5, 0], [-1, 1], [4, 0]] : [[-3, 1]]).forEach(([x, y]) => pic(bx, MINI_TANG, ox + x, g - 3 + y, { e: "#2F8A62", l: "#62C98C", Q: c("#FF8A24", "#D67A30"), v: c("#DB5C12", "#A84A1C") }));
+    const ot = oy - Math.round(or / 1.12); R(bx, c("#7E5230", "#4F2C40"), ox, ot - 2, 1, 2); R(bx, c("#46B57A", "#6FA078"), ox + 1, ot - 3, 3, 2);
+    (wide ? [[-5, 0], [-1, 1], [4, 0]] : [[-3, 1]]).forEach(([x, y]) => pic(bx, MINI_TANG, ox + x, g - 3 + y, { e: "#2F8A62", l: "#62C98C", Q: c("#FF8A24", "#F58A2C"), v: c("#DB5C12", "#C9541A") }));
     /* Right: the court. The players and ball are in frame(). */
-    const cw = s.cw = Math.min(M - 6, 74), cx0 = s.cx0 = W - M + Math.round((M - cw) / 2), nx = s.nx = cx0 + (cw >> 1), line = c("#4F86D8", "#6FB6C8");
+    const cw = s.cw = Math.min(M - 6, 74), cx0 = s.cx0 = W - M + Math.round((M - cw) / 2), nx = s.nx = cx0 + (cw >> 1), line = c("#4F86D8", "#3F7FC0");
     R(bx, line, cx0, H - 3, cw, 1); R(bx, line, cx0 + 5, H - 13, cw - 10, 1); for (let j = 0; j < 10; j++) { R(bx, line, cx0 + 5 - j / 2, H - 13 + j); R(bx, line, cx0 + cw - 6 + j / 2, H - 13 + j); }
     s.net = g - 1;
   },
@@ -252,11 +263,15 @@ WORLDS.cabana = {
       for (let k = 0; k < 5; k++) { const x = (rnd(k) * W + t * (1 + rnd(k + 2) * 1.6)) % (W + 40) - 20, y = 28 + rnd(k + 31) * H * .3, q = side(x) ? "#FFFFFF" : mix(pal.paper, "#FFFFFF", .7); disc(cx, q, x, y, 3); disc(cx, q, x + 6, y - 2, 5); disc(cx, q, x + 13, y, 3); R(cx, q, x - 3, y + 1, 19, 3); }
       if (M > 20) for (let k = 0; k < 10; k++) for (let r = 11; r < 15 + (k & 1) * 2; r++) { const a = k * .6283 + t * .15; R(cx, "#FFC23C", s.sx + Math.cos(a) * r, s.sy + Math.sin(a) * r); }
       for (let k = 0; k < 6; k++) { const x = (rnd(k + 5) * W + t * (4 + k)) % (W + 20) - 10, y = 24 + rnd(k + 9) * H * .3 + Math.sin(t + k) * 3, f = Math.floor(t * 4 + k) % 2, q = side(x) ? "#5B93A8" : mix(pal.paper, "#5B93A8", .3); R(cx, q, x, y - f, 2); R(cx, q, x + 2, y + 1 - f); R(cx, q, x + 3, y - f, 2); }
-    } else for (let i = 0; i < 100; i++) { const x = rnd(i) * W, y = rnd(i + 300) * H * .62; if (Math.sin(t * 1.3 + i * 2) > -.4) R(cx, mix(pal.paper, "#FFF6DC", side(x) ? .8 : .28), x, y); }
+    } else { /* long peach clouds, birds going home, and the first few stars */
+      for (let k = 0; k < 6; k++) { const x = (rnd(k) * W + t * (.7 + rnd(k + 2))) % (W + 60) - 30, y = 30 + rnd(k + 31) * H * .42, q = v => side(x) ? v : mix(v, "#F6E3DA", .55); R(cx, q("#FFF1E4"), x + 5, y - 2, 15, 2); R(cx, q("#FFDCCB"), x - 2, y, 30, 2); R(cx, q("#F9AE98"), x + 3, y + 2, 21, 1); }
+      for (let k = 0; k < 6; k++) { const x = (rnd(k + 5) * W + t * (4 + k)) % (W + 20) - 10, y = 24 + rnd(k + 9) * H * .3 + Math.sin(t + k) * 3, f = Math.floor(t * 4 + k) % 2, q = side(x) ? "#7A5878" : mix(pal.paper, "#7A5878", .3); R(cx, q, x, y - f, 2); R(cx, q, x + 2, y + 1 - f); R(cx, q, x + 3, y - f, 2); }
+      for (let i = 0; i < 26; i++) { const x = rnd(i) * W; if (Math.sin(t * 1.3 + i * 2) > -.4) R(cx, side(x) ? "#FFFFFF" : mix(pal.paper, "#FFFFFF", .6), x, 24 + rnd(i + 300) * H * .22); }
+    }
     /* Glints, and foam that runs up the sand and back */
-    for (let i = 0; i < 90; i++) { const y = sea + 1 + rnd(i + 50) * 21; if (Math.sin(t * 1.8 + i * 1.7) > .2) R(cx, c("#EAFFFF", i % 4 ? "#4FA8A6" : "#CFF3E4"), rnd(i) * W + Math.sin(t * .7 + i) * 3, y, 2 + i % 4, 1); }
+    for (let i = 0; i < 90; i++) { const y = sea + 1 + rnd(i + 50) * 21; if (Math.sin(t * 1.8 + i * 1.7) > .2) R(cx, c("#EAFFFF", i % 4 ? "#FFE0B4" : "#FFFFFF"), rnd(i) * W + Math.sin(t * .7 + i) * 3, y, 2 + i % 4, 1); }
     const run = Math.sin(t * .8) * 2.4;
-    for (let x = 0; x < W; x++) { const y = s.edge(x) + run + Math.sin(x / 9 + t) * .7; R(cx, c("#C6F4EE", "#2C8A8C"), x, shore - 2, 1, Math.max(1, Math.round(y) - shore + 2)); R(cx, c("#FFFFFF", "#D3F0E6"), x, y, 1, 1 + (Math.sin(x * .7 + t * 2) > .4)); }
+    for (let x = 0; x < W; x++) { const y = s.edge(x) + run + Math.sin(x / 9 + t) * .7; R(cx, c("#C6F4EE", "#FFC79A"), x, shore - 2, 1, Math.max(1, Math.round(y) - shore + 2)); R(cx, c("#FFFFFF", "#FFF6EA"), x, y, 1, 1 + (Math.sin(x * .7 + t * 2) > .4)); }
     /* A panda out at sea in half a watermelon */
     const a = M > 20 ? Math.min(34, M * .5) : 2, b = W - a - 26, u = t * 4 % (2 * (b - a)), back = u > b - a, bxx = a + (back ? 2 * (b - a) - u : u), by = sea + 11 + Math.round(Math.sin(t * 1.6));
     pic(cx, MP.slice(0, 8), bxx + 7, by - 8, MINK);
@@ -269,22 +284,22 @@ WORLDS.cabana = {
     /* The game: one hit every 1.5 s, and whoever is next gets under it */
     const T = 1.5, k = Math.floor(t / T), p = t / T - k, d = Math.min(s.cw * .32, 24), L = s.nx - d, Rr = s.nx + d, right = k & 1, g = s.net;
     const from = right ? Rr : L, to = right ? L : Rr, x = from + (to - from) * p, high = 26 + rnd(k) * 9, y = g - 15 - 4 * high * p * (1 - p);
-    const nt = g - 21, nc = c("#FFFFFF", "#D5E8E0");
-    R(cx, c("#8A5A34", "#4E3E42"), s.nx, nt - 1, 1, 23); R(cx, c("#FF5B70", "#C2455A"), s.nx - 1, nt - 2, 3, 2);
-    for (let i = 1; i < 6; i++) { R(cx, nc, s.nx + i, nt + 1 + i, 1, 10); R(cx, c("#FFC94D", "#D9A84A"), s.nx + i, nt + i, 1, 1); if (i & 1) for (let j = 1; j < 10; j += 2) R(cx, c("#9FBFC4", "#5E7F80"), s.nx + i, nt + 1 + i + j); }
-    R(cx, c("#8A5A34", "#4E3E42"), s.nx + 6, nt + 5, 1, 21);
+    const nt = g - 21, nc = c("#FFFFFF", "#FFF6EA");
+    R(cx, c("#8A5A34", "#6E3F4C"), s.nx, nt - 1, 1, 23); R(cx, c("#FF5B70", "#F0566A"), s.nx - 1, nt - 2, 3, 2);
+    for (let i = 1; i < 6; i++) { R(cx, nc, s.nx + i, nt + 1 + i, 1, 10); R(cx, c("#FFC94D", "#FFC94D"), s.nx + i, nt + i, 1, 1); if (i & 1) for (let j = 1; j < 10; j += 2) R(cx, c("#9FBFC4", "#C99A94"), s.nx + i, nt + 1 + i + j); }
+    R(cx, c("#8A5A34", "#6E3F4C"), s.nx + 6, nt + 5, 1, 21);
     [[L, 0], [Rr, 1]].forEach(([m, r]) => { const hit = right === r && p < .22 || right !== r && p > .88, hop = right === r && p < .3 ? Math.round(Math.sin(p / .3 * Math.PI) * 4) : 0, sway = hit ? 0 : Math.round(Math.sin(t * 5 + r * 2) * .9);
-      R(cx, c("#E3BC78", "#5C5048"), m - 4, g + 1, 9, 1); pic(cx, hit ? MPUP : MP, m - 4 + sway, g - 10 - hop, MINK); R(cx, r ? "#4FB8DC" : "#FF5B70", m - 2 + sway, g - 2 - hop, 5, 1); });
-    R(cx, c("#E3BC78", "#5C5048"), x - 1, g + 2, 3, 1); pic(cx, Math.floor(t * 5) & 1 ? MBALL : [...MBALL].reverse(), x - 2, y - 2, { Y: "#FFC94D", W: "#FFFFFF", B: "#4F8FE0" });
+      R(cx, c("#E3BC78", "#D39A68"), m - 4, g + 1, 9, 1); pic(cx, hit ? MPUP : MP, m - 4 + sway, g - 10 - hop, MINK); R(cx, r ? "#4FB8DC" : "#FF5B70", m - 2 + sway, g - 2 - hop, 5, 1); });
+    R(cx, c("#E3BC78", "#D39A68"), x - 1, g + 2, 3, 1); pic(cx, Math.floor(t * 5) & 1 ? MBALL : [...MBALL].reverse(), x - 2, y - 2, { Y: "#FFC94D", W: "#FFFFFF", B: "#4F8FE0" });
     if (day) return;
-    /* Night: string lights over the court, a bonfire, and fireflies in the palm */
-    for (let i = 0; i <= s.cw; i++) { const y2 = g - 44 + Math.pow(Math.sin(i / s.cw * Math.PI * 2), 2) * -1 * -5; R(cx, "#0A2A32", s.cx0 + i, y2); if (i % 6 === 3) { const on = (i / 6 + Math.floor(t * 2) | 0) % 3; R(cx, on ? ["#FFD977", "#FF8A98", "#8FE8B4"][(i / 6 | 0) % 3] : "#7A6A5C", s.cx0 + i, y2 + 1, 2, 2); } }
-    [0, s.cw].forEach(i => R(cx, "#4E3E42", s.cx0 + i, g - 45, 1, 46));
+    /* Sunset: string lights over the court, a bonfire, and fireflies in the palm */
+    for (let i = 0; i <= s.cw; i++) { const y2 = g - 44 + Math.pow(Math.sin(i / s.cw * Math.PI * 2), 2) * -1 * -5; R(cx, "#5A3448", s.cx0 + i, y2); if (i % 6 === 3) { const on = (i / 6 + Math.floor(t * 2) | 0) % 3; R(cx, on ? ["#FFD977", "#FF8A98", "#8FE8B4"][(i / 6 | 0) % 3] : "#F6C08A", s.cx0 + i, y2 + 1, 2, 2); } }
+    [0, s.cw].forEach(i => R(cx, "#6E3F4C", s.cx0 + i, g - 45, 1, 46));
     const fx = M > 60 ? 7 : 2, fl = Math.floor(t * 7);
     R(cx, "#4E3034", fx - 4, H - 4, 10, 2); R(cx, "#6B4238", fx - 2, H - 5, 6, 1);
     for (let i = -3; i <= 3; i++) { const h = 8 - Math.abs(i) * 2 + Math.floor(rnd(fl + i * 7) * 4); if (h > 0) { R(cx, "#FF7A3C", fx + 1 + i, H - 5 - h, 1, h); if (h > 4) R(cx, "#FFC94D", fx + 1 + i, H - 5 - h + 3, 1, h - 3); } }
     for (let i = 0; i < 8; i++) { const q = (t * .5 + i / 8) % 1; R(cx, q < .5 ? "#FFC94D" : "#C2603C", fx + Math.sin(t * 2 + i * 3) * 4, H - 14 - q * 20); }
-    for (let i = 0; i < 14; i++) if (Math.sin(t * 2 + i * 2.1) > 0) R(cx, "#E8FF9A", (i & 1 ? 0 : W - M) + rnd(i + 15) * M + Math.sin(t * .6 + i) * 6, sea - 8 - rnd(i + 44) * 40 + Math.cos(t * .5 + i) * 4);
+    for (let i = 0; i < 14; i++) if (Math.sin(t * 2 + i * 2.1) > 0) R(cx, "#FFF6B8", (i & 1 ? 0 : W - M) + rnd(i + 15) * M + Math.sin(t * .6 + i) * 6, sea - 8 - rnd(i + 44) * 40 + Math.cos(t * .5 + i) * 4);
   },
   /* A panda pops up under the click and bumps the ball away. Every fifth serve is a watermelon. */
   empty(e, n) {

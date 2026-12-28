@@ -255,24 +255,25 @@
   --c-io: #E7ECE3; --c-io-l: #91AA7E; --c-misc: #D6DEE2; --c-misc-l: #44697A;
 }
 :root[data-theme="cabana-night"] {
-  --paper: #06232D; --paper2: #13505A; --surface: #0D3440; --ink: #F0FFF8; --muted: #AFD3CE;
-  --rule: #245F68; --trace: #7FE6D0; --trace-soft: #1D4D54; --pad: #FF97A6;
-  --pad-soft: #2A404C; --code-bg: #082934; --code-comment: #AFD3CE; --redirect: #5CC98C;
-  --accent-red: #FF97A6; --accent-green: #5CC98C; color-scheme: dark;
-  --ex-bg: #2A404C; --ex-rule: #FF97A6;
-  --grid-a: #5A2C3C; --grid-a-line: #FF97A6; --grid-b: #1A5068; --grid-b-line: #7FD0EE;
-  --stk-ret: #5A2C3C; --stk-ret-line: #FF97A6; --stk-rbp: #1A5068; --stk-rbp-line: #7FD0EE;
-  --stk-callee: #33407A; --stk-callee-line: #C4CCFF; --stk-canary: #4C4A34; --stk-canary-line: #FFD977;
-  --stk-local: #164650; --stk-local-line: #AFD3CE; --stk-spill: #1C5644; --stk-spill-line: #8FE8B4;
-  --stk-arg: #5A4030; --stk-arg-line: #FFB98A;
-  --bv-hi: rgba(255,255,255,.16); --bv-lo: rgba(0,0,0,.32);
-  --head: #051C25; --bar: #A83249; --bar-ink: #FFF2F2; --edge-line: #5CC98C; --drop: #03141A;
-  --sp-line: #03141A; --sp-steam: #AFD3CE; --sp-star: #FFE9A8; --sp-pin: #5CC98C;
-  --h1: #FF7488; --h2: #5CC98C; --h3: #FFCB5C; --h4: #5CBFE0; --h5: #FF9F66;
-  --c-die: #072631; --c-core: #0A2C36;
-  --c-fe: #564756; --c-fe-l: #FF7488; --c-ooo: #256157; --c-ooo-l: #5CC98C; --c-fp: #566148; --c-fp-l: #FFCB5C;
-  --c-lsu: #255E70; --c-lsu-l: #5CBFE0; --c-sram: #56544B; --c-sram-l: #FF9F66; --c-coh: #3D5456; --c-coh-l: #AE9E8A;
-  --c-io: #3D605C; --c-io-l: #AEC59E; --c-misc: #3E646B; --c-misc-l: #AFD3CE;
+  /* A sunset, so its colors are light: light blue down to orange. */
+  --paper: #BDE6FA; --paper2: #FF9D52; --surface: #FFF9F1; --ink: #3A1B38; --muted: #57364E;
+  --rule: #EFC3A0; --trace: #123F6B; --trace-soft: #DCEFFA; --pad: #98203F;
+  --pad-soft: #FFE6DC; --code-bg: #FFF1E2; --code-comment: #6A4A5C; --redirect: #6A4FA8;
+  --accent-red: #A8203C; --accent-green: #1F6B49; color-scheme: light;
+  --ex-bg: #FFEBDD; --ex-rule: #D9622B;
+  --grid-a: #FFD9C2; --grid-a-line: #A3401A; --grid-b: #CFEAF9; --grid-b-line: #17608A;
+  --stk-ret: #FFD6D2; --stk-ret-line: #A8203C; --stk-rbp: #CFEAF9; --stk-rbp-line: #17608A;
+  --stk-callee: #E8E0F6; --stk-callee-line: #5C4798; --stk-canary: #FFEFC2; --stk-canary-line: #7A5710;
+  --stk-local: #E3F1F8; --stk-local-line: #44607A; --stk-spill: #D8F0E0; --stk-spill-line: #1F6B49;
+  --stk-arg: #FFE0C4; --stk-arg-line: #94461A;
+  --bv-hi: rgba(255,255,255,.85); --bv-lo: rgba(90,40,40,.14);
+  --head: #D3EEFB; --bar: #FFB070; --bar-ink: #4A1C14; --edge-line: #2F7FA8; --drop: #D79A86;
+  --sp-line: #3A1B38; --sp-steam: #6A4A5C; --sp-star: #F0A030; --sp-pin: #2F7FA8;
+  --h1: #F0607A; --h2: #4FA8D0; --h3: #F2B03C; --h4: #9A78C8; --h5: #F07F3C;
+  --c-die: #FFF6EA; --c-core: #FFFBF5;
+  --c-fe: #FFD9D3; --c-fe-l: #F0607A; --c-ooo: #CFE9F7; --c-ooo-l: #3A98C6; --c-fp: #FFEBC2; --c-fp-l: #E8A630;
+  --c-lsu: #DDEFF8; --c-lsu-l: #6DB6DC; --c-sram: #FFDDBF; --c-sram-l: #F07F3C; --c-coh: #EADFF2; --c-coh-l: #A07FC4;
+  --c-io: #E4EDE0; --c-io-l: #8FAA7C; --c-misc: #EFE3DE; --c-misc-l: #A08078;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1278,7 +1279,7 @@ header.top { position: relative; z-index: 30; }
 [data-world="cabana"] .friend-row { padding-top: 84px; }
 /* What pops up at a click on an empty spot */
 .toss { position: fixed; z-index: 15; --z: 4; pointer-events: none; }
-[data-theme="cabana-day"] .win-status { color: var(--ink); } [data-theme="cabana-day"] .theme-btn:hover { color: var(--bar-ink); filter: brightness(1.05); }
+[data-world="cabana"] .win-status { color: var(--ink); } [data-world="cabana"] .theme-btn:hover { color: var(--bar-ink); filter: brightness(1.05); }
 @media (max-height: 820px) { [data-world="cabana"] .friend-rail { --z: 3.5; } }
 @media print { .perch, [data-world="cabana"] header.top::after { display: none; } [data-world="cabana"] article.note { margin-top: 0; } }
 @media print { #worldScene, .world-fx, .world-track, .world-cast { display: none !important; } [data-world] .note { border: 0; box-shadow: none; padding: 0; } }
@@ -1319,14 +1320,15 @@ header.top { position: relative; z-index: 30; }
 [data-look="pixel"] .chip .pkt { fill: var(--pad); }
 [data-look="pixel"] .chip:not(.zoomed) .scan { display: inline; pointer-events: none; }
 [data-look="pixel"] .chip .scan-ln { fill: #060B20; fill-opacity: .2; }
-[data-theme$="-day"] .chip .dghost .gl { opacity: .9; }
-[data-theme$="-day"] .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
+/* Panda Cabana's night is a sunset with light colors, so it takes the day rules */
+:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dghost .gl { opacity: .9; }
+:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
 [data-look="pixel"] .chip .ext-ln { stroke: var(--pad); }
 [data-look="pixel"] .chip .ah-chip-p, [data-look="pixel"] .chip .core-tag text, [data-look="pixel"] .chip .ext:hover .ext-t { fill: var(--pad); }
 [data-look="pixel"] .chip .core-tag:hover text { fill: var(--ink); }
-[data-theme$="-day"] .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
-[data-theme$="-day"] .chip .dblk:hover .b, [data-theme$="-day"] .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
-[data-theme$="-day"] .chip .dblk:focus-visible .b, [data-theme$="-day"] .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
+:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
+:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dblk:hover .b, :is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
+:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dblk:focus-visible .b, :is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
 /* Pink theme: the chip in pastels */
 /* Aegean: whitewashed memory by night and deep navy FP by day, with their own label color */
 :root[data-theme="aegean-night"] :is(.chip, .chip-legend) { --c-sram: #C3D2F0; --c-sram-l: #FFFFFF; }
@@ -1520,7 +1522,7 @@ window.MathJax = {
 <script src="js/worlds/sky.js?v=a52391df"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/worlds/aegean.js?v=e525cf9d"></script>
-<script src="js/worlds/cabana.js?v=15068a21"></script>
+<script src="js/worlds/cabana.js?v=383af20c"></script>
 <script src="js/windows.js?v=238cbaa5"></script>
 <script src="js/focus.js?v=aa947e77"></script>
 <script src="js/theme.js?v=3aff5241"></script>
