@@ -177,6 +177,16 @@ bigLetters("mk", "KATE", (x, y) => y === 6 ? "e" : y === 5 ? "L" : y === 2 && x 
 
 const MP = ["kk.....kk", "kkWWWWWkk", ".WWWWWWW.", ".WkkWkkW.", ".WkwWkwW.", ".WWWkWWW.", "..WWWWW..", ".kkkkkkk.", "k.WWWWW.k", "..WWWWW..", "..kk.kk.."], MPUP = ["kk.....kk", "kkWWWWWkk", "kWWWWWWWk", "kWkkWkkWk", "kWkwWkwWk", "kWWWkWWWk", ".kWWWWWk.", "..kkkkk..", "..WWWWW..", "..WWWWW..", "..kk.kk.."];
 const MINK = { k: "#3B3A52", W: "#FFFFFF", w: "#FFFFFF" }, MBALL = [".YYW.", "YYWWW", "YWWWB", "WWWBB", ".WBB."];
+/* The big sunset clouds: puffs [x, y, r] on a flat base, cream on top, peach, then coral underneath. Drawn once each. */
+const PUFFS = [[[9, 15, 5], [18, 11, 8], [30, 9, 9], [41, 13, 6], [49, 16, 4]], [[8, 16, 4], [17, 12, 7], [27, 14, 6], [36, 16, 4]], [[8, 16, 4], [16, 14, 6], [28, 9, 9], [40, 11, 8], [51, 14, 6], [60, 17, 3]]];
+let puffArt;
+const puffs = disc => puffArt = puffArt || PUFFS.map(list => {
+  const cv = document.createElement("canvas"), g = cv.getContext("2d"), base = 20;
+  cv.width = Math.max(...list.map(([x, , r]) => x + r)) + 3; cv.height = base + 1;
+  [["#F59A8C", 0, 0], ["#FFC4AE", -1, -2], ["#FFE3D2", -1, -4], ["#FFF6EC", -2, -6]].forEach(([col, dx, dr], i) => list.forEach(([x, y, r]) => { if (r + dr > 0) disc(g, col, x + dx, y - i, r + dr); }));
+  g.clearRect(0, base, cv.width, 1);
+  return cv;
+});
 WORLDS.cabana = {
   name: "Panda Cabana", icon: "panda", start: "day", file: "cabana.exe", win: "slice", walker: "roller",
   line: "Low tide, cold drinks, and a volleyball game nobody is keeping score of. The pandas called the good spot at sunrise.",
@@ -264,6 +274,12 @@ WORLDS.cabana = {
       if (M > 20) for (let k = 0; k < 10; k++) for (let r = 11; r < 15 + (k & 1) * 2; r++) { const a = k * .6283 + t * .15; R(cx, "#FFC23C", s.sx + Math.cos(a) * r, s.sy + Math.sin(a) * r); }
       for (let k = 0; k < 6; k++) { const x = (rnd(k + 5) * W + t * (4 + k)) % (W + 20) - 10, y = 24 + rnd(k + 9) * H * .3 + Math.sin(t + k) * 3, f = Math.floor(t * 4 + k) % 2, q = side(x) ? "#5B93A8" : mix(pal.paper, "#5B93A8", .3); R(cx, q, x, y - f, 2); R(cx, q, x + 2, y + 1 - f); R(cx, q, x + 3, y - f, 2); }
     } else { /* long peach clouds, birds going home, and the first few stars */
+      /* Big puffy ones, faint behind the page's text */
+      for (let k = 0; k < 5; k++) {
+        const art = puffs(disc)[k % 3], span = W + 80, x = Math.round((k * span / 5 + rnd(k + 70) * 18 + t * .9) % span - 70), y = Math.round(27 + [.02, .3, .12, .38, .2][k] * H);
+        const part = (a, b, alpha) => { const l = Math.max(a, x), r = Math.min(b, x + art.width); if (r > l) { cx.globalAlpha = alpha; cx.drawImage(art, l - x, 0, r - l, art.height, l, y, r - l, art.height); } };
+        part(-80, M, 1); part(M, W - M, .5); part(W - M, W + 80, 1); cx.globalAlpha = 1;
+      }
       for (let k = 0; k < 6; k++) { const x = (rnd(k) * W + t * (.7 + rnd(k + 2))) % (W + 60) - 30, y = 30 + rnd(k + 31) * H * .42, q = v => side(x) ? v : mix(v, "#F6E3DA", .55); R(cx, q("#FFF1E4"), x + 5, y - 2, 15, 2); R(cx, q("#FFDCCB"), x - 2, y, 30, 2); R(cx, q("#F9AE98"), x + 3, y + 2, 21, 1); }
       for (let k = 0; k < 6; k++) { const x = (rnd(k + 5) * W + t * (4 + k)) % (W + 20) - 10, y = 24 + rnd(k + 9) * H * .3 + Math.sin(t + k) * 3, f = Math.floor(t * 4 + k) % 2, q = side(x) ? "#7A5878" : mix(pal.paper, "#7A5878", .3); R(cx, q, x, y - f, 2); R(cx, q, x + 2, y + 1 - f); R(cx, q, x + 3, y - f, 2); }
       for (let i = 0; i < 26; i++) { const x = rnd(i) * W; if (Math.sin(t * 1.3 + i * 2) > -.4) R(cx, side(x) ? "#FFFFFF" : mix(pal.paper, "#FFFFFF", .6), x, 24 + rnd(i + 300) * H * .22); }
