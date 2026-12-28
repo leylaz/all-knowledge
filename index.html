@@ -894,7 +894,10 @@ header.top { position: relative; z-index: 30; }
 [data-look="pixel"] .note h1 { font-size: clamp(2.3rem, 6vw, 3.2rem); }
 [data-look="pixel"] .practice > h2, [data-look="pixel"] .stack-fig h2 { font-size: 1.5rem; }
 [data-look="pixel"] .theme-btn, [data-look="pixel"] .theme-menu { background: var(--bar); border: 2px solid var(--edge-line); border-radius: 0; box-shadow: 3px 3px 0 var(--drop); }
-[data-look="pixel"] .theme-menu { background: var(--surface); }
+[data-look="pixel"] .theme-menu { background: var(--surface); isolation: isolate; }
+/* In Defne, --surface is also the color of the windows under the menu, so it gets the title bar's color and a deeper shadow. */
+:root[data-look="pixel"]:not([data-world]) .theme-menu { background: var(--bar); box-shadow: 3px 3px 0 var(--drop), 0 10px 28px rgba(4, 8, 28, .55); }
+:root[data-look="pixel"]:not([data-world]) .theme-menu .theme-day { border-top-color: var(--edge-line); }
 [data-look="pixel"] .theme-menu button { border-radius: 0; }
 [data-look="pixel"] .theme-btn { padding: 5px 11px; min-height: 36px; }
 [data-look="pixel"] .theme-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--drop); }
