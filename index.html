@@ -10,10 +10,12 @@
 <script>
   /* Sets the theme (js/theme.js uses it too): "<name>-day" or "<name>-night".
      data-world names the world (js/worlds/), and Defne has none. Themes that
-     are gone map to their closest one, and anything unknown is Defne at night. */
+     are gone map to what their readers have seen since. A first visit, or anything
+     unknown, is Cloud Nine Post by day. */
   function applyTheme(t) {
-    var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day", "garden-day": "defne-day", "bakery-day": "defne-day" };
-    var m = /^(defne|sea|sky|dungeon|aegean|cabana)-(day|night)$/.exec(old[t] || t) || ["defne-night", "defne"];
+    var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day", "garden-day": "defne-day", "bakery-day": "defne-day",
+      "defne-dark": "defne-night", night: "defne-night", dark: "defne-night", light: "defne-night", "garden-night": "defne-night", "bakery-night": "defne-night" };
+    var m = /^(defne|sea|sky|dungeon|aegean|cabana)-(day|night)$/.exec(old[t] || t) || ["sky-day", "sky"];
     d.setAttribute("data-theme", m[0]);
     if (m[1] === "defne") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
   }
