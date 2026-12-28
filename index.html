@@ -13,7 +13,7 @@
      are gone map to their closest one, and anything unknown is Defne at night. */
   function applyTheme(t) {
     var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day", "garden-day": "defne-day", "bakery-day": "defne-day" };
-    var m = /^(defne|sea|sky|dungeon|aegean)-(day|night)$/.exec(old[t] || t) || ["defne-night", "defne"];
+    var m = /^(defne|sea|sky|dungeon|aegean|cabana)-(day|night)$/.exec(old[t] || t) || ["defne-night", "defne"];
     d.setAttribute("data-theme", m[0]);
     if (m[1] === "defne") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
   }
@@ -231,6 +231,46 @@
   --c-fe: #A6D3F8; --c-fe-l: #1F62B5; --c-ooo: #8FE3DD; --c-ooo-l: #0B848C; --c-fp: #C9D6F6; --c-fp-l: #D64C8E;
   --c-lsu: #C4EFF5; --c-lsu-l: #2A9DB5; --c-sram: #FFFFFF; --c-sram-l: #2468B8; --c-coh: #BBC5F6; --c-coh-l: #4F5AC0;
   --c-io: #D5EBDD; --c-io-l: #7E9440; --c-misc: #DCE6F0; --c-misc-l: #B8944A;
+}
+:root[data-theme="cabana-day"] {
+  --paper: #E6F8FF; --paper2: #C4EEF6; --surface: #FFFFFF; --ink: #123A48; --muted: #44697A;
+  --rule: #BCE0EA; --trace: #0A6880; --trace-soft: #DDEAED; --pad: #BE2443;
+  --pad-soft: #F7E5E8; --code-bg: #EFFAFF; --code-comment: #44697A; --redirect: #3FA873;
+  --accent-red: #BE2443; --accent-green: #237A50; color-scheme: light;
+  --ex-bg: #F7E5E8; --ex-rule: #BE2443;
+  --grid-a: #FFD9DE; --grid-a-line: #A8203C; --grid-b: #CDEBF6; --grid-b-line: #17648A;
+  --stk-ret: #FFD9DE; --stk-ret-line: #A8203C; --stk-rbp: #CDEBF6; --stk-rbp-line: #17648A;
+  --stk-callee: #E2E6F8; --stk-callee-line: #4A5698; --stk-canary: #FBEFCB; --stk-canary-line: #7A5C10;
+  --stk-local: #E0F1F6; --stk-local-line: #44697A; --stk-spill: #D2F0E0; --stk-spill-line: #1F6B49;
+  --stk-arg: #FFE4CF; --stk-arg-line: #94501C;
+  --bv-hi: rgba(255,255,255,.85); --bv-lo: rgba(60,40,60,.13);
+  --head: #D6F3FB; --bar: #FF8C98; --bar-ink: #4A0E1C; --edge-line: #2F8A62; --drop: #A5D9CB;
+  --sp-line: #1B3340; --sp-steam: #44697A; --sp-star: #E8B236; --sp-pin: #3FA873;
+  --h1: #F0607A; --h2: #3FA873; --h3: #E8B236; --h4: #3AA2C6; --h5: #F08A4B;
+  --c-die: #EBF9FF; --c-core: #F2FCFF;
+  --c-fe: #FCDCE2; --c-fe-l: #F0607A; --c-ooo: #D5ECE0; --c-ooo-l: #3FA873; --c-fp: #FAEED3; --c-fp-l: #E8B236;
+  --c-lsu: #D4EBF2; --c-lsu-l: #3AA2C6; --c-sram: #FCE5D7; --c-sram-l: #F08A4B; --c-coh: #E8E4E1; --c-coh-l: #988476;
+  --c-io: #E7ECE3; --c-io-l: #91AA7E; --c-misc: #D6DEE2; --c-misc-l: #44697A;
+}
+:root[data-theme="cabana-night"] {
+  --paper: #06232D; --paper2: #13505A; --surface: #0D3440; --ink: #F0FFF8; --muted: #AFD3CE;
+  --rule: #245F68; --trace: #7FE6D0; --trace-soft: #1D4D54; --pad: #FF97A6;
+  --pad-soft: #2A404C; --code-bg: #082934; --code-comment: #AFD3CE; --redirect: #5CC98C;
+  --accent-red: #FF97A6; --accent-green: #5CC98C; color-scheme: dark;
+  --ex-bg: #2A404C; --ex-rule: #FF97A6;
+  --grid-a: #5A2C3C; --grid-a-line: #FF97A6; --grid-b: #1A5068; --grid-b-line: #7FD0EE;
+  --stk-ret: #5A2C3C; --stk-ret-line: #FF97A6; --stk-rbp: #1A5068; --stk-rbp-line: #7FD0EE;
+  --stk-callee: #33407A; --stk-callee-line: #C4CCFF; --stk-canary: #4C4A34; --stk-canary-line: #FFD977;
+  --stk-local: #164650; --stk-local-line: #AFD3CE; --stk-spill: #1C5644; --stk-spill-line: #8FE8B4;
+  --stk-arg: #5A4030; --stk-arg-line: #FFB98A;
+  --bv-hi: rgba(255,255,255,.16); --bv-lo: rgba(0,0,0,.32);
+  --head: #051C25; --bar: #A83249; --bar-ink: #FFF2F2; --edge-line: #5CC98C; --drop: #03141A;
+  --sp-line: #03141A; --sp-steam: #AFD3CE; --sp-star: #FFE9A8; --sp-pin: #5CC98C;
+  --h1: #FF7488; --h2: #5CC98C; --h3: #FFCB5C; --h4: #5CBFE0; --h5: #FF9F66;
+  --c-die: #072631; --c-core: #0A2C36;
+  --c-fe: #564756; --c-fe-l: #FF7488; --c-ooo: #256157; --c-ooo-l: #5CC98C; --c-fp: #566148; --c-fp-l: #FFCB5C;
+  --c-lsu: #255E70; --c-lsu-l: #5CBFE0; --c-sram: #56544B; --c-sram-l: #FF9F66; --c-coh: #3D5456; --c-coh-l: #AE9E8A;
+  --c-io: #3D605C; --c-io-l: #AEC59E; --c-misc: #3E646B; --c-misc-l: #AFD3CE;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1218,6 +1258,24 @@ header.top { position: relative; z-index: 30; }
 [data-world="aegean"] .friend-row { padding-top: 84px; }
 @media (prefers-reduced-motion: reduce) { .go-pot :is(.pot-cat, .pot-paws), .aeg-run > .friend, [data-world="aegean"] .friend-rail .friend-bob { animation: none !important; } }
 @media print { [data-world="aegean"] header.top::after { display: none; } [data-world="aegean"] article.note { margin-top: 0; } }
+/* Panda Cabana (js/worlds/cabana.js): the header is a slice of watermelon */
+[data-world="cabana"] header.top { border-bottom: 0; }
+[data-world="cabana"] header.top::after { content: ""; display: block; height: 21px; margin-bottom: -21px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23FF5B70' d='M0 0h16v4H0z'/%3E%3Cpath fill='%233A2030' d='M3 1h1v2H3zM11 0h1v2h-1z'/%3E%3Cpath fill='%23E6FAD8' d='M0 4h16v1H0z'/%3E%3Cpath fill='%2362C98C' d='M0 5h16v1H0z'/%3E%3Cpath fill='%232F8A62' d='M0 6h16v1H0zM2 5h2v1H2zM8 5h3v1H8z'/%3E%3C/svg%3E") 0 0 / 48px 21px repeat-x; pointer-events: none; }
+/* The icon on each window's bar */
+[data-world="cabana"] .block h2::after { width: 24px; height: 24px; }
+/* The tiny pandas and berries on the page's windows, with room for them between the rows */
+[data-world="cabana"] :is(.block, article.note) { position: relative; }
+[data-world="cabana"] .floor { row-gap: 60px; padding-top: 48px; }
+[data-world="cabana"] article.note { margin-top: 66px; } [data-world="cabana"] .fp-fig .chip-bar { margin-bottom: 66px; }
+.perch { position: absolute; bottom: calc(100% + 1px); --z: 3; cursor: pointer; z-index: 2; }
+.perch:hover > .friend { translate: 0 -3px; }
+/* Room above the foot row for "Hi Kate" */
+[data-world="cabana"] .friend-row { padding-top: 84px; }
+/* What pops up at a click on an empty spot */
+.toss { position: fixed; z-index: 15; --z: 4; pointer-events: none; }
+[data-theme="cabana-day"] .win-status { color: var(--ink); } [data-theme="cabana-day"] .theme-btn:hover { color: var(--bar-ink); filter: brightness(1.05); }
+@media (max-height: 820px) { [data-world="cabana"] .friend-rail { --z: 3.5; } }
+@media print { .perch, [data-world="cabana"] header.top::after { display: none; } [data-world="cabana"] article.note { margin-top: 0; } }
 @media print { #worldScene, .world-fx, .world-track, .world-cast { display: none !important; } [data-world] .note { border: 0; box-shadow: none; padding: 0; } }
 /* Defne theme and worlds: the chip */
 [data-look="pixel"] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
@@ -1450,13 +1508,14 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/names.js?v=95a31d2a"></script>
+<script src="js/names.js?v=d0452c87"></script>
 <script src="js/friends.js?v=09d93caa"></script>
 <script src="js/worlds/engine.js?v=52e80f53"></script>
 <script src="js/worlds/sea.js?v=c8633819"></script>
 <script src="js/worlds/sky.js?v=a52391df"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/worlds/aegean.js?v=e525cf9d"></script>
+<script src="js/worlds/cabana.js?v=15068a21"></script>
 <script src="js/windows.js?v=238cbaa5"></script>
 <script src="js/focus.js?v=aa947e77"></script>
 <script src="js/theme.js?v=0397e725"></script>

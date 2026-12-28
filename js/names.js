@@ -76,8 +76,8 @@ function friendSays(el, text, ms = sayTime(text)) {
   const w = Math.max(wide(glyphs.slice(0, turn)), wide(glyphs.slice(turn))) + 10, h = stacked ? 25 : 15, r = el.getBoundingClientRect(), gap = 10;
   /* Stacked: as big as the margin allows, in half steps, and it ends inside the margin or just past the friend. */
   const rail = stacked && el.closest(".friend-rail"), room = rail && rail.getBoundingClientRect();
-  /* In Meet the Cast, Anthí's goes between the scroll's title and its count. */
-  const top = text === "Hi Annie" && el.closest(".scroll"), from = top ? top.querySelector(".scroll-title").getBoundingClientRect().right + 6 : 0, to = top ? top.querySelector(".scroll-count").getBoundingClientRect().left - 6 : 0;
+  /* In Meet the Cast, Anthí's and Panda Meen's go between the scroll's title and its count. */
+  const top = ["Hi Annie", "Hi Kate "].includes(text) && el.closest(".scroll"), from = top ? top.querySelector(".scroll-title").getBoundingClientRect().right + 6 : 0, to = top ? top.querySelector(".scroll-count").getBoundingClientRect().left - 6 : 0;
   const z = !stacked ? 3 : rail ? Math.max(1.25, Math.min(3, Math.floor(2 * (room.width + 6) / w) / 2)) : top ? Math.max(1, Math.min(2, Math.floor(4 * (to - from) / (w + 2)) / 4)) : 2;
   const end = Math.min(document.documentElement.clientWidth, !stacked ? Infinity : rail ? room.right : top ? Math.max(r.right + 18, from + (w + 2) * z) : r.right + 18);
   const over = r.left + r.width / 2 + gap + (w + 2) * z + 6 - end;
