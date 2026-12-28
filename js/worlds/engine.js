@@ -21,6 +21,8 @@
      sprites             its own pixel art
      paint(s), frame(s, t)   the still and the moving scenery, s is WORLD_SCENE
      empty(e, n)         what the nth click on an empty spot does
+     dress()             optional, extra touches on the page that is showing. It runs on
+                         every page render, and its elements need the class world-part
 
    No DOM access at the top level. */
 
@@ -29,7 +31,8 @@ const WORLDS = {};
 /* ---------- Sprites ----------
    One character per pixel, "." is empty. m: 1 mirrors each row (even width),
    m: 2 mirrors around the last column (odd width). E and F are eyes: E drops to
-   the face color in a blink, F becomes the closed line. */
+   the face color in a blink, F becomes the closed line. A sprite with its own
+   svg is drawn from that, and its px only gives the size. */
 const WORLD_INK = { K: "var(--sp-line)", W: "#FFFFFF", N: "#1A1440", P: "#FF9CCB", h: "#E45FA6", M: "#FFC3DD", R: "#EE5D67", r: "#B23A52",
   O: "#FF9F4A", o: "#D9722E", Y: "#FFE9A8", G: "#FFC94D", L: "#B4F0CC", l: "#62C98C", e: "#2F8A62", C: "#CFF6F8", c: "#55C6D2", d: "#2B86A3",
   V: "#6B8CF0", B: "#9ED8FF", U: "#CDBBFF", u: "#9273E0", D: "#553D9E", A: "#EFC893", a: "#BE8350", b: "#6B4238", S: "#FFF6E3",
@@ -90,6 +93,7 @@ const WORLD_SPRITES = {
 /* One sprite as SVG, sized like friendSVG (--w, --h, --z). */
 function worldSVG(name) {
   const s = WORLD_SPRITES[name];
+  if (s.svg) return s.svg;
   const px = s.m ? s.px.map(r => r + [...r].reverse().slice(s.m - 1).join("")) : s.px;
   const w = Math.max(...px.map(r => r.length));
   let still = "", eyes = "", fins = "";
@@ -233,6 +237,7 @@ function dressWorld() {
   walk(T.flip ? "flip" : "", `data-cast="${T.walker}"`, worldSVG(T.walker));
   if (status) status.insertAdjacentHTML("beforeend", '<span class="world-part world-tally"></span>');
   swap(document.querySelector(".stack-cat"), `<div data-cast="${T.icon}">${worldSVG(T.icon)}</div>`);
+  if (T.dress) T.dress();
   showTally();
 }
 

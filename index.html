@@ -13,7 +13,7 @@
      are gone map to their closest one, and anything unknown is Defne at night. */
   function applyTheme(t) {
     var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day", "garden-day": "defne-day", "bakery-day": "defne-day" };
-    var m = /^(defne|sea|sky|dungeon)-(day|night)$/.exec(old[t] || t) || ["defne-night", "defne"];
+    var m = /^(defne|sea|sky|dungeon|aegean)-(day|night)$/.exec(old[t] || t) || ["defne-night", "defne"];
     d.setAttribute("data-theme", m[0]);
     if (m[1] === "defne") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
   }
@@ -191,6 +191,46 @@
   --c-fe: #FFE7C9; --c-fe-l: #E69E43; --c-ooo: #E5DDFB; --c-ooo-l: #987ED8; --c-fp: #FAD4D7; --c-fp-l: #D6646C;
   --c-lsu: #DBF3D2; --c-lsu-l: #79C25F; --c-sram: #DCDFE9; --c-sram-l: #7D84A3; --c-coh: #F0D8E9; --c-coh-l: #B871A2;
   --c-io: #EDEDCE; --c-io-l: #B0B051; --c-misc: #D4D2D1; --c-misc-l: #665E5A;
+}
+:root[data-theme="aegean-night"] {
+  --paper: #0C1A3C; --paper2: #34437F; --surface: #15295A; --ink: #F5F9FF; --muted: #B7C8E6;
+  --rule: #36528E; --trace: #8FCDFF; --trace-soft: #264071; --pad: #FF9AC6;
+  --pad-soft: #313767; --code-bg: #0F1F46; --code-comment: #B7C8E6; --redirect: #FF8ABB;
+  --accent-red: #FF9AC6; --accent-green: #B2C266; color-scheme: dark;
+  --ex-bg: #313767; --ex-rule: #FF9AC6;
+  --grid-a: #4A2A55; --grid-a-line: #FF9AC6; --grid-b: #1B4A8C; --grid-b-line: #8FCDFF;
+  --stk-ret: #4A2A55; --stk-ret-line: #FF9AC6; --stk-rbp: #1B4A8C; --stk-rbp-line: #8FCDFF;
+  --stk-callee: #38418F; --stk-callee-line: #C9CCFF; --stk-canary: #4C4A3A; --stk-canary-line: #FFD977;
+  --stk-local: #22386E; --stk-local-line: #B7C8E6; --stk-spill: #0B5C68; --stk-spill-line: #62EADF;
+  --stk-arg: #34502F; --stk-arg-line: #C3D277;
+  --bv-hi: rgba(255,255,255,.16); --bv-lo: rgba(0,0,0,.32);
+  --head: #0F2048; --bar: #1F57A6; --bar-ink: #FFFFFF; --edge-line: #7BAAE6; --drop: #060E24;
+  --sp-line: #060E24; --sp-steam: #B7C8E6; --sp-star: #FFE9A8; --sp-pin: #FF8ABB;
+  --h1: #6FB2F2; --h2: #FF8ABB; --h3: #FFD977; --h4: #B2C266; --h5: #F09A6E;
+  --c-die: #0A1738; --c-core: #10224E;
+  --c-fe: #1F5FBE; --c-fe-l: #A5D4FF; --c-ooo: #0B7680; --c-ooo-l: #62EADF; --c-fp: #131F55; --c-fp-l: #FF8ABB;
+  --c-lsu: #0A4560; --c-lsu-l: #7FD8F2; --c-sram: #2A4C92; --c-sram-l: #DCE8FF; --c-coh: #4550B4; --c-coh-l: #C9CCFF;
+  --c-io: #17505A; --c-io-l: #C3D277; --c-misc: #22386E; --c-misc-l: #F0D9A0;
+}
+:root[data-theme="aegean-day"] {
+  --paper: #F6FBFF; --paper2: #CBE7F7; --surface: #FFFFFF; --ink: #14305A; --muted: #456489;
+  --rule: #C3DBED; --trace: #0F58A6; --trace-soft: #DDE8F3; --pad: #B5286F;
+  --pad-soft: #F6E5EE; --code-bg: #F9FCFF; --code-comment: #456489; --redirect: #DE5C98;
+  --accent-red: #B5286F; --accent-green: #8C9C46; color-scheme: light;
+  --ex-bg: #F6E5EE; --ex-rule: #B5286F;
+  --grid-a: #FBD9E8; --grid-a-line: #A82A68; --grid-b: #D3E7FA; --grid-b-line: #1F62B5;
+  --stk-ret: #FBD9E8; --stk-ret-line: #A82A68; --stk-rbp: #D3E7FA; --stk-rbp-line: #1F62B5;
+  --stk-callee: #DEE2FB; --stk-callee-line: #4149A8; --stk-canary: #FBEFCB; --stk-canary-line: #7A5C10;
+  --stk-local: #E3EDF6; --stk-local-line: #456489; --stk-spill: #CBF2EF; --stk-spill-line: #0B6E76;
+  --stk-arg: #E6EDCB; --stk-arg-line: #5C6E22;
+  --bv-hi: rgba(255,255,255,.85); --bv-lo: rgba(20,60,110,.13);
+  --head: #E6F3FC; --bar: #2468B8; --bar-ink: #FFFFFF; --edge-line: #3A7CC4; --drop: #A9CCE6;
+  --sp-line: #1C3054; --sp-steam: #456489; --sp-star: #DDAA38; --sp-pin: #DE5C98;
+  --h1: #3F8FD8; --h2: #DE5C98; --h3: #DDAA38; --h4: #8C9C46; --h5: #CC7448;
+  --c-die: #FFFFFF; --c-core: #EAF6FC;
+  --c-fe: #A6D3F8; --c-fe-l: #1F62B5; --c-ooo: #8FE3DD; --c-ooo-l: #0B848C; --c-fp: #C9D6F6; --c-fp-l: #D64C8E;
+  --c-lsu: #C4EFF5; --c-lsu-l: #2A9DB5; --c-sram: #FFFFFF; --c-sram-l: #2468B8; --c-coh: #BBC5F6; --c-coh-l: #4F5AC0;
+  --c-io: #D5EBDD; --c-io-l: #7E9440; --c-misc: #DCE6F0; --c-misc-l: #B8944A;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1145,6 +1185,39 @@ header.top { position: relative; z-index: 30; }
 @keyframes world-dark { 0%, 100% { opacity: 0; } 8%, 92% { opacity: 1; } }
 .friends-still :is(.world-walker, .world-walker > .friend, .step-a, .step-b, .nap-pair > .friend, .nap-zzz b, .focus-cat > .friend) { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .nap-zzz b { opacity: 1; } .nap-zzz b:nth-child(2) { transform: translate(10px, -14px); } .nap-zzz b:nth-child(3) { transform: translate(20px, -28px); } .nap-pair > .friend, .nap-zzz b, .focus-cat > .friend, .world-walker, .world-walker > .friend, .step-a, .step-b, .world-parade > div { animation: none !important; } .world-parade, .world-flyer { display: none; } }
+/* Cats of the Aegean (js/worlds/aegean.js): a Greek key band under the header */
+[data-world="aegean"] { --key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h6v1H0zM0 1h1v5H0zM5 1h1v4H5zM2 4h3v1H2zM2 2h1v2H2zM3 2h1v1H3zM0 6h7v1H0z'/%3E%3C/svg%3E"); }
+[data-world="aegean"] header.top::after { content: ""; display: block; height: 21px; background: var(--trace); -webkit-mask: var(--key) 0 0 / 21px 21px repeat-x; mask: var(--key) 0 0 / 21px 21px repeat-x; }
+[data-theme="aegean-day"] .win-status { color: var(--ink); } [data-theme="aegean-day"] .theme-btn { color: var(--bar-ink); } [data-theme="aegean-day"] .theme-btn:hover { color: var(--bar-ink); filter: brightness(1.12); }
+/* The small cats on the page's windows, with room for them between the rows, and Pithári on the chip window */
+[data-world="aegean"] :is(.block, article.note) { position: relative; }
+[data-world="aegean"] .floor { row-gap: 60px; padding-top: 48px; }
+[data-world="aegean"] article.note { margin-top: 56px; }
+.aeg-perch { position: absolute; bottom: calc(100% + 1px); --z: 3; cursor: pointer; z-index: 2; }
+.aeg-perch:hover > .friend { translate: 0 -3px; }
+.aeg-pot { right: 34px; } [data-world="aegean"] .world-track { right: 170px; }
+/* The cats who run in for a tossed fish */
+.aeg-fish, .aeg-run { position: fixed; z-index: 15; --z: 3; pointer-events: none; }
+.aeg-fish { transform: translate(-50%, -50%); }
+.aeg-run > .friend, [data-world="aegean"] .world-walker:not(.poked) > .friend { animation: kitten-prance .56s step-end infinite; }
+.aeg-run.back { scale: -1 1; }
+/* Pithári ducks into his jar */
+.go-pot .pot-cat { animation: pot-duck 3.2s steps(1) both; } .go-pot .pot-paws { animation: pot-paws 3.2s step-end both; }
+@keyframes pot-duck { 0% { transform: none; } 3% { transform: translateY(2px); } 6% { transform: translateY(4px); } 9% { transform: translateY(7px); } 12%, 44% { transform: translateY(10px); } 46% { transform: translateY(6px); } 48%, 64% { transform: translateY(3px); } 66% { transform: translateY(6px); } 68%, 82% { transform: translateY(10px); } 84% { transform: translateY(5px); } 86%, 100% { transform: none; } }
+@keyframes pot-paws { 0% { opacity: 1; } 4%, 85% { opacity: 0; } 86%, 100% { opacity: 1; } }
+/* Each friend in the margins drifts with its own cloud. cloudSeats leaves room for 5px each way. */
+[data-theme="aegean-day"] { --cloud-a: #FFFFFF; --cloud-b: #F1F7FD; --cloud-c: #D3E4F4; --cloud-d: #92B9DE; }
+[data-theme="aegean-night"] { --cloud-a: #E6ECFF; --cloud-b: #C3CEF2; --cloud-c: #98A7DC; --cloud-d: #7382C0; }
+[data-world="aegean"] .friend-spot { transform: translate(-50%, -100%); }
+.aeg-cloud { position: absolute; left: 50%; top: calc(100% - var(--up) * var(--z) * 1px); width: calc(var(--w) * var(--z) * 1px); height: calc(var(--h) * var(--z) * 1px); transform: translateX(-50%); }
+.aeg-cloud svg { display: block; width: 100%; height: 100%; }
+[data-world="aegean"] .friend-rail .friend-bob { animation: aeg-float 7s ease-in-out infinite alternate; }
+[data-world="aegean"] .friend-rail .b1 { animation-duration: 9s; } [data-world="aegean"] .friend-rail .b2 { animation-duration: 8s; }
+@keyframes aeg-float { from { transform: translate(-4px, 5px); } to { transform: translate(4px, -5px); } }
+/* Room above the foot row for "Hi Annie" */
+[data-world="aegean"] .friend-row { padding-top: 84px; }
+@media (prefers-reduced-motion: reduce) { .go-pot :is(.pot-cat, .pot-paws), .aeg-run > .friend, [data-world="aegean"] .friend-rail .friend-bob { animation: none !important; } }
+@media print { [data-world="aegean"] header.top::after { display: none; } [data-world="aegean"] article.note { margin-top: 0; } }
 @media print { #worldScene, .world-fx, .world-track, .world-cast { display: none !important; } [data-world] .note { border: 0; box-shadow: none; padding: 0; } }
 /* Defne theme and worlds: the chip */
 [data-look="pixel"] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
@@ -1192,6 +1265,13 @@ header.top { position: relative; z-index: 30; }
 [data-theme$="-day"] .chip .dblk:hover .b, [data-theme$="-day"] .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
 [data-theme$="-day"] .chip .dblk:focus-visible .b, [data-theme$="-day"] .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
 /* Pink theme: the chip in pastels */
+/* Aegean: whitewashed memory by night and deep navy FP by day, with their own label color */
+:root[data-theme="aegean-night"] :is(.chip, .chip-legend) { --c-sram: #C3D2F0; --c-sram-l: #FFFFFF; }
+:root[data-theme="aegean-night"] .chip .g-sram ~ text { fill: #0C1A3C; fill-opacity: 1; }
+:root[data-theme="aegean-night"] .chip .dghost .gl { opacity: 1; }
+:root[data-theme="aegean-night"] .chip .cell { fill: #7F9BD0; } :root[data-theme="aegean-night"] .chip .cell.tw { fill: #C2417F; }
+:root[data-theme="aegean-day"] :is(.chip, .chip-legend) { --c-fp: #274E9C; --c-fp-l: #F08DBB; }
+:root[data-theme="aegean-day"] .chip .g-fp ~ text { fill: #FFFFFF; fill-opacity: 1; }
 
 /* Linux software stack (top of the Systems Software tab) */
 .sw-fig { max-width: 820px; margin: 0 auto 32px; }
@@ -1370,12 +1450,13 @@ window.MathJax = {
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
-<script src="js/names.js?v=c0fee3b1"></script>
+<script src="js/names.js?v=95a31d2a"></script>
 <script src="js/friends.js?v=09d93caa"></script>
-<script src="js/worlds/engine.js?v=6231f7bf"></script>
+<script src="js/worlds/engine.js?v=52e80f53"></script>
 <script src="js/worlds/sea.js?v=c8633819"></script>
 <script src="js/worlds/sky.js?v=a52391df"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
+<script src="js/worlds/aegean.js?v=e525cf9d"></script>
 <script src="js/windows.js?v=238cbaa5"></script>
 <script src="js/focus.js?v=aa947e77"></script>
 <script src="js/theme.js?v=0397e725"></script>

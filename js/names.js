@@ -55,12 +55,14 @@ const SAY_FACES = {
   /* curly eyes, rosy cheeks and a bow */
   "Hi Annabelle": ["..X...........................Xhh...hh", ".X...XX..................XX....hPh.hPh", "X...X..X................X..X...hPPhPPh", "X....XX..................XX....hPh.hPh", "X...X.X.X...............X.X.X..hh...hh", "X...X..X..PPP.X.X.X.PPP.X..X....X.....", "X....XX.X.PPP..X.X..PPP..XX.X...X.....", ".X.............................X......", "..X...........................X......."],
   /* three emojis: heart eyes, a tulip and a turtle */
-  "Hi Mom": ["...YYYYY.....P..P..P.............", ".YYYYYYYYY...PP.P.PP......GGGG...", "YRYRYYYRYRY..PPPhPPP.....GgGGgG..", "YRRRYYYRRRY..PPhhhPP..LL.GGggGGG.", "YYRYYYYYRYY...PPhPP...LXLGgGGgGG.", "YYYYYYYYYYY.....G.....LLLGGGGGGGL", "YYXYYYYYXYY..G..G..G....LLLLLLLL.", ".YYXXXXXYY....GGGGG.....LL...LL..", "...YYYYY........G................"]
+  "Hi Mom": ["...YYYYY.....P..P..P.............", ".YYYYYYYYY...PP.P.PP......GGGG...", "YRYRYYYRYRY..PPPhPPP.....GgGGgG..", "YRRRYYYRRRY..PPhhhPP..LL.GGggGGG.", "YYRYYYYYRYY...PPhPP...LXLGgGGgGG.", "YYYYYYYYYYY.....G.....LLLGGGGGGGL", "YYXYYYYYXYY..G..G..G....LLLLLLLL.", ".YYXXXXXYY....GGGGG.....LL...LL..", "...YYYYY........G................"],
+  /* a flower, a happy cream cat and a star */
+  "Hi Annie": ["..........X.........X..........", ".PP.PP...XCX.......XCX.....Y...", "PPPhPPP..XCCXXXXXXXCCX.....Y...", "PPhYhPP..XCCCCCCCCCCCX....YYY..", ".hYYYh...XCCXCCCCCXCCX..YYYYYYY", "PPhYhPP..XCXCXCCCXCXCX...YYYYY.", "PPPhPPP..XPPCCChCCCPPX...YY.YY.", ".PP.PP...XPCCCXCXCCCPX..YY...YY", "..........XXXXXXXXXXX.........."]
 };
-const SAY_INK = { X: "#1B2A63", P: "#FF9CCB", h: "#E45FA6", Y: "#FFC94D", R: "#EE5D67", G: "#3FA672", g: "#2F7A56", L: "#8FDDA9" };
+const SAY_INK = { X: "#1B2A63", C: "#FBE6C0", P: "#FF9CCB", h: "#E45FA6", Y: "#FFC94D", R: "#EE5D67", G: "#3FA672", g: "#2F7A56", L: "#8FDDA9" };
 /* Greetings with the face on a second line, in a bubble small enough to stay in
    the side margin, off the page's text. */
-const SAY_STACKED = ["Hi Annabelle", "Hi Mom"];
+const SAY_STACKED = ["Hi Annabelle", "Hi Mom", "Hi Annie"];
 const SAY_MS = 2000, sayTime = text => SAY_FACES[text] ? 3400 : SAY_MS;   /* longer with a face, to see it */
 
 /* A pixel speech bubble above and to the right of a friend, on the same kind of
@@ -74,8 +76,10 @@ function friendSays(el, text, ms = sayTime(text)) {
   const w = Math.max(wide(glyphs.slice(0, turn)), wide(glyphs.slice(turn))) + 10, h = stacked ? 25 : 15, r = el.getBoundingClientRect(), gap = 10;
   /* Stacked: as big as the margin allows, in half steps, and it ends inside the margin or just past the friend. */
   const rail = stacked && el.closest(".friend-rail"), room = rail && rail.getBoundingClientRect();
-  const z = !stacked ? 3 : rail ? Math.max(1.25, Math.min(3, Math.floor(2 * (room.width + 6) / w) / 2)) : 2;
-  const end = Math.min(document.documentElement.clientWidth, !stacked ? Infinity : rail ? room.right : r.right + 18);
+  /* In Meet the Cast, Anthí's goes between the scroll's title and its count. */
+  const top = text === "Hi Annie" && el.closest(".scroll"), from = top ? top.querySelector(".scroll-title").getBoundingClientRect().right + 6 : 0, to = top ? top.querySelector(".scroll-count").getBoundingClientRect().left - 6 : 0;
+  const z = !stacked ? 3 : rail ? Math.max(1.25, Math.min(3, Math.floor(2 * (room.width + 6) / w) / 2)) : top ? Math.max(1, Math.min(2, Math.floor(4 * (to - from) / (w + 2)) / 4)) : 2;
+  const end = Math.min(document.documentElement.clientWidth, !stacked ? Infinity : rail ? room.right : top ? Math.max(r.right + 18, from + (w + 2) * z) : r.right + 18);
   const over = r.left + r.width / 2 + gap + (w + 2) * z + 6 - end;
   const slid = 2 - Math.max(0, Math.min(w - 11, Math.ceil(over / z)));
   const x0 = stacked ? Math.min(2, Math.max(slid, Math.ceil((4 - r.left - r.width / 2 - gap) / z))) : slid;   /* nor off the left edge */
