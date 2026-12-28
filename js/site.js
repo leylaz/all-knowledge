@@ -11,9 +11,11 @@ const isIntv = id => INTV_REGIONS.includes(id);
    runs, section() and addPages() fill in those entries. An entry with no
    `body` hasn't loaded. The tools run without the manifest, so there the
    entries are added in load order. */
-function putEntry(list, item) {
+function putEntry(list, item, after) {
   const stub = list.find(x => x.id === item.id && x.body === undefined);
-  if (stub) Object.assign(stub, item); else list.push(item);
+  if (stub) Object.assign(stub, item);
+  else if (after) list.splice(list.findIndex(x => x.id === after) + 1, 0, item);
+  else list.push(item);
 }
 function section(region, notes) {
   putEntry(REGIONS, region);
@@ -21,9 +23,13 @@ function section(region, notes) {
 }
 /* Adds pages to a region that an earlier file created with section(), for
    regions split into one file per page (cpph, cppm, cppr) and for a page in its
-   own file (cpp-atomics in conc). Load order is page order. */
-function addPages(regionId, notes) {
-  for (const n of notes) putEntry(NOTES, Object.assign({ region: regionId }, n));
+   own file (cpp-orders and cpp-atomics in conc). Load order is page order,
+   unless `after` names the page that these pages follow. */
+function addPages(regionId, notes, after) {
+  for (const n of notes) {
+    putEntry(NOTES, Object.assign({ region: regionId }, n), after);
+    if (after) after = n.id;
+  }
 }
 
 /* ---------- Loading notes on demand ---------- */

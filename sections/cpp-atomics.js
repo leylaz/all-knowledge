@@ -29,7 +29,7 @@ addPages("conc", [
 <thead><tr><th>C++ operation</th><th>x86-64</th><th>AArch64, <code>-march=armv8.1-a</code></th></tr></thead>
 <tbody>
 <tr><td><code>load(relaxed)</code></td><td><code>mov rax, [seq]</code></td><td><code>ldr</code></td></tr>
-<tr><td><code>load(acquire)</code>, <code>load(seq_cst)</code></td><td><code>mov rax, [seq]</code></td><td><code>ldar</code></td></tr>
+<tr><td><code>load(acquire)</code>, <code>load(seq_cst)</code></td><td><code>mov rax, [seq]</code></td><td><code>ldar</code> (acquire becomes <code>ldapr</code> with <code>-march=armv8.3-a</code>, see <a href="#/c11-ordering/codegen">why</a>)</td></tr>
 <tr><td><code>store(relaxed)</code></td><td><code>mov [seq], rdi</code></td><td><code>str</code></td></tr>
 <tr><td><code>store(release)</code></td><td><code>mov [seq], rdi</code></td><td><code>stlr</code></td></tr>
 <tr><td><code>store(seq_cst)</code></td><td><code>xchg rdi, [seq]</code></td><td><code>stlr</code></td></tr>

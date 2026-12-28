@@ -61,6 +61,7 @@ const FILES = [
   "sections/cpp-cost.js",
   "sections/cpp-stl.js",
   "sections/c-concurrency.js",
+  "sections/cpp-orders.js",
   "sections/cpp-atomics.js",
   "sections/avx-simd.js",
   "sections/gpu-kernels.js",
@@ -111,10 +112,9 @@ function loadNotes(ctx, run) {
   run("js/site.js");
   const fileOf = new Map();
   for (const f of FILES) {
-    const r = (ctx.REGIONS || []).length, n = (ctx.NOTES || []).length;
     run(f);
-    ctx.REGIONS.slice(r).forEach(x => fileOf.set(x, f));
-    ctx.NOTES.slice(n).forEach(x => fileOf.set(x, f));
+    /* New entries can land mid-list (addPages with `after`). */
+    for (const x of [...ctx.REGIONS, ...ctx.NOTES]) if (!fileOf.has(x)) fileOf.set(x, f);
   }
   return fileOf;
 }
