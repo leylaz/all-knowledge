@@ -6,7 +6,7 @@
 <title>All Knowledge</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Jersey+10&family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Jersey+10&family=Jersey+25&family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
   /* Sets the theme (js/theme.js uses it too): "<name>-day" or "<name>-night".
      data-world names the world (js/worlds/), and Defne has none. Themes that
@@ -15,7 +15,7 @@
   function applyTheme(t) {
     var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day", "garden-day": "defne-day", "bakery-day": "defne-day",
       "defne-dark": "defne-night", night: "defne-night", dark: "defne-night", light: "defne-night", "garden-night": "defne-night", "bakery-night": "defne-night" };
-    var m = /^(defne|sea|sky|dungeon|aegean|cabana)-(day|night)$/.exec(old[t] || t) || ["sky-day", "sky"];
+    var m = /^(defne|sea|sky|dungeon|aegean|cabana|cyberpunk)-(day|night)$/.exec(old[t] || t) || ["sky-day", "sky"];
     d.setAttribute("data-theme", m[0]);
     if (m[1] === "defne") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
   }
@@ -274,6 +274,47 @@
   --c-fe: #FFD9D3; --c-fe-l: #F0607A; --c-ooo: #CFE9F7; --c-ooo-l: #3A98C6; --c-fp: #FFEBC2; --c-fp-l: #E8A630;
   --c-lsu: #DDEFF8; --c-lsu-l: #6DB6DC; --c-sram: #FFDDBF; --c-sram-l: #F07F3C; --c-coh: #EADFF2; --c-coh-l: #A07FC4;
   --c-io: #E4EDE0; --c-io-l: #8FAA7C; --c-misc: #EFE3DE; --c-misc-l: #A08078;
+}
+:root[data-theme="cyberpunk-day"] {
+  /* An evening, so its colors are dark too. */
+  --paper: #323D64; --paper2: #513F5C; --surface: #1F1A30; --ink: #FFF3F1; --muted: #D6C6D6;
+  --rule: #4F4164; --trace: #8FE6EC; --trace-soft: #2D3F58; --pad: #FF9DB8;
+  --pad-soft: #4A2740; --code-bg: #171326; --code-comment: #FFC09A; --redirect: #C7B4FF;
+  --accent-red: #FF9DB8; --accent-green: #86E3B4; color-scheme: dark;
+  --ex-bg: #2B2340; --ex-rule: rgba(255, 157, 184, .45);
+  --grid-a: #264A5C; --grid-a-line: #8FE6EC; --grid-b: #55304E; --grid-b-line: #FF9DB8;
+  --stk-ret: #264A5C; --stk-ret-line: #8FE6EC; --stk-rbp: #55304E; --stk-rbp-line: #FF9DB8;
+  --stk-callee: #3F3768; --stk-callee-line: #C7B4FF; --stk-canary: #5A412F; --stk-canary-line: #FFC98A;
+  --stk-local: #322A46; --stk-local-line: #D6C6D6; --stk-spill: #254B44; --stk-spill-line: #86E3B4;
+  --stk-arg: #5C3638; --stk-arg-line: #FFAA8C;
+  --bv-hi: rgba(255, 225, 220, .13); --bv-lo: rgba(10, 5, 25, .35);
+  --head: #1B1730; --bar: #57395F; --bar-ink: #FFF3F1; --edge-line: #B9789C; --drop: #140F20;
+  --sp-line: #0E0B18; --sp-steam: #D6C6D6; --sp-star: #FFE2C4; --sp-pin: #FF9DB8;
+  --h1: #7FDCE4; --h2: #FF7FAE; --h3: #FFC08A; --h4: #B79CFF; --h5: #FF9A86;
+  --c-die: #151122; --c-core: #1C172B;
+  --c-fe: #264A5C; --c-fe-l: #7FDCE4; --c-ooo: #5A2F50; --c-ooo-l: #FF7FAE; --c-fp: #403768; --c-fp-l: #B79CFF;
+  --c-lsu: #2D4070; --c-lsu-l: #86A4F0; --c-sram: #37304C; --c-sram-l: #A797BE; --c-coh: #5E4133; --c-coh-l: #FFC08A;
+  --c-io: #264C45; --c-io-l: #86E3B4; --c-misc: #41374F; --c-misc-l: #BFAEC9;
+}
+:root[data-theme="cyberpunk-night"] {
+  --paper: #050811; --paper2: #0B2233; --surface: #0A1020; --ink: #E9F6FC; --muted: #A9C3D6;
+  --rule: #26375C; --trace: #4FE4FB; --trace-soft: #0F3247; --pad: #FF6CC9;
+  --pad-soft: #34123A; --code-bg: #060A15; --code-comment: #B79CFF; --redirect: #B79CFF;
+  --accent-red: #FF6CC9; --accent-green: #5FE3C0; color-scheme: dark;
+  --ex-bg: #0E1830; --ex-rule: rgba(79, 228, 251, .45);
+  --grid-a: #0E3A4E; --grid-a-line: #4FE4FB; --grid-b: #42184A; --grid-b-line: #FF6CC9;
+  --stk-ret: #0E3A4E; --stk-ret-line: #4FE4FB; --stk-rbp: #42184A; --stk-rbp-line: #FF6CC9;
+  --stk-callee: #2A2560; --stk-callee-line: #B79CFF; --stk-canary: #46331E; --stk-canary-line: #FFB45E;
+  --stk-local: #18233C; --stk-local-line: #A9C3D6; --stk-spill: #123F40; --stk-spill-line: #5FE3C0;
+  --stk-arg: #1A2F66; --stk-arg-line: #7DA8FF;
+  --bv-hi: rgba(160, 230, 255, .1); --bv-lo: rgba(0, 0, 0, .4);
+  --head: #060914; --bar: #17265A; --bar-ink: #EAFBFF; --edge-line: #3A6BD0; --drop: #02030A;
+  --sp-line: #04060E; --sp-steam: #A9C3D6; --sp-star: #EAFBFF; --sp-pin: #FF6CC9;
+  --h1: #35E6FF; --h2: #FF3DB8; --h3: #8C6BFF; --h4: #3F7DFF; --h5: #FFB45E;
+  --c-die: #04070F; --c-core: #080D1A;
+  --c-fe: #0D3A4C; --c-fe-l: #35E6FF; --c-ooo: #42174A; --c-ooo-l: #FF3DB8; --c-fp: #2A2362; --c-fp-l: #8C6BFF;
+  --c-lsu: #142D66; --c-lsu-l: #4C86FF; --c-sram: #182338; --c-sram-l: #6F8DB8; --c-coh: #45301E; --c-coh-l: #FFB45E;
+  --c-io: #113D3E; --c-io-l: #5FE3C0; --c-misc: #1E2740; --c-misc-l: #8FA6C8;
 }
 /* end of the world colors */
 *, *::before, *::after { box-sizing: inherit; }
@@ -1321,15 +1362,16 @@ header.top { position: relative; z-index: 30; }
 [data-look="pixel"] .chip .pkt { fill: var(--pad); }
 [data-look="pixel"] .chip:not(.zoomed) .scan { display: inline; pointer-events: none; }
 [data-look="pixel"] .chip .scan-ln { fill: #060B20; fill-opacity: .2; }
-/* Panda Cabana's night is a sunset with light colors, so it takes the day rules */
-:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dghost .gl { opacity: .9; }
-:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
+/* Panda Cabana's night is a sunset with light colors, so it takes the day rules.
+   Cyberpunk's day is an evening with dark colors, so it doesn't. */
+:is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dghost .gl { opacity: .9; }
+:is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
 [data-look="pixel"] .chip .ext-ln { stroke: var(--pad); }
 [data-look="pixel"] .chip .ah-chip-p, [data-look="pixel"] .chip .core-tag text, [data-look="pixel"] .chip .ext:hover .ext-t { fill: var(--pad); }
 [data-look="pixel"] .chip .core-tag:hover text { fill: var(--ink); }
-:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
-:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dblk:hover .b, :is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
-:is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dblk:focus-visible .b, :is([data-theme$="-day"], [data-theme="cabana-night"]) .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
+:is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
+:is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dblk:hover .b, :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
+:is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dblk:focus-visible .b, :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dghost:focus-visible .core-edge { stroke: var(--ink); }
 /* Pink theme: the chip in pastels */
 /* Aegean: whitewashed memory by night and deep navy FP by day, with their own label color */
 :root[data-theme="aegean-night"] :is(.chip, .chip-legend) { --c-sram: #C3D2F0; --c-sram-l: #FFFFFF; }
@@ -1388,6 +1430,34 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
   .lyr-side { grid-column: 2; align-items: flex-start; }
   .lyr-more { justify-content: flex-start; }
 }
+
+/* Cyberpunk: thin lines and a finer pixel font, to match its smaller scenery */
+[data-world="cyberpunk"] { --pixel: "Jersey 25", "Jersey 10", "JetBrains Mono", ui-monospace, monospace; }
+[data-world="cyberpunk"] header.top { border-bottom: 2px solid transparent; border-image: linear-gradient(90deg, #35E6FF, #5A6CFF 45%, #FF3DB8) 1; }
+[data-world="cyberpunk"] .intro h1 { text-shadow: 0 0 18px rgba(53, 230, 255, .55), 2px 0 0 rgba(255, 61, 184, .75), -2px 0 0 rgba(53, 230, 255, .6); }
+.go-vanish > .friend { animation: cyber-vanish 2.2s steps(16); }
+@keyframes cyber-vanish { 20%, 60% { opacity: .06; transform: translateY(-4px); } 82% { opacity: 1; transform: scale(1.12); } }
+[data-theme="cyberpunk-day"] .intro h1 { text-shadow: 0 0 20px rgba(255, 157, 184, .5), 2px 0 0 rgba(255, 122, 140, .6), -2px 0 0 rgba(127, 220, 228, .5) !important; }
+.cyber-ping { position: fixed; z-index: 14; width: 12px; height: 12px; margin: -6px; border: 2px solid #35E6FF; pointer-events: none; animation: cyber-ping 1s steps(12) both; }
+@keyframes cyber-ping { to { width: 190px; height: 190px; margin: -95px; opacity: 0; } }
+.cyber-glitch { position: fixed; inset: 0; z-index: 40; pointer-events: none; animation: cyber-fade 1.5s linear both; }
+.cyber-glitch i { position: absolute; left: -75%; right: -75%; height: 9%; background: linear-gradient(90deg, rgba(53, 230, 255, .3), rgba(255, 61, 184, .32)); animation: cyber-slip 1.4s steps(5) both; }
+.cyber-glitch i:nth-child(1) { top: 8%; } .cyber-glitch i:nth-child(2) { top: 27%; height: 3%; animation-direction: reverse; } .cyber-glitch i:nth-child(3) { top: 44%; } .cyber-glitch i:nth-child(4) { top: 63%; height: 4%; animation-direction: reverse; } .cyber-glitch i:nth-child(5) { top: 82%; }
+@keyframes cyber-slip { from { transform: translateX(-28%); } to { transform: translateX(28%); } } @keyframes cyber-fade { 0%, 100% { opacity: 0; } 15%, 75% { opacity: 1; } }
+.cyber-beam { position: fixed; z-index: 14; left: 50%; top: -12vh; width: 60vmin; height: 130vh; margin-left: -30vmin; pointer-events: none; transform-origin: 50% 0; clip-path: polygon(47% 0, 53% 0, 100% 100%, 0 100%); background: linear-gradient(rgba(214, 250, 255, .5), rgba(53, 230, 255, .1) 80%, transparent); animation: cyber-beam 4.2s ease-in-out both; }
+@keyframes cyber-beam { 0% { opacity: 0; transform: rotate(34deg); } 12%, 88% { opacity: 1; } 50% { transform: rotate(-34deg); } 100% { opacity: 0; transform: rotate(20deg); } }
+.cyber-code { position: fixed; inset: 0; z-index: 16; overflow: hidden; pointer-events: none; }
+.cyber-code b { position: absolute; top: 0; font: 400 18px/1.05 var(--pixel); animation: cyber-code 3s linear both; -webkit-mask: linear-gradient(transparent, #000); mask: linear-gradient(transparent, #000); }
+@keyframes cyber-code { from { transform: translateY(-110%); } to { transform: translateY(105vh); } }
+[data-world="cyberpunk"] :is(.win, .win-bar, .win-status, .note) { border-width: 1px; }
+/* The scenery is busy, so the text at the top of the home page sits on a dark pane */
+[data-world="cyberpunk"] .intro p { width: fit-content; }
+[data-world="cyberpunk"] :is(.intro p, .home-tabs) { padding: 8px 12px; background: color-mix(in srgb, var(--surface) 84%, transparent); border: 1px solid var(--rule); }
+[data-world="cyberpunk"] .side { background: color-mix(in srgb, var(--surface) 84%, transparent); }
+[data-world="cyberpunk"] .chip-bar span { color: var(--ink); text-shadow: 0 0 3px var(--surface), 0 0 6px var(--surface); }
+[data-world="cyberpunk"] .home-tab:not([aria-current="page"], :hover) { color: var(--ink); }
+[data-world="cyberpunk"] .world-track { --z: 3; }
+@media (min-width: 1330px) { [data-world="cyberpunk"] #friends { --z: 5; } }
 
 /* ---------- The animated windows on the home page (js/windows.js) ---------- */
 .tab-win { margin: 0 0 30px; min-width: 0; }
@@ -1518,12 +1588,13 @@ window.MathJax = {
 <script src="js/visual.js?v=ccc8e0b6"></script>
 <script src="js/names.js?v=d0452c87"></script>
 <script src="js/friends.js?v=09d93caa"></script>
-<script src="js/worlds/engine.js?v=52e80f53"></script>
+<script src="js/worlds/engine.js?v=6c175618"></script>
 <script src="js/worlds/sea.js?v=c8633819"></script>
 <script src="js/worlds/sky.js?v=a52391df"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/worlds/aegean.js?v=e525cf9d"></script>
 <script src="js/worlds/cabana.js?v=0f5b7ddb"></script>
+<script src="js/worlds/cyberpunk.js?v=3283e189"></script>
 <script src="js/windows.js?v=238cbaa5"></script>
 <script src="js/focus.js?v=aa947e77"></script>
 <script src="js/theme.js?v=3aff5241"></script>

@@ -17,6 +17,7 @@
                          run may return how many ms it needs, and presses wait until then)
      sprites with drift  the last n rows sway like tentacles (drift: n)
      sprites with fins   the pixels of that one ink flutter together (fins: "4")
+     cell                optional, CSS pixels to one scenery cell (4 if left out)
      hue                 five accent colors for the scenery
      sprites             its own pixel art
      paint(s), frame(s, t)   the still and the moving scenery, s is WORLD_SCENE
@@ -317,7 +318,7 @@ function pokeCast(el) {
   const met = tallyOf(key).met, before = met.size;
   met.add(name);
   showTally();
-  if (met.size > before && met.size === T.cast.length) setTimeout(() => {
+  if (T.cast.length > 1 && met.size > before && met.size === T.cast.length) setTimeout(() => {
     if (worldKey() === key) worldThing("world-parade", T.cast.map(c => `<div>${worldSVG(c[0])}</div>`).join(""), 11200);
   }, 1200);
 }
@@ -369,8 +370,8 @@ function paintWorld() {
   const bg = s.bg = s.bg || document.createElement("canvas");
   s.bx = bg.getContext("2d");
   s.cx = cv.getContext("2d");
-  const W = s.W = Math.ceil(innerWidth / 4), H = s.H = Math.ceil(innerHeight / 4);
-  s.M = Math.max(0, Math.floor((innerWidth - 1180) / 8) - 3);
+  const cell = T.cell || 4, W = s.W = Math.ceil(innerWidth / cell), H = s.H = Math.ceil(innerHeight / cell);
+  s.M = Math.max(0, Math.floor((innerWidth - 1180) / (2 * cell)) - 3);
   s.day = root.getAttribute("data-theme").endsWith("-day");
   s.hue = T.hue;
   const tok = n => css.getPropertyValue("--" + n).trim(), pal = s.pal = { paper: tok("paper"), paper2: tok("paper2"), edge: tok("edge-line") };
