@@ -408,7 +408,7 @@ section({
 <tr><td>Timer tick</td><td><code>nohz_full</code></td><td>The <code>LOC</code> row of <code>/proc/interrupts</code> almost stops growing for that core</td></tr>
 <tr><td>Device interrupts</td><td><code>irqaffinity</code>, no <code>irqbalance</code></td><td>The device rows of <code>/proc/interrupts</code> stay flat for that core</td></tr>
 <tr><td>Page faults</td><td>Prefault and <code>mlockall</code></td><td><code>perf stat -e page-faults -t &lt;tid&gt;</code> reads 0</td></tr>
-<tr><td>TLB shootdowns</td><td>No <code>munmap</code>, <code>mprotect</code>, or <code>free</code> of large blocks anywhere in the process while trading</td><td>The <code>TLB</code> row of <code>/proc/interrupts</code> (see <a href="#/tlb/coherence">Keeping TLBs Coherent</a>)</td></tr>
+<tr><td>TLB shootdowns</td><td>No <code>munmap</code>, <code>mprotect</code>, or <code>free</code> of large blocks anywhere in the process while trading</td><td>The <code>TLB</code> row of <code>/proc/interrupts</code> (see <a href="#/shootdown-latency">Shootdowns in Low-Latency Systems</a>)</td></tr>
 <tr><td>System management interrupts</td><td>Firmware settings only, since the kernel can't block them</td><td><code>MSR_SMI_COUNT</code> on Intel, or the kernel's hardware latency detector on a test machine</td></tr>
 </table></div>
 <p>Then measure the result itself. A loop that does nothing but read the timestamp counter and record every large gap shows all the time stolen from a core, whatever the source. The kernel's <code>osnoise</code> tracer does this and attributes the gaps to interrupts, softirqs, and threads. For the application, record the latency of every message and look at the 99.9th percentile and the maximum, not the mean.</p>

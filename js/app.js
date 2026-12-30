@@ -335,6 +335,7 @@ if (!Array.isArray(SEC_FLAGS)) SEC_FLAGS = [];
 /* Subsections that moved to another page keep their flags, and links to their
    old place (route() below) go to the new one. Old key → new key. */
 const SEC_FLAG_MOVES = {
+  "tlb/coherence": "tlb-shootdowns/stale",
   "renaming/rat-hardware": "rat-design/rat-hardware",
   "renaming/rat-ports": "rat-design/rat-ports",
   "renaming/rat-circuit": "rat-circuit/circuit-terms",
