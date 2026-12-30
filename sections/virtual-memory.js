@@ -114,12 +114,18 @@ section({
   region: "vm",
   title: "The Page Walk",
   sections: [
+    { id: "why-levels", label: "Why the Table Has Levels" },
     { id: "walk", label: "What a Page Walk Does" },
     { id: "cost", label: "What a Walk Costs" },
     { id: "who", label: "Hardware and Software Walkers" }
   ],
   body: `
-<p>A <strong>page walk</strong> is the lookup that turns a virtual address into a physical one: read one entry at each level of the page table, from the root down to the entry that maps the page. <a href="#/virtual-memory">Virtual and Physical Memory</a> covers how the table is built. This page covers how it is read, on a machine with no shortcuts, where every translation takes a full walk. That cost is the reason for everything on the pages that follow, which avoid walks (<a href="#/tlb">Translation Lookaside Buffers</a>) or make them faster (<a href="#/page-walk">Faster Page Walks</a>).</p>
+<p>A <strong>page walk</strong> is the lookup that turns a virtual address into a physical one: read one entry at each level of the page table, from the root down to the entry that maps the page. <a href="#/virtual-memory">Virtual and Physical Memory</a> covers how the table is built. This page covers why the table has several levels and how it is read, on a machine with no shortcuts, where every translation takes a full walk. That cost is the reason for everything on the pages that follow, which avoid walks (<a href="#/tlb">Translation Lookaside Buffers</a>) or make them faster (<a href="#/page-walk">Faster Page Walks</a>).</p>
+
+<h3 id="sec-why-levels">Why the Table Has Levels</h3>
+<p>A single-level table would make the walk one memory read, but it has to be indexed directly by the virtual page number (VPN), so it needs an entry for every possible virtual page, even unmapped ones. Its size scales with the address space, not with the memory the process uses. With 48-bit addresses, 4 KB pages, and 8-byte entries, that is 512 GB of table per process. Address spaces are very sparse (a few regions such as code, heap, libraries, and stack, with huge gaps between them), so almost all of those entries would be empty.</p>
+<p>A multilevel table is a radix tree: each level uses the next few bits of the VPN to pick an entry, and that entry points to a table one level down. If a region is unmapped, one not-present entry high up replaces the whole subtree below it. On x86-64, a single not-present entry in the top-level table (PML4) stands for 512 GB of unmapped addresses, and none of the tables under it exist. So the table's size scales with what's actually mapped: a process with one mapped page needs only one table per level, 4 tables &times; 4 KB = 16 KB.</p>
+<p>The price is time. The walker has to follow the tree from the root, one dependent read per level, so a 4-level table turns one read into four.</p>
 
 <h3 id="sec-walk">What a Page Walk Does</h3>
 <p>A hardware <strong>page walker</strong> translates an address by reading the page table, starting from the root in CR3 and using one 9-bit index per level (the figure in <a href="#/virtual-memory/multilevel">Multilevel Page Tables</a> traces one address through all four levels of x86-64). It returns the frame number and the permission bits, or, if it reaches a not-present entry because the page or one of its tables isn't mapped, it marks the access as faulting, and the core takes the fault only at retirement (see <a href="#/tlb-miss/variations">When It Goes Differently</a>).</p>
