@@ -128,6 +128,8 @@ function pageSections(page) {
   return [...(page.sections || []), ...(page.practice ? [{ id: "practice", label: "Practice Problems" }] : [])];
 }
 
+/* The side menu lists only the current region: its pages, plus the
+   subsections of the open one. Review is its own group. */
 function sideNav(curId, curSec) {
   const subFor = (page, base) => {
     const secs = pageSections(page);
@@ -135,20 +137,21 @@ function sideNav(curId, curSec) {
     return `<ul class="subsec">${secs.map(s => s.group ? `<li class="grp-label">${s.group}</li>` :
       `<li><a class="${curSec === s.id ? "cur" : ""}" href="#/${base}/${s.id}">${s.label}${secFlag(base + "/" + s.id) ? SIDE_STAR : ""}</a></li>`).join("")}</ul>`;
   };
-  return `<nav class="side" id="side" aria-label="All sections">
+  const link = (id, label, sub = "") =>
+    `<li><a class="${curId === id && !curSec ? "cur" : ""}" href="#/${id}">${label}</a>${sub}</li>`;
+  const note = NOTES.find(n => n.id === curId);
+  const r = REGIONS.find(x => curId === "r/" + x.id || (note && note.region === x.id) || (curId === "drill" && x.id === "intv"));
+  const isCurR = r && curId === "r/" + r.id;
+  return `<nav class="side" id="side" aria-label="In this section">
     <a class="home" href="#/">All Knowledge</a>
-    ${REGIONS.map(r => {
-      const tab = TABS.find(t => t.regions[0] === r.id);
-      const isCurR = curId === "r/" + r.id;
-      return `${tab ? `<p class="tab-label">${tab.name}</p>` : ""}<div class="grp">
+    <div class="grp">${r ? `
       <a class="rg ${isCurR && !curSec ? "cur" : ""}" href="#/r/${r.id}">${r.name}</a>
       ${isCurR ? subFor(r, "r/" + r.id) : ""}
-      <ul>${r.id === "intv" ? `<li><a class="${curId === "drill" ? "cur" : ""}" href="#/drill">Random Drill</a></li>` : ""}${NOTES.filter(n => n.region === r.id).map(n =>
-        `<li><a class="${curId === n.id && !curSec ? "cur" : ""}" href="#/${n.id}">${n.title}</a>${curId === n.id ? subFor(n, n.id) : ""}</li>`).join("")}</ul>
-    </div>${r.id === "iqos" /* after the last question region */ ? `<div class="grp">
+      <ul>${r.id === "intv" ? link("drill", "Random Drill") : ""}${NOTES.filter(n => n.region === r.id).map(n =>
+        link(n.id, n.title, curId === n.id ? subFor(n, n.id) : "")).join("")}</ul>` : `
       <a class="rg ${curId === "review" && !curSec ? "cur" : ""}" href="#/review">Review</a>
-      <ul><li><a class="${curId === "review" && !curSec ? "cur" : ""}" href="#/review">Flagged for Review</a>${curId === "review" ? subFor(REVIEW_PAGE, "review") : ""}</li></ul>
-    </div>` : ""}`; }).join("")}
+      ${curId === "review" ? subFor(REVIEW_PAGE, "review") : ""}`}
+    </div>
   </nav>`;
 }
 

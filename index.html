@@ -441,7 +441,6 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
 .home-tab { font-size: .98rem; font-weight: 600; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 8px 14px; }
 .home-tab:hover { color: var(--trace); }
 .home-tab[aria-current="page"] { color: var(--trace); border-bottom-color: var(--trace); }
-.side .tab-label { margin: 0 0 6px; padding: 0 8px; font-size: .74rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .block { background: var(--surface); border: 1px solid var(--rule); border-top: 3px solid var(--trace); border-radius: 3px; padding: 16px 18px 18px; transition: opacity .2s; }
 .block.dim { opacity: .35; }
 .floor .block:nth-child(4n+2) { border-top-color: var(--accent-green); }
@@ -1649,7 +1648,7 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
 <header class="top">
   <div class="wrap">
     <a class="brand" href="#/">All Knowledge</a>
-    <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="side">All sections</button>
+    <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="side">In This Section</button>
     <div class="search"><input id="q" type="search" placeholder="Search notes" aria-label="Search notes"></div>
     <div class="theme-pick"><button class="theme-btn" id="themeBtn" type="button" aria-label="Theme" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu"></button>
       <div class="theme-menu" id="themeMenu" role="menu" aria-label="Theme" hidden></div></div>
@@ -1690,6 +1689,6 @@ window.MathJax = {
 <script src="js/focus.js?v=3842842e"></script>
 <script src="js/theme.js?v=57e04c25"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
-<script src="js/app.js?v=5622a6db"></script>
+<script src="js/app.js?v=c20e3533"></script>
 </body>
 </html>
