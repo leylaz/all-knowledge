@@ -7,7 +7,7 @@ section({
   name: "Virtual Memory",
   cap: "Address translation, TLBs, page walks, and virtualization",
   body: `
-<p>Every load, store, and instruction fetch uses a virtual address, and the hardware must translate it before the access can finish. These pages follow that translation from the page table through the TLBs and the page walker, and then through the second layer of translation that a virtual machine adds. What the OS does with the page tables (filling them on demand, evicting pages, mapping files) is in <a href="#/r/osmem">OS Memory Management</a>.</p>`,
+<p>Every load, store, and instruction fetch uses a virtual address, and the hardware must translate it before the access can finish. These pages follow that translation from the page table through the TLBs and the page walker, and then through the second layer of translation that a virtual machine adds. Three of them cover TLB shootdowns, the cost of changing a translation that other cores may hold. What the OS does with the page tables (filling them on demand, evicting pages, mapping files) is in <a href="#/r/osmem">OS Memory Management</a>.</p>`,
   practice: {
     guided: [
       {
@@ -119,7 +119,7 @@ section({
     { id: "tlb-miss", label: "From a TLB Miss to the Translation" },
     { id: "reach", label: "TLB Reach" },
     { id: "huge-pages", label: "Huge Pages" },
-    { id: "coherence", label: "Keeping TLBs Coherent" },
+    { id: "shootdowns", label: "Keeping TLBs Coherent" },
     { id: "power-performance-area", label: "Power, Performance, Area" },
     { id: "model", label: "Modeling Translation" }
   ],
@@ -217,107 +217,14 @@ section({
 </ul>
 <p>The same problem is why walk merging matches on the 4 KB page number: until a walk reaches its leaf, nothing knows the page size (see <a href="#/page-walk/coalesce">Coalescing Page Walks</a>).</p>
 
-<h3 id="sec-coherence">Keeping TLBs Coherent</h3>
-<p>Hardware keeps the data caches coherent: a store to a line invalidates every other core's copy. TLBs and page-walk caches get no such help. When the OS stores to a page-table entry, the store updates the entry's line in the caches, but a translation that some core already holds in its TLB stays there, and no hardware notices.</p>
-<p>A page-table entry that matters is almost always in the caches when the OS changes it. The walker loaded its line on the last TLB miss to that page (step 3 of <a href="#/page-walk/walk">What a Page Walk Does</a>), and the kernel reads the entry before it writes it, usually with an atomic exchange or compare-and-swap. The most common stores to an entry:</p>
+<h3 id="sec-shootdowns">Keeping TLBs Coherent</h3>
+<p>Hardware keeps the data caches coherent, but nothing keeps TLBs coherent with the page table. When the OS changes an entry, a core that already holds the old translation keeps using it, without a walk or a fault. Software has to remove it, and it must do so whenever the old copy allows something the new entry doesn't: the page was unmapped, lost a permission, or moved to another frame. A mapping that was not present before needs nothing, because x86 never caches a not-present entry.</p>
+<p>Each entry carries an address-space tag (PCID on x86, ASID on Arm and RISC-V), so a context switch doesn't have to flush anything. On its own core, the kernel drops single pages with <code>INVLPG</code> or everything under one tag. On x86 it generally can't reach into another core's TLB, so it interrupts every core that runs a thread of the process and waits for all of them to flush. This is a <strong>TLB shootdown</strong>. It costs microseconds, and most of the cost falls on threads that did nothing. Three pages cover it:</p>
 <ul>
-<li><strong>Demand paging:</strong> the page-fault handler fills a not-present entry on the first touch of a heap or stack page, or once a file page has been read in.</li>
-<li><strong><code>fork</code>:</strong> the kernel clears R/W in every writable private entry of the parent, so parent and child share the frames read-only for copy-on-write. The first store to such a page faults, and the handler points the entry at a fresh copy with R/W set.</li>
-<li><strong><code>munmap</code>, <code>madvise(MADV_DONTNEED)</code>, and process exit:</strong> the kernel clears the entries and frees the frames, and the page-table pages too once they are empty.</li>
-<li><strong><code>mprotect</code>:</strong> changes R/W or NX, as a JIT does when it turns a buffer it has just written into executable code.</li>
-<li><strong>Page reclaim:</strong> the kernel clears accessed bits to see which pages are still in use, and when it evicts a page it clears the present bit and stores the swap slot in the entry's other bits.</li>
-<li><strong>Writeback of a shared file mapping:</strong> before writing a dirty page to disk, the kernel clears D and R/W, so it notices the next store to the page.</li>
-<li><strong>Moving pages:</strong> NUMA balancing, memory compaction, and <code>khugepaged</code> copy a page to another frame and change the frame number, or replace 512 page-table entries with one 2 MB entry.</li>
+<li><a href="#/tlb-shootdowns">TLB Shootdowns</a>: why entries go stale, which cores are interrupted, and where the time goes.</li>
+<li><a href="#/shootdown-triggers">What Triggers a Shootdown</a>: <code>munmap</code>, <code>mprotect</code>, <code>fork</code>, eviction, migration, and the rest, for threads and for separate processes.</li>
+<li><a href="#/shootdown-latency">Shootdowns in Low-Latency Systems</a>: what they do to tail latency, and how to find and prevent them.</li>
 </ul>
-<p>The walker stores to entries too: it sets A and D with atomic read-modify-writes through the same caches (step 4 of <a href="#/page-walk/walk">What a Page Walk Does</a>). Those stores only record use and never make a cached translation wrong.</p>
-<p>Software has to remove the stale translation, but not after every store. A TLB entry is a snapshot of the leaf entry, with the permissions of every level above it, taken when the walk ran, and a hit uses the snapshot without reading memory. What matters is what a core can still do through the old snapshot:</p>
-<ul>
-<li><strong>The old snapshot allows more than the new entry,</strong> or sends the access to a different frame. A hit then does something the OS has ruled out, and nothing stops it, because no fault or walk happens. The change needs an invalidation.</li>
-<li><strong>The old snapshot allows less than the new entry,</strong> or there is no snapshot at all. The worst a hit can do is fault. The fault drops the stale entry, the handler finds the entry already fixed and returns, and the retry walks the new entry. The change needs none.</li>
-</ul>
-<div class="tbl"><svg viewBox="0 0 680 330" role="img" aria-label="The same stale TLB entry after two opposite permission changes. Left, removing write permission: fork clears R/W in the parent's page-table entry, but core 1's TLB still holds the looser copy with R/W = 1. A store on core 1 hits, the write is allowed, and no fault or walk happens, so the store lands in the frame the child shares and the child's copy changes too. Copy-on-write never runs, which is silent corruption, so this change needs an invalidation. Right, adding write permission: mprotect sets R/W in the entry, but core 1's TLB still holds the stricter copy with R/W = 0. A store on core 1 hits, the write is denied, and a page fault is taken. The fault drops the TLB entry, the handler finds R/W = 1 and just returns, and the retry misses, walks, fills R/W = 1, and completes. This change needs no invalidation, only one extra fault." style="width:100%;min-width:560px;max-width:680px;display:block;font-family:var(--sans)">
-<defs><marker id="arrPerm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker></defs>
-<g text-anchor="middle" style="fill:var(--ink);font-size:12px;font-weight:600"><text x="175" y="24">Removing write permission</text><text x="505" y="24">Adding write permission</text></g>
-<g style="fill:var(--surface);stroke:var(--rule);stroke-width:1.5"><rect x="20" y="40" width="310" height="40" rx="3"/><rect x="350" y="40" width="310" height="40" rx="3"/><rect x="350" y="148" width="310" height="40" rx="3"/><rect x="350" y="202" width="310" height="40" rx="3"/></g>
-<g style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1.5"><rect x="20" y="94" width="310" height="40" rx="3"/><rect x="350" y="94" width="310" height="40" rx="3"/></g>
-<g style="fill:var(--surface);stroke:var(--accent-red);stroke-width:1.5"><rect x="20" y="148" width="310" height="40" rx="3"/><rect x="20" y="202" width="310" height="40" rx="3"/><rect x="20" y="256" width="310" height="40" rx="3"/></g>
-<rect x="350" y="256" width="310" height="40" rx="3" style="fill:var(--surface);stroke:var(--accent-green);stroke-width:1.5"/>
-<g text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600"><text x="175" y="57">PTE: R/W = 1 &rarr; 0</text><text x="175" y="111">Core 1's TLB still holds R/W = 1</text><text x="175" y="165">Core 1 stores: TLB hit, write allowed</text><text x="175" y="219">The store lands in the shared frame</text><text x="175" y="273">Copy-on-write never runs</text><text x="505" y="57">PTE: R/W = 0 &rarr; 1</text><text x="505" y="111">Core 1's TLB still holds R/W = 0</text><text x="505" y="165">Core 1 stores: TLB hit, write denied</text><text x="505" y="219">The fault drops the TLB entry</text><text x="505" y="273">The retry misses and walks</text></g>
-<g text-anchor="middle" style="fill:var(--muted);font-size:10px"><text x="175" y="72">fork write-protects the parent's page</text><text x="175" y="126">the looser, stale snapshot</text><text x="175" y="180">no fault, no walk</text><text x="175" y="234">the child's copy changes too</text><text x="175" y="288" style="fill:var(--accent-red)">silent corruption</text><text x="505" y="72">mprotect adds PROT_WRITE</text><text x="505" y="126">the stricter, stale snapshot</text><text x="505" y="180">page fault</text><text x="505" y="234">the handler finds R/W = 1 and just returns</text><text x="505" y="288">fills R/W = 1, and the store completes</text></g>
-<g style="stroke:var(--muted);stroke-width:1.5;fill:none" marker-end="url(#arrPerm)"><path d="M175,80 V92"/><path d="M175,134 V146"/><path d="M175,188 V200"/><path d="M175,242 V254"/><path d="M505,80 V92"/><path d="M505,134 V146"/><path d="M505,188 V200"/><path d="M505,242 V254"/></g>
-<g text-anchor="middle" style="font-size:11px;font-weight:600"><text x="175" y="318" style="fill:var(--accent-red)">Needs an invalidation</text><text x="505" y="318" style="fill:var(--accent-green)">Needs none, only one extra fault</text></g>
-</svg></div>
-<p>The same rule sorts every store in the list above. On x86:</p>
-<div class="tbl"><table>
-<tr><th>Change</th><th>Example</th><th>What a hit on the old snapshot does</th><th>Invalidation</th></tr>
-<tr><td>Clear the present bit</td><td>Reclaim evicts the page to swap</td><td>Reads or writes the old frame, which the kernel will soon give to another page, and a store made after the page was copied to swap is lost</td><td>Needed</td></tr>
-<tr><td>Remove a permission</td><td><code>fork</code> clears R/W for copy-on-write, <code>mprotect</code> clears R/W or sets NX</td><td>Performs the access the new entry forbids, as in the figure</td><td>Needed</td></tr>
-<tr><td>Change the frame number</td><td>Copy-on-write fault, NUMA migration, compaction</td><td>Loads read the old frame, and stores land there and never reach the new copy</td><td>Needed</td></tr>
-<tr><td>Clear D</td><td>Writeback of a shared file mapping</td><td>A store hits an entry that already has D = 1, so the walker never sets D again, the kernel thinks the page is clean, and the new data never reaches the file</td><td>Needed</td></tr>
-<tr><td>Free a page-table page</td><td><code>munmap</code> empties a whole page table</td><td>A page-walk cache entry still points at the old table's frame, so a walk reads whatever now fills that frame as page-table entries and can map any frame</td><td>Needed</td></tr>
-<tr><td>Set the present bit</td><td>Demand-paging fault</td><td>Nothing, since x86 never caches a translation unless every level is present, so the next access misses and walks</td><td>None</td></tr>
-<tr><td>Add a permission</td><td><code>mprotect</code> sets R/W, copy-on-write fault on a page with one owner left</td><td>Takes one page fault, as in the figure</td><td>None</td></tr>
-<tr><td>Clear A</td><td>Reclaim checks which pages are in use</td><td>The access succeeds but leaves A clear, so a page in use can look idle and get evicted early. That costs performance, not correctness, because eviction clears P and invalidates.</td><td>None (Linux skips it)</td></tr>
-</table></div>
-<p>The worst case is a frame that gets reused while a stale entry still points at it. In the figure below, core 0 unmaps a page and the kernel hands the frame to another process before core 1's TLB has dropped its entry:</p>
-<div class="tbl"><svg viewBox="0 0 680 384" role="img" aria-label="Why a frame can be reused only after every stale entry is gone. Cores 0 and 1 run threads T0 and T1 of process A. Step 1: the page-table entry for virtual page 0x7F3A2 is present, frame 0x1C4B7, R/W, and core 1's TLB holds the same translation from an earlier walk. Step 2: T0 calls munmap, and core 0 stores P = 0 into the entry. The store updates the entry's line in the caches, but core 1's TLB entry is unchanged, because nothing snoops TLBs. Step 3: the kernel frees frame 0x1C4B7 and gives it to process B, which writes its own data into it. Step 4: T1 stores to address 0x7F3A2010. The access should fault, but it hits in core 1's TLB, so there is no walk and no fault, and the store overwrites process B's data in frame 0x1C4B7. A shootdown between steps 2 and 3 would remove core 1's entry, so step 4 would walk, find P = 0, and fault." style="width:100%;min-width:560px;max-width:680px;display:block;font-family:var(--sans)">
-<defs><marker id="arrReuse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker><marker id="arrReuseRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent-red)"/></marker></defs>
-<g style="fill:var(--pad-soft);stroke:var(--pad);stroke-width:1.5"><rect x="80" y="20" width="180" height="26"/><rect x="270" y="20" width="180" height="26"/><rect x="460" y="20" width="200" height="26"/></g>
-<g text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600"><text x="170" y="37">Core 0 (thread T0 of A)</text><text x="360" y="37">Memory and caches</text><text x="560" y="37">Core 1 (thread T1 of A)</text></g>
-<g style="fill:var(--muted);font-size:11px;font-weight:600"><text x="20" y="90">Step 1</text><text x="20" y="160">Step 2</text><text x="20" y="230">Step 3</text><text x="20" y="300">Step 4</text></g>
-<g style="fill:var(--surface);stroke:var(--rule);stroke-width:1.5"><rect x="80" y="60" width="180" height="50" rx="3"/><rect x="270" y="60" width="180" height="50" rx="3"/><rect x="80" y="130" width="180" height="50" rx="3"/><rect x="80" y="200" width="180" height="50" rx="3"/></g>
-<g style="fill:var(--trace-soft);stroke:var(--trace);stroke-width:1.5"><rect x="460" y="60" width="200" height="50" rx="3"/><rect x="270" y="130" width="180" height="50" rx="3"/><rect x="270" y="200" width="180" height="50" rx="3"/></g>
-<g style="fill:var(--surface);stroke:var(--accent-red);stroke-width:1.5"><rect x="460" y="130" width="200" height="50" rx="3"/><rect x="460" y="270" width="200" height="50" rx="3"/><rect x="270" y="270" width="180" height="50" rx="3"/></g>
-<g text-anchor="middle" style="fill:var(--ink);font-size:11px;font-family:var(--mono)"><text x="360" y="81">PTE 0x7F3A2</text><text x="560" y="81">TLB 0x7F3A2 &rarr; 0x1C4B7</text><text x="360" y="151">PTE 0x7F3A2</text><text x="560" y="151">TLB 0x7F3A2 &rarr; 0x1C4B7</text><text x="360" y="221">frame 0x1C4B7</text><text x="360" y="291">frame 0x1C4B7</text><text x="560" y="291">store 0x7F3A2010</text></g>
-<g text-anchor="middle" style="fill:var(--ink);font-size:11px;font-weight:600"><text x="170" y="81">running</text><text x="170" y="151">munmap: store P = 0</text><text x="170" y="221">frees frame 0x1C4B7</text></g>
-<g text-anchor="middle" style="fill:var(--muted);font-size:10px"><text x="170" y="98">uses the page</text><text x="360" y="98">P = 1, frame 0x1C4B7, R/W</text><text x="560" y="98">R/W, filled by an earlier walk</text><text x="170" y="168">into the PTE's cache line</text><text x="360" y="168">P = 0, line updated</text><text x="560" y="168" style="fill:var(--accent-red)">unchanged, nothing snoops TLBs</text><text x="170" y="238">and gives it to process B</text><text x="360" y="238">now holds B's data</text><text x="360" y="308" style="fill:var(--accent-red)">B's data overwritten</text><text x="560" y="308" style="fill:var(--accent-red)">TLB hit: no walk, no fault</text></g>
-<g style="stroke:var(--muted);stroke-width:1.5;fill:none" marker-end="url(#arrReuse)"><path d="M260,155 H268"/><path d="M260,225 H268"/></g>
-<path d="M460,295 H452" style="stroke:var(--accent-red);stroke-width:1.5;fill:none" marker-end="url(#arrReuseRed)"/>
-<g style="fill:var(--muted);font-size:11px"><text x="20" y="348">The PTE has said not present since step 2, so T1's store should fault, but a TLB hit never reads the PTE.</text><text x="20" y="368">A shootdown between steps 2 and 3 removes core 1's entry, so step 4 walks, finds P = 0, and faults.</text></g>
-</svg></div>
-<p><strong>Address-space tags</strong> keep context switches from flushing anything. Each TLB and page-walk cache entry carries the tag of the address space that filled it: a 12-bit PCID in the low bits of CR3 on x86 (4,096 values), an 8- or 16-bit ASID on Arm, and up to 16 bits of ASID on RISC-V. A lookup matches only entries with the current tag, so other processes' translations can stay in the TLB unused. Linux on x86 recycles a handful of PCIDs per core (6) rather than giving every process its own. Leaf entries with the <strong>global</strong> bit (bit 8) set match under every PCID and survive CR3 writes, so the kernel marks its own mappings global when kernel page-table isolation is off. When the context switch writes CR3 is covered in <a href="#/demand-paging/root-table">Setting Up CR3 and the Root Table</a>.</p>
-<p><strong>Local invalidation.</strong> x86 gives the kernel these ways to drop entries from its own core's TLBs and page-walk caches:</p>
-<div class="tbl"><table>
-<tr><th>Operation</th><th>TLB entries removed</th><th>Page-walk cache entries removed</th></tr>
-<tr><td><code>INVLPG</code> address</td><td>That page's entries for the current PCID, global ones included</td><td>All entries for the current PCID</td></tr>
-<tr><td>CR3 write with bit 63 clear</td><td>Every non-global entry of the new PCID</td><td>All entries for that PCID</td></tr>
-<tr><td>CR3 write with bit 63 set</td><td>None</td><td>None</td></tr>
-<tr><td><code>INVPCID</code> single-context</td><td>Every non-global entry of a chosen PCID, without switching to it</td><td>All entries for that PCID</td></tr>
-<tr><td><code>INVPCID</code> all-context</td><td>Every entry, global ones included</td><td>All entries</td></tr>
-</table></div>
-<p>Flushing one page at a time is precise but costs a few hundred cycles per <code>INVLPG</code>. Flushing the whole PCID is a single operation but throws away every translation the process had, and later misses must walk again to get them back. Linux uses <code>INVLPG</code> for ranges of up to 33 pages (<code>tlb_single_page_flush_ceiling</code>) and flushes the whole PCID above that.</p>
-<p><strong>Shootdowns.</strong> None of these instructions reach another core's TLB. When a change can be cached on other cores, x86 Linux interrupts them:</p>
-<ol>
-<li><strong>Update the entries</strong> under the page-table lock.</li>
-<li><strong>Pick the targets:</strong> the cores in the process's CPU mask, which records every core that has run the process and may still hold its entries.</li>
-<li><strong>Invalidate locally</strong>, page by page or with a full PCID flush.</li>
-<li><strong>Send inter-processor interrupts and wait.</strong> Each target's interrupt handler performs the same invalidation and acknowledges. The initiating thread spins until every target has acknowledged, so it pays the slowest core's interrupt latency.</li>
-<li><strong>Reuse the memory</strong>, freeing the frames or page-table pages, only after every acknowledgment. A core that still held a stale entry could otherwise read or write a frame that now belongs to someone else.</li>
-</ol>
-<p>Arm needs no interrupts: an inner-shareable <code>TLBI</code> instruction broadcasts the invalidation over the interconnect to every core's TLB, and a following <code>DSB ISH</code> waits until all of them have completed it. AMD added a similar broadcast, <code>INVLPGB</code> with <code>TLBSYNC</code>, in Zen 3. Shootdowns are why changing mappings costs more in a threaded program than in a single-threaded one. Copy-on-write after <code>fork</code> (<a href="#/demand-paging/perf">Demand Paging and Copy-on-Write</a>), evicting a page (<a href="#/page-replacement/eviction">Evicting Pages</a>), and <code>munmap</code> (<a href="#/mmap/perf">Memory Mapping</a>) all pay for one.</p>
-<details class="ex"><summary>Worked example: what a shootdown costs a 32-thread server</summary>
-<p><strong>Question.</strong> A 32-thread server runs on 32 cores of a 3 GHz Sapphire Rapids socket, one thread pinned to each core, and every core has run the process. Its allocator returns memory to the kernel with <code>munmap</code> 20,000 times per second, 16 pages of 4 KB each time. Assume:</p>
-<ul>
-<li>Each <code>INVLPG</code> takes 200 cycles.</li>
-<li>The initiating core invalidates its own 16 pages first, then sends the interrupts and spins for 4 µs until the last acknowledgment arrives.</li>
-<li>Each of the 31 other cores spends 1 µs entering and leaving the interrupt handler, plus its own 16 <code>INVLPG</code>s, all inside the initiator's 4 µs wait.</li>
-<li>No core touches the unmapped pages again, so page-by-page invalidation causes no extra TLB misses.</li>
-<li>A full flush of the process's PCID costs 0.5 µs, after which the core takes 300 extra L2 TLB misses that would otherwise have hit, at 40 cycles per walk.</li>
-</ul>
-<p>Find:</p>
-<ol>
-<li>The time one <code>munmap</code>'s shootdown takes on the initiating core.</li>
-<li>The core time it takes across the machine, and the fraction of the 32 cores lost at 20,000 per second.</li>
-<li>For a 2 MB region (512 pages) instead, the per-core cost of page-by-page invalidation and of a full flush, and the range size at which the two cost the same.</li>
-</ol>
-<p><strong>Solution.</strong></p>
-<ol>
-<li><strong>Initiator.</strong> 16 &times; 200 = 3,200 cycles, which is 3,200 / 3 GHz &asymp; 1.07 µs, plus the 4 µs wait: about <strong>5.07 µs</strong>.</li>
-<li><strong>Whole machine.</strong> Each other core spends 1 + 1.07 = 2.07 µs, and the 31 of them spend 31 &times; 2.07 &asymp; 64.1 µs. With the initiator, one shootdown costs about 64.1 + 5.07 &asymp; <strong>69.2 µs</strong> of core time. At 20,000 per second that is 20,000 &times; 69.2 µs &asymp; 1.38 core-seconds per second, or 1.38 / 32 &asymp; <strong>4.3%</strong> of the machine, to free 64 KB at a time. Nearly all of the cost scales with the number of cores that ran the process, not with the amount of memory freed.</li>
-<li><strong>2 MB region.</strong> Page by page: 512 &times; 200 = 102,400 cycles &asymp; <strong>34.1 µs</strong> per core. Full flush: 300 &times; 40 = 12,000 cycles = 4 µs of extra walks, plus 0.5 µs, so <strong>4.5 µs</strong>. Break-even: 4.5 µs &times; 3 GHz = 13,500 cycles, and 13,500 / 200 = <strong>67.5 pages</strong>. Below about 67 pages, invalidating page by page is cheaper here, and above that a full flush wins. Linux's ceiling of 33 pages is more conservative, which fits a process with a larger TLB footprint that loses more than 300 useful translations to a full flush.</li>
-</ol>
-<p>The biggest saving is not making the call at all. An allocator that keeps freed memory mapped and reuses it causes no shootdowns, which is why jemalloc and tcmalloc return memory to the kernel lazily and in large batches.</p>
-</details>
 
 <h3 id="sec-power-performance-area">Power, Performance, Area</h3>
 <p>Each structure on this page buys back part of the translation cost at a price:</p>
@@ -333,7 +240,7 @@ section({
 <ul>
 <li><strong>TLB organization:</strong> model the real arrays per page size, with their own entry counts and associativity. One unified, fully associative TLB of the same total size overstates hit rates whenever the workload mixes page sizes (see <a href="#/tlb/huge-pages">Huge Pages</a>).</li>
 <li><strong>Page sizes:</strong> use the ones the real system would use. A simulator that hands out 4 KB pages for a workload that runs on 2 MB pages in production overstates TLB misses enormously, and the reverse understates them.</li>
-<li><strong>Invalidations:</strong> count TLB shootdowns and context switches if the workload has them, and flush the page-walk caches along with the TLBs when they happen (see <a href="#/tlb/coherence">Keeping TLBs Coherent</a>). Trace-driven models usually don't see them at all.</li>
+<li><strong>Invalidations:</strong> count TLB shootdowns and context switches if the workload has them, and flush the page-walk caches along with the TLBs when they happen (see <a href="#/tlb-shootdowns/inside">Keeping TLBs Coherent</a>). Trace-driven models usually don't see them at all.</li>
 </ul>
 <p class="refs">References: Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Appendix B and Chapter 2 (virtual memory and TLBs) · Seznec, "Concurrent Support of Multiple Page Sizes on a Skewed Associative TLB," IEEE Transactions on Computers, 2004 · Intel, <em>Intel 64 and IA-32 Architectures Software Developer's Manual</em>, Volume 3, Chapter 4 (paging) · AMD, <em>Software Optimization Guide for the AMD Zen 4 Microarchitecture</em> · Intel, <em>Intel 64 and IA-32 Architectures Optimization Reference Manual</em></p>`,
   practice: {
@@ -500,7 +407,7 @@ section({
 </svg></div>
 <p>A page-directory hit removes 3 of the 4 dependent reads. Upper-level lines are hot, so each skipped read would usually have hit in L1 (about 5 cycles on Golden Cove and Zen 4) or L2 (about 14&ndash;16 cycles). The hit therefore saves roughly 15&ndash;45 cycles per walk, and a few hundred when a large footprint has pushed the upper-level lines out to the LLC or DRAM. The skipped reads also leave L1 load ports and fill buffers to the program's own loads.</p>
 <p>AMD's original page walk cache took the other approach and tagged entries by the entry's <em>physical</em> address. It works as a private cache level for page-table entries: the walker still goes level by level, because it needs each entry to compute the next address, but the upper reads hit in a 1-cycle structure instead of the L1 data cache. Barr, Cox, and Rixner compared the two and found that VA-tagged caches, which skip levels instead of speeding them up, get more out of the same number of entries.</p>
-<p>The area cost is small. 32 page-directory entries of about 90 bits each (a 27-bit tag, a 12-bit PCID, a 40-bit frame number, and the permission and cache-control bits) come to under 3 Kbit, smaller than a 72-entry L1 DTLB. The energy is a few CAM searches per walk, and walks happen only on L2 TLB misses. The real cost is correctness: every invalidation the OS performs must clear PWC entries too, and an OS that frees a page-table page must flush them before it reuses the frame, or a stale entry would point the walker at a frame that now holds something else (see <a href="#/tlb/coherence">Keeping TLBs Coherent</a>). A PWC pays off when walks are frequent and their upper levels repeat:</p>
+<p>The area cost is small. 32 page-directory entries of about 90 bits each (a 27-bit tag, a 12-bit PCID, a 40-bit frame number, and the permission and cache-control bits) come to under 3 Kbit, smaller than a 72-entry L1 DTLB. The energy is a few CAM searches per walk, and walks happen only on L2 TLB misses. The real cost is correctness: every invalidation the OS performs must clear PWC entries too, and an OS that frees a page-table page must flush them before it reuses the frame, or a stale entry would point the walker at a frame that now holds something else (see <a href="#/tlb-shootdowns/inside">Keeping TLBs Coherent</a>). A PWC pays off when walks are frequent and their upper levels repeat:</p>
 <ul>
 <li><strong>Large, irregular footprints:</strong> graph analytics, databases, and key-value stores, which miss in the L2 TLB a few times per thousand instructions.</li>
 <li><strong>Virtualized guests:</strong> each guest upper-level hit also skips a whole host walk (see <a href="#/virtualization/nested-walks">Two-Dimensional Page Walks</a>).</li>
@@ -906,7 +813,7 @@ The speedup is 1.536 / 1.254 &asymp; <strong>1.22</strong>. Even with the PWC, w
 <p><strong>Nested paging</strong> (AMD NPT in 2007, Intel EPT in 2008) teaches the walker both tables. The guest owns its page tables and writes them freely, and the hypervisor owns a second table (the EPT) that maps gPA to hPA. The guest's page-table updates and CR3 writes no longer exit at all. The price is that every TLB miss walks both tables, which the next subsection counts.</p>
 <p>Two more pieces keep translation cheap across VM boundaries:</p>
 <ul>
-<li><strong>VPIDs</strong> (virtual processor IDs, 16 bits, Intel since 2008, ASIDs on AMD) tag TLB entries with the VM they belong to, like the PCIDs that tag them with a process (see <a href="#/tlb/coherence">Keeping TLBs Coherent</a>). Without them, every VM entry and exit flushes the TLB.</li>
+<li><strong>VPIDs</strong> (virtual processor IDs, 16 bits, Intel since 2008, ASIDs on AMD) tag TLB entries with the VM they belong to, like the PCIDs that tag them with a process (see <a href="#/tlb-shootdowns/inside">Keeping TLBs Coherent</a>). Without them, every VM entry and exit flushes the TLB.</li>
 <li><strong>EPT violations</strong> let the hypervisor do its own demand paging. It can leave guest-physical pages unbacked, overcommit memory, or write-protect pages to track which ones the guest dirties during live migration. Each of those is an exit when it fires (see the Guest page fault row in <a href="#/exceptions/common-events">Common Events</a>).</li>
 </ul>
 

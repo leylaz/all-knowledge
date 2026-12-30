@@ -48,6 +48,7 @@ const GLOSSARY = {
   "SIMD": { def: "Single instruction, multiple data: one instruction operates on a vector of elements (SSE, AVX, NEON, SVE).", page: "simd" },
   "SMT": { def: "Simultaneous multithreading: two or more hardware threads share one core's pipeline in the same cycles.", page: "smt" },
   "TLB": { def: "Translation lookaside buffer: a cache of virtual-to-physical page translations.", page: "tlb" },
+  "TLB shootdown": { def: "Interrupting other cores so that they drop a translation the OS has just changed, and waiting until all of them have.", page: "tlb-shootdowns" },
   "copy-on-write": { def: "Sharing a page read-only between processes and copying it only when one of them first writes to it, as after fork.", page: "demand-paging/cow" },
   "demand paging": { def: "Mapping pages as not present and loading each one only when its first access faults.", page: "demand-paging/backing" },
   "precise exception": { def: "An exception taken so that every older instruction has completed and neither the faulting instruction nor any younger one has changed architectural state, so the handler can restart from one PC.", page: "exceptions/out-order-core" },

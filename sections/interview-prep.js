@@ -4291,7 +4291,7 @@ M(`<p>A program keeps 10 million live 24-byte objects.</p>
   id: "intv-vm",
   title: "Virtual Memory and the OS Boundary",
   body: `
-<p>Background: <a href="#/virtual-memory">Virtual and Physical Memory</a>, <a href="#/tlb">Translation Lookaside Buffers</a>, <a href="#/page-walk">Page Walks</a>, <a href="#/exceptions">Faults, Traps, Interrupts, and System Calls</a>, <a href="#/demand-paging">Demand Paging and Copy-on-Write</a>, <a href="#/page-replacement">Page Replacement</a>, <a href="#/mmap">Memory Mapping</a>. Questions on modeling page walks and huge pages for data-heavy workloads are on <a href="#/intv-mem">Caches, TLBs and DRAM</a>. The main references are Hennessy &amp; Patterson (Appendices B and C), Bryant and O’Hallaron’s <em>Computer Systems: A Programmer’s Perspective</em> (chapters 8 and 9), the Intel SDM volume 3, and the RISC-V privileged specification.</p>
+<p>Background: <a href="#/virtual-memory">Virtual and Physical Memory</a>, <a href="#/tlb">Translation Lookaside Buffers</a>, <a href="#/tlb-shootdowns">TLB Shootdowns</a>, <a href="#/shootdown-triggers">What Triggers a Shootdown</a>, <a href="#/page-walk">Page Walks</a>, <a href="#/exceptions">Faults, Traps, Interrupts, and System Calls</a>, <a href="#/demand-paging">Demand Paging and Copy-on-Write</a>, <a href="#/page-replacement">Page Replacement</a>, <a href="#/mmap">Memory Mapping</a>. Questions on modeling page walks and huge pages for data-heavy workloads are on <a href="#/intv-mem">Caches, TLBs and DRAM</a>. The main references are Hennessy &amp; Patterson (Appendices B and C), Bryant and O’Hallaron’s <em>Computer Systems: A Programmer’s Perspective</em> (chapters 8 and 9), the Intel SDM volume 3, and the RISC-V privileged specification.</p>
 <h3 id="sec-xlate">Address Spaces and Translation</h3>` +
 Q(`<p>x86-64 uses 4 KB pages and 48-bit virtual addresses. Why is the page table a 4-level tree rather than one flat array indexed by virtual page number, and what does the tree cost?</p>`,
 `<p>A flat table needs one 8-byte entry for every virtual page, mapped or not: 2<sup>48</sup> B / 2<sup>12</sup> B = 2<sup>36</sup> entries, × 8 B = 512 GB per process. A real process uses a few regions (code, heap, libraries, stacks) scattered across that space, so almost all of the flat table would describe nothing.</p>
@@ -4474,6 +4474,71 @@ M(`<p>A VM’s analytics job reads 8-byte values at uniformly random positions i
 <li>With <em>Z</em> GiB of zram holding 3<em>Z</em> GiB of pages: (48 − <em>Z</em>) GiB + 3<em>Z</em> GiB ≥ 64 GiB, so <em>Z</em> = <strong>8 GiB</strong>. Then 40 GiB / 64 GiB = 62.5% of reads are resident and 37.5% fault to zram: 0.625 × 0.1 µs + 0.375 × 4 µs = 0.0625 µs + 1.5 µs = <strong>1.56 µs</strong>.</li>
 </ol>
 <p>zram is 12.8× better than NVMe swap here, but still 15.6× slower than having the memory, and it costs CPU time to compress. For a random-access working set, the real fix is to fit it in RAM.</p>`, "hard") +
+`<h3 id="sec-shootdowns">TLB Shootdowns</h3>` +
+Q(`<p>A shared-memory segment is mapped by two single-threaded processes, X on core 3 and Y on core 8. X calls <code>munmap</code> on it. Is core 8 interrupted? What if X and Y were two threads of one process instead? Assume an Intel server, that both are running in user mode, that the segment’s pages are present in both page tables, and in the first case that core 8 has never run X.</p>`,
+`<p><strong>Two processes: no.</strong> X and Y each have their own page table, with separate entries that happen to name the same frames. X’s <code>munmap</code> clears only X’s entries. Core 8 uses Y’s table, and its TLB entries are correct, because Y still maps the memory. The frames stay allocated for the same reason.</p>
+<p><strong>Two threads: yes.</strong> They share one page table, so core 8 may hold the very translation being removed. The kernel sends core 8 an interrupt and waits for its acknowledgment before it frees anything. It does so even if that thread never touched the memory, since it can’t see what a remote TLB holds.</p>
+<p>The rule is that targets follow the page table that changed. Sharing the memory isn’t enough.</p>`, "easy") +
+Q(`<p>A hot thread is alone on a core configured with <code>isolcpus</code> and <code>nohz_full</code>. It never makes a system call and its memory is locked with <code>mlockall</code>. Give three different ways in which it can still take a TLB shootdown, and say which of them would remain if it were the only thread in its process. Assume Linux on an Intel server.</p>`,
+`<p>None of the three settings is about shootdowns. <code>isolcpus</code> keeps other tasks off the core, <code>nohz_full</code> stops the timer tick, and <code>mlockall</code> prevents swapping. Three ways through:</p>
+<ul>
+<li><strong>Another thread of the process changes a mapping:</strong> <code>free</code> of a large block, <code>mprotect</code>, <code>fork</code>, or a thread exit. The hot core runs the same page table, so it is a target.</li>
+<li><strong>The kernel moves one of the process’s pages:</strong> compaction or huge page collapse. Locked pages may still change frames.</li>
+<li><strong>The kernel removes one of its own mappings:</strong> a <code>vmalloc</code> purge flushes every core.</li>
+</ul>
+<p><strong>With a single thread,</strong> the first disappears, since nobody else can change the process’s mappings with a call of their own. The other two remain, because kernel threads on other cores start them. NUMA balancing is a borderline case: a process’s own threads run its scan, so a lone thread flushes only its own core and takes page faults instead.</p>
+<p>That suggests the order of fixes. Move helper threads into other processes, turn off the page movers, then keep module loading and similar work out of trading hours.</p>`, "medium") +
+Q(`<p>A proposal makes shootdowns asynchronous: the initiating core queues the invalidation, returns from the system call at once, and each core flushes at its next timer tick. For which of <code>munmap</code>, <code>mprotect</code> that removes write permission, and a copy-on-write fault can this be made correct, and what must the kernel hold back? Assume that the process has threads running on several cores, that every core takes a tick at least once per millisecond, and that “correct” means a program without memory bugs can’t tell the difference.</p>`,
+`<p>The test is what a thread can do through its stale entry before it flushes, and whether anyone is entitled to rely on it not happening.</p>
+<p><strong><code>munmap</code>: yes, with conditions.</strong> A thread that touches the range after <code>munmap</code> returns has a bug anyway. It should get a fault, and with a stale entry it instead reads or writes the old frame for up to a millisecond. That is harmless only while the frame belongs to nobody else. So the kernel must hold back two things until every core has ticked:</p>
+<ul>
+<li><strong>The frames,</strong> and any freed page-table pages, which can’t be reused.</li>
+<li><strong>The virtual range,</strong> which a new <code>mmap</code> must not return. Otherwise a thread could use the new mapping’s address and reach the old frame.</li>
+</ul>
+<p>The price is memory that stays allocated longer, and programs that rely on an immediate fault lose it.</p>
+<p><strong><code>mprotect</code> that removes write permission: no.</strong> The caller may rely on the new permission as soon as the call returns. A garbage collector, for example, assumes that from then on every store to the page faults and gets recorded. A store through a stale entry would succeed silently. No memory can be held back to fix that, because the frame stays in use.</p>
+<p><strong>Copy-on-write: no.</strong> After the handler installs the new frame, the writer’s store goes there. Another thread of the process with a stale entry would keep reading the old frame, so two threads would see different contents at one address for up to a millisecond. That breaks coherence for correct programs, including any lock on that page.</p>
+<p>The dividing line is whether correct programs can still use the address afterward. If they can’t, delaying the reuse is enough. This is the approach of LATR (Kumar et al., ASPLOS 2018), which is limited to operations such as freeing memory and migration, where the kernel controls when the change takes effect.</p>`, "hard") +
+Q(`<p>A trading firm moves a 12-thread process from an Intel server to an AMD EPYC server with <code>INVLPGB</code>, running a Linux version that uses it. The <code>TLB</code> row of <code>/proc/interrupts</code> drops to nearly zero, but the hot thread’s p99.9 latency improves by only half as much as expected. Another thread still calls <code>munmap</code> on 1 MB of 4 KB pages 400 times per second. Explain what is left, how you would show it with counters, and what to change. Assume all 12 threads are running, each on its own core.</p>`,
+`<p><strong>What went away</strong> is the interrupt: the pipeline flush, kernel entry and exit, and the handler’s use of the caches. The process is active on more than 3 cores, so Linux gives it a global PCID and broadcasts its invalidations.</p>
+<p><strong>What is left</strong> is the invalidation. 1 MB is 256 pages, above Linux’s limit of 33 for page-by-page flushing, so the caller broadcasts a flush of the <em>whole</em> PCID. The hot core loses every translation it had for the process, 400 times per second, and then walks the page table again for each page it touches. The loss is also harder to see now. Before, a counter rose on the hot core. Now nothing executes there, and the thread is just slower for a while.</p>
+<p><strong>Showing it:</strong></p>
+<ul>
+<li>Count L2 DTLB misses and page walks on the hot core. They should rise together with the <code>munmap</code> rate, and drop when the calling thread is paused.</li>
+<li>Log per-message latency with timestamps and line it up with a trace of the <code>munmap</code> calls. Slow messages should follow the calls, without a gap in which the core did nothing, which is what an interrupt would leave.</li>
+<li>As an experiment, have the thread unmap 128 KB instead, which is 32 pages. That stays under the limit, so only those entries are lost, and the refill misses should nearly vanish.</li>
+</ul>
+<p><strong>What to change:</strong> stop unmapping. Reuse the buffer, or move that thread to another process. Backing the hot data with 2 MB pages also helps, because a full flush then costs a few misses instead of hundreds. The row in <code>/proc/interrupts</code> can no longer serve as the regression test, so watch the walk counters instead.</p>`, "hard") +
+Q(`<p>With automatic NUMA balancing on, a two-socket server shows a hot thread hit by interrupts and page faults, although its memory is already on the right node and nothing is ever migrated. Walk through what the kernel does to one of its pages, count the shootdowns and faults, and explain what changes if the page <em>is</em> remote. Assume 4 KB pages, an Intel machine, a page that only this process maps, and several running threads, another of which runs the scan.</p>`,
+`<p>NUMA balancing has to learn which node uses a page, and the hardware doesn’t report that. The accessed bit says only that someone used it. So the kernel provokes a fault and looks at who takes it.</p>
+<p><strong>The page is already local:</strong></p>
+<ol>
+<li>A periodic scan picks a range of the address space and makes its entries inaccessible.</li>
+<li>That takes away a permission, so the change needs a <strong>shootdown</strong> of the cores running the process. The scan covers many pages per flush, so the cost is spread over them.</li>
+<li>The next access to the page takes a <strong>page fault</strong>. The handler records the node of the faulting core, sees that the page is local, restores the entry, and returns. Restoring access needs no shootdown, because no TLB holds the inaccessible entry in a usable form.</li>
+</ol>
+<p>So the page costs a share of one shootdown and one fault per scan, and gains nothing. That is the whole overhead that this thread sees, repeated over all its memory.</p>
+<p><strong>The page is remote:</strong> the handler may decide to migrate it. It replaces the entry with a migration entry, copies 4 KB, and installs the new one. The faulting thread waits for all of it, and so does any other thread that touches the page meanwhile. It is tempting to count a second shootdown here, but this page normally needs none: its entry has been inaccessible since the scan’s flush, so no TLB can hold it. A page that another process also maps would need one, because that process’s entry is still usable. So the remote case costs one shared shootdown, at least one fault, and a longer stall, in exchange for local accesses later.</p>
+<p>A pinned thread with memory bound to its node can never earn that back, so low-latency systems set <code>kernel.numa_balancing=0</code>. Memory from the reserved huge page pool is skipped by the scan.</p>`, "hard") +
+M(`<p>A hot thread shares its process with a loader thread that must release a 64 MiB region while trading. Compare three ways by the total time they take from the hot thread and by its longest single stall. Assume:</p>
+<ul>
+<li>Both threads are pinned to their own 4.0 GHz cores of an Intel server. Shootdowns don’t overlap, and the hot thread never uses the region.</li>
+<li>Interrupt entry, handler overhead, and exit take 0.9 µs per shootdown, not counting invalidations.</li>
+<li>One <code>INVLPG</code> takes 220 cycles for either page size. A full flush takes 600 cycles, and afterward the hot thread takes 500 extra TLB misses that stall it for 36 cycles each.</li>
+<li>Linux invalidates page by page up to 33 entries and does a full flush above that. Ignore other effects of page-by-page invalidation on later misses.</li>
+<li>Each call causes exactly one shootdown. Count the extra misses that follow it as part of its stall.</li>
+</ul>
+<ol>
+<li>4 KiB pages, released with one <code>munmap</code> per 64 KiB.</li>
+<li>4 KiB pages, released with a single <code>munmap</code>.</li>
+<li>2 MiB pages, released with a single <code>munmap</code>.</li>
+</ol>`,
+`<ol>
+<li>Each call covers 64 KiB / 4 KiB = 16 pages, under the limit. Per shootdown: 0.9 µs + 16 pages × 220 cycles / 4.0 GHz = 0.9 µs + 0.88 µs = 1.78 µs. There are 64 MiB / 64 KiB = 1,024 calls, so the total is 1,024 × 1.78 µs ≈ <strong>1,823 µs</strong>, and the longest stall is <strong>1.78 µs</strong>.</li>
+<li>64 MiB / 4 KiB = 16,384 pages, so it is a full flush: 0.9 µs + 600 cycles / 4.0 GHz + 500 misses × 36 cycles / 4.0 GHz = 0.9 µs + 0.15 µs + 4.5 µs = <strong>5.55 µs</strong>, both in total and as the longest stall. The last 4.5 µs are spread over the misses, but they all fall right after the interrupt.</li>
+<li>64 MiB / 2 MiB = 32 entries, just under the limit: 0.9 µs + 32 pages × 220 cycles / 4.0 GHz = 0.9 µs + 1.76 µs = <strong>2.66 µs</strong>, both in total and as the longest stall. The hot thread keeps the rest of its TLB.</li>
+</ol>
+<p>The small calls have the shortest single stall and by far the largest total, about 330 times that of one call, and they give 1,024 messages a chance to be hit. Huge pages come close to the best on both counts. At 66 MiB they would still fit, with 33 entries. At 68 MiB they would need 34 and fall back to a full flush. The best answer remains not to release the region until trading ends.</p>`, "hard") +
 `<h3 id="sec-calls">Mappings and System Calls</h3>` +
 Q(`<p>A tool scans a 40 GB file once, sequentially, with 16 threads that each take a contiguous slice. The file is already in the page cache, which uses 4 KB pages. Version A maps the file with <code>mmap</code> and reads it in place. Version B uses <code>pread</code> into a 256 KB buffer per thread, small enough to stay in L2. Which is faster, and why? What would flip the answer?</p>`,
 `<p>B is usually at least as fast, although A avoids the copy.</p>
