@@ -541,5 +541,5 @@ function start() {
   });
   if (!looping) { looping = true; last = performance.now(); requestAnimationFrame(loop); }
 }
-return { LIST, start, top: tab => TOP[tab] ? html(TOP[tab], "win-top") : "", beside: region => BESIDE[region] ? html(BESIDE[region], "win-beside beside-" + region) : "", get run() { return run; } };
+return { LIST, start, top: tab => TOP[tab] && !quietLook() ? html(TOP[tab], "win-top") : "", beside: region => BESIDE[region] && !quietLook() ? html(BESIDE[region], "win-beside beside-" + region) : "", get run() { return run; } };
 })();

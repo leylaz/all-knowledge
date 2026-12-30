@@ -4,7 +4,9 @@
    Daytime switch picks between them. "start" is the one a theme opens in. A new
    world (js/worlds/) also has to be added to the first script in index.html. */
 
+const STUDY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.8v13.4C7 17.9 10 18.4 12 20c2-1.6 5-2.1 8.5-1.8V4.8C17 4.5 14 5 12 6.5zM12 6.5V20"/></svg>';
 const THEMES = [
+  { key: "study", name: "Study Mode", start: "day", icon: () => STUDY_ICON },
   { key: "defne", name: "Defne's Blueberry OS", start: "night", icon: () => friendSVG("blueberry") },
   ...Object.entries(WORLDS).map(([key, w]) => ({ key, name: w.name, start: w.start, world: true, icon: () => worldSVG(w.icon) }))
 ];
@@ -14,7 +16,7 @@ function initThemeToggle() {
   if (!btn || !menu) return;
   const root = document.documentElement;
   const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
-  const cur = () => THEMES.find(t => t.key === (root.getAttribute("data-world") || "defne"));
+  const cur = () => THEMES.find(t => t.key === root.getAttribute("data-theme").replace(/-(day|night)$/, ""));
   const isDay = () => root.getAttribute("data-theme").endsWith("-day");
   const ico = t => `<span class="theme-ico${t.world ? " theme-world" : ""}">${t.icon()}</span>`;
   let still = false;
@@ -48,7 +50,12 @@ function initThemeToggle() {
     if (yes) menu.querySelector('[aria-checked="true"]').focus();
   };
 
-  const pick = key => { applyTheme(key); save("theme", key); sync(); };
+  /* The home page is drawn differently in Study Mode, so going in or out of it draws the page again. */
+  const pick = key => {
+    const was = quietLook(), y = window.scrollY;
+    applyTheme(key); save("theme", key); sync();
+    if (was !== quietLook() && document.querySelector("#app .floor")) { route(); window.scrollTo(0, y); }
+  };
 
   btn.addEventListener("click", () => open(menu.hidden));
   btn.addEventListener("keydown", e => { if (e.key === "ArrowDown") { e.preventDefault(); open(true); } });

@@ -226,6 +226,7 @@ function castScroll() {
 function dressWorld() {
   document.querySelectorAll(".world-part").forEach(e => e.remove());
   document.querySelectorAll("[data-plain]").forEach(e => { e.innerHTML = e.dataset.plain; e.removeAttribute("data-plain"); });
+  if (quietLook()) return;
   const key = worldKey(), T = WORLDS[key];
   const cpu = document.querySelector('.floor[data-tab="cpu"]');
   if (cpu) cpu.parentElement.after(castScroll());

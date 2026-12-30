@@ -168,6 +168,39 @@ function coreDetail(ox, oy) {
     Z4_LAYOUT.map(([x, y, w, h, g, href, lines, tip, inf]) => dieBlock(ox + x, oy + y, w, h, g, href, lines, tip, inf)).join("");
 }
 
+/* Study Mode draws the die without the pixel touches: every core in full, small labels. */
+const quietLook = () => typeof document !== "undefined" && document.documentElement.getAttribute("data-look") === "quiet";
+
+/* Cores 1-7 there: the same layout, unlabeled, mirrored on the right so the L2s face the L3. */
+function coreGhost(n, ox, oy, flipX) {
+  const rects = Z4_LAYOUT.map(([x, y, w, h, g]) =>
+    `<rect class="g-${g}" x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${Z4_GROUPS[g].fill}" stroke="${Z4_GROUPS[g].stroke}" stroke-opacity=".5"/>`).join("");
+  return `<a href="#/r/core" class="dghost" aria-label="Core ${n}: same design as core 0"><title>Core ${n}: same design as core 0 (opens Out-of-order core)</title>
+    <rect class="core-edge" x="${ox}" y="${oy}" width="${Z4_W}" height="${Z4_H}" rx="3"/>
+    <g class="gl" transform="translate(${ox + (flipX ? Z4_W : 0)},${oy}) scale(${flipX ? -1 : 1},1)">${rects}</g>
+    <text class="gname" x="${ox + (flipX ? Z4_W - 10 : 10)}" y="${oy + Z4_H - 8}" text-anchor="${flipX ? "end" : "start"}">Core ${n}</text></a>`;
+}
+function quietDie() {
+  const D = dieBlock;
+  let cores = coreDetail(DIE_L, ROW0), l3 = "";
+  for (let n = 0; n < 8; n++) {
+    const right = n >= 4, y = ROW0 + n % 4 * ROW_DY, [href, tip] = L3_TOPICS[n];
+    if (n) cores += coreGhost(n, right ? DIE_R : DIE_L, y, right);
+    l3 += D(right ? 858 : 482, y, 300, 200, "sram", href, [`L3 slice ${n}`, "4 MB"], tip);
+  }
+  return `<text class="ext-t sm" x="820" y="26">Zen 4 CCD · 8 cores · 32 MB shared L3</text>
+    <rect class="die-bg" x="40" y="40" width="1560" height="1000" rx="3" fill="#04141A" stroke="#2A5A66"/>
+    <text class="gname" x="${DIE_L + 2}" y="60" text-anchor="start">Core 0</text>
+    ${cores}${l3}
+    ${D(788, ROW0, 64, 818, "coh", "icx-coherent", ["Ring", "TSVs"], "Ring bus between the L3 slices, and TSVs for stacked 3D V-Cache")}
+    ${D(DIE_L, 894, 510, 136, "io", "icx-chiplets", ["IFoP PHYs", "2 × GMI3 links to the I/O die"], "Infinity Fabric on Package: links to the I/O die (placement inferred)", true)}
+    ${D(566, 894, 334, 136, "misc", "gates-clocking", ["SMU", "power and clock management"], "System Management Unit (placement inferred)", true)}
+    ${D(906, 894, 684, 136, "misc", "perf-stats", ["Test, debug, PMU"], "Test, debug and performance monitoring (placement inferred)", true)}
+    <a href="#/icx-chiplets" class="ext" aria-label="I/O die"><title>The I/O die (DDR5, PCIe 5) is a separate chiplet: Chiplets and UCIe</title>
+      <path class="ext-ln" d="M305,1040 L305,1060" marker-end="url(#ah-chip)"/>
+      <text class="ext-t" x="305" y="1080">To the I/O die: DDR5, PCIe 5</text></a>`;
+}
+
 /* ---------- The zoomed-out die ----------
    A few big words instead of the block labels, which would be unreadable at
    this size. Core 0 zooms in when clicked; the other tiles are links. */
@@ -238,6 +271,7 @@ const L3_TOPICS = [
 const CHIP_MSG = ["8 cores online! Click Core 0 to zoom in", "Core 0 loaded! Click a block to open its notes"];
 
 function floorplanSVG() {
+  const quiet = quietLook();
   let cores = "", l3 = "";
   for (let n = 0; n < 8; n++) {
     const right = n >= 4, y = ROW0 + n % 4 * ROW_DY, [href, tip] = L3_TOPICS[n], lx = right ? 858 : 482;
@@ -255,7 +289,7 @@ function floorplanSVG() {
       <marker id="ah-chip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah-chip-p" d="M0,0 L10,5 L0,10 z" fill="#E3699A"/></marker>
     </defs>
 
-    <text class="fw far-t" x="820" y="29" style="--fs:34px">Zen 4 · 8 cores · 32 MB of L3</text>
+    ${quiet ? quietDie() : `<text class="fw far-t" x="820" y="29" style="--fs:34px">Zen 4 · 8 cores · 32 MB of L3</text>
     <rect class="die-bg" x="40" y="40" width="1560" height="1000" rx="3" fill="#04141A" stroke="#2A5A66"/>
     ${cores}
     ${l3}
@@ -272,7 +306,7 @@ function floorplanSVG() {
       <rect class="near-bg" x="41.5" y="41.5" width="440" height="28" fill="#04141A"/>
       <text class="gname" x="${DIE_L + 2}" y="60" text-anchor="start">Core 0</text>
       ${coreDetail(DIE_L, ROW0)}
-    </g>
+    </g>`}
   </svg></div>
   <div class="win-status" aria-hidden="true"><span id="chipMsg">${CHIP_MSG[1]}</span></div>
   <figcaption class="fp-legend chip-legend">
@@ -314,8 +348,8 @@ function initChipZoom() {
   }
   btn.addEventListener("click", () => go(!zoomed));
   const core0 = svg.querySelector(".far-zoom");
-  core0.addEventListener("click", () => go(true));
-  core0.addEventListener("keydown", e => {
+  if (core0) core0.addEventListener("click", () => go(true));
+  if (core0) core0.addEventListener("keydown", e => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault(); go(true); btn.focus();
   });

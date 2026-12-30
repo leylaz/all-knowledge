@@ -21,6 +21,16 @@ function focusPhase(s, now) {
   if (now < s.ends + s.brk) return ["break", s.ends + s.brk - now];
   return ["over", 0];
 }
+/* Study Mode's picture: --sunk goes from 0 to 1 over the focus time. */
+const FOCUS_SKY = `<svg class="focus-sky" viewBox="0 0 232 112" preserveAspectRatio="xMidYMax slice">
+  <defs><linearGradient id="fsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sky-a)"/><stop offset="1" style="stop-color:var(--sky-b)"/></linearGradient>
+    <linearGradient id="fdusk" x1="0" y1="0" x2="0" y2="1"><stop offset=".1" style="stop-color:var(--glow);stop-opacity:0"/><stop offset=".8" style="stop-color:var(--glow)"/></linearGradient></defs>
+  <rect width="232" height="112" fill="url(#fsky)"/><rect class="dusk" width="232" height="112" fill="url(#fdusk)"/>
+  <g class="stars"><circle cx="34" cy="22" r="1"/><circle cx="66" cy="42" r=".8"/><circle cx="92" cy="16" r=".9"/><circle cx="188" cy="20" r="1"/><circle cx="210" cy="46" r=".8"/></g>
+  <g class="orb"><circle class="day" cx="140" cy="28" r="13"/><path class="night" d="M145 15.5A13 13 0 1 0 152.500 32.500 11 11 0 0 1 145 15.500z"/></g>
+  <path d="M0 78C30 66 58 64 92 74s70 6 140-8v46H0z" style="fill:var(--hill-a)"/>
+  <path d="M0 92c40-14 78-12 112-3s74 6 120-7v30H0z" style="fill:var(--hill-b)"/>
+  <path d="M0 101c52-7 96 6 140 2s64-9 92-8v17H0z" style="fill:var(--hill-c)"/></svg>`;
 const focusClock = ms => { const t = Math.ceil(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 
 function initFocus() {
@@ -40,7 +50,7 @@ function initFocus() {
   box.className = "focus-win";
   box.setAttribute("aria-label", "Focus timer");
   box.innerHTML = `<div class="focus-bar"><span aria-hidden="true">♥ focus.exe</span><button type="button" class="focus-hide" aria-label="Hide the focus timer">_</button></div>
-    <div class="focus-room" aria-hidden="true"><div class="focus-cat"></div></div>
+    <div class="focus-room" aria-hidden="true"><div class="focus-cat"></div>${FOCUS_SKY}</div>
     <div class="focus-time"><button type="button" data-do="less" aria-label="${FOCUS_STEP} minutes less">−</button><span role="timer"></span><button type="button" data-do="more" aria-label="${FOCUS_STEP} minutes more">+</button></div>
     <p class="focus-say" aria-live="polite"></p>
     <div class="focus-btns"><button type="button" data-do="main"></button><button type="button" data-do="stop">End</button></div>`;
@@ -53,6 +63,13 @@ function initFocus() {
     pause: () => "Paused",
     break: () => "Break time! Go stretch too",
     over: () => "Ready for another one?"
+  };
+  const QUIET = {
+    idle: LINE.idle,
+    focus: () => `Break in ${Math.ceil(focusPhase(s, Date.now())[1] / 60000)} min`,
+    pause: () => "Paused",
+    break: () => "Break time",
+    over: () => "Break is over"
   };
   const MAIN = { idle: "Start", focus: "Pause", pause: "Resume", break: "Skip break", over: "Start again" };
   const sitting = () => friendSVG("cat"), asleep = () => friendSVG("catNap") + NAP_ZZZ;
@@ -68,7 +85,7 @@ function initFocus() {
       timer = setTimeout(() => {
         cat.classList.remove("stretch");
         cat.innerHTML = sitting();
-        friendSays(cat, "Meow!", 4000);
+        if (!quietLook()) friendSays(cat, "Meow!", 4000);
       }, maviMoves() ? 2400 : 0);
     } else cat.innerHTML = phase === "focus" || phase === "pause" ? asleep() : sitting();
   };
@@ -85,7 +102,10 @@ function initFocus() {
       pose(phase, was);
     }
     box.hidden = !s.open;
-    say.textContent !== LINE[phase]() && (say.textContent = LINE[phase]());
+    const line = (quietLook() ? QUIET : LINE)[phase]();
+    if (say.textContent !== line) say.textContent = line;
+    const sunk = phase === "focus" || phase === "pause" ? 1 - ms / (s.len * 60000) : phase === "break" ? 1 : 0;
+    box.style.setProperty("--sunk", Math.min(1, Math.max(0, sunk)).toFixed(4));
     time.textContent = clock;
     $('[data-do="less"]').disabled = s.len <= FOCUS_MIN;
     $('[data-do="more"]').disabled = s.len >= FOCUS_MAX;
@@ -93,7 +113,7 @@ function initFocus() {
     btn.textContent = on ? clock : "Focus";
     btn.setAttribute("aria-label", on ? `Focus timer, ${phase}, ${clock} left` : "Focus timer");
     btn.setAttribute("aria-expanded", String(s.open));
-    document.title = phase === "focus" ? `${clock} · ${title}` : phase === "break" ? `Meow! Break time ${clock}` : title;
+    document.title = phase === "focus" ? `${clock} · ${title}` : phase === "break" ? `${quietLook() ? "" : "Meow! "}Break time ${clock}` : title;
   };
   const go = change => { load(); Object.assign(s, change(s, focusPhase(s, Date.now()))); save(); tick(); };
   const start = () => ({ ends: Date.now() + s.len * 60000, left: 0, brk: focusBreak(s.len) * 60000 });

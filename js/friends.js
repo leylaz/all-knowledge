@@ -412,6 +412,7 @@ const DEFNE_CAST = {
 /* Builds the friends of the Defne theme, or of the world that is on. CSS
    hides the ones in the margins on a narrow window. */
 function buildFriends() {
+  if (quietLook()) { document.querySelectorAll("#friends, .friend-row").forEach(e => e.remove()); return; }
   const world = document.documentElement.getAttribute("data-world"), of = world || "defne", old = document.getElementById("friends");
   if (old && old.dataset.of === of) return;
   document.querySelectorAll("#friends, .friend-row").forEach(e => e.remove());

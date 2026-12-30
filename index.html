@@ -9,15 +9,16 @@
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Jersey+10&family=Jersey+25&family=Literata:opsz,wght@7..72,400;7..72,600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script>
   /* Sets the theme (js/theme.js uses it too): "<name>-day" or "<name>-night".
-     data-world names the world (js/worlds/), and Defne has none. Themes that
+     data-world names the world (js/worlds/), and Defne has none. Study Mode has none either, and its data-look is "quiet". Themes that
      are gone map to what their readers have seen since. A first visit, or anything
      unknown, is Cloud Nine Post by day. */
   function applyTheme(t) {
     var d = document.documentElement, old = { "defne-light": "defne-day", pink: "sky-day", "garden-day": "defne-day", "bakery-day": "defne-day",
       "defne-dark": "defne-night", night: "defne-night", dark: "defne-night", light: "defne-night", "garden-night": "defne-night", "bakery-night": "defne-night" };
-    var m = /^(defne|sea|sky|dungeon|aegean|cabana|cyberpunk)-(day|night)$/.exec(old[t] || t) || ["sky-day", "sky"];
+    var m = /^(study|defne|sea|sky|dungeon|aegean|cabana|cyberpunk)-(day|night)$/.exec(old[t] || t) || ["sky-day", "sky"];
     d.setAttribute("data-theme", m[0]);
-    if (m[1] === "defne") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
+    d.setAttribute("data-look", m[1] === "study" ? "quiet" : "pixel");
+    if (m[1] === "defne" || m[1] === "study") d.removeAttribute("data-world"); else d.setAttribute("data-world", m[1]);
   }
   /* The saved choice from the header menu. */
   (function () { var t; try { t = localStorage.getItem("theme"); } catch (e) {} applyTheme(t); })();
@@ -72,6 +73,48 @@
   --c-fe: #D6EBFF; --c-fe-l: #6FA8E8; --c-ooo: #DFE3FF; --c-ooo-l: #8494EE; --c-fp: #FFDCEE; --c-fp-l: #EE86BC;
   --c-lsu: #D8F3F3; --c-lsu-l: #6FBFC6; --c-sram: #E6EEFF; --c-sram-l: #8FACEB; --c-coh: #ECE2FF; --c-coh-l: #AF93E0;
   --c-io: #D3F0FA; --c-io-l: #6DB8D6; --c-misc: #EBEFF7; --c-misc-l: #A3B0CC;
+}
+/* Study Mode: the quiet theme. No friends, scenery, windows or pixel font. The day
+   is the old Mili pastels at 90% of their saturation, and the night is charcoal plum. */
+:root[data-theme="study-day"] {
+  --paper: #FFFAFB; --surface: #FFFFFF; --ink: #37352F; --muted: #625F58;
+  --rule: #EEE4E8; --trace: #A43B73; --trace-soft: #FDE1E4; --pad: #7E599C;
+  --pad-soft: #F6F3F8; --code-bg: #F6F4E7; --code-comment: #3B7556; --redirect: #BB4159;
+  --accent-red: #BB4159; --accent-green: #3B7556; color-scheme: light;
+  --ex-bg: #FEF2F4; --ex-rule: #F4CDD7;
+  --grid-a: #FDE1E4; --grid-a-line: #A43B73; --grid-b: #E5E2F6; --grid-b-line: #7E599C;
+  --stk-ret: #FDE1E4; --stk-ret-line: #A43B73; --stk-rbp: #D4E9F7; --stk-rbp-line: #2F6FA3;
+  --stk-callee: #E0DEFA; --stk-callee-line: #6A4FB0; --stk-canary: #F3F1E0; --stk-canary-line: #806510;
+  --stk-local: #F6F3F8; --stk-local-line: #625F58; --stk-spill: #EDF3EC; --stk-spill-line: #3B7556;
+  --stk-arg: #FAE9E4; --stk-arg-line: #AA5A40;
+  --q1: #F3F1E0; --q2: #E0DEFA; --q3: #D4E9F7; --q4: #E7F5FE; --q5: #E0F7F9; --q6: #FAE9E4; --q7: #E8E8F6;
+  --q-die: #FDE1E4; --q-chip: rgba(255, 255, 255, .8); --q-mfg: #A7D4A9; --q-sys: #F87183; --q-design: #AB9EDD;
+  --c-die: #FFFFFF; --c-core: #FFFAFB;
+  --c-fe: #D4E9F7; --c-fe-l: #84B3D9; --c-ooo: #E4F1E4; --c-ooo-l: #8FC393; --c-fp: #FDE1E4; --c-fp-l: #ED8F9E;
+  --c-lsu: #E0F7F9; --c-lsu-l: #7EC6CE; --c-sram: #E0DEFA; --c-sram-l: #AB9EDD; --c-coh: #EBDEF4; --c-coh-l: #B58FD2;
+  --c-io: #FAE9E4; --c-io-l: #E4A694; --c-misc: #F3F1E0; --c-misc-l: #C8C091;
+  --sky-a: #EAF3F9; --sky-b: #FDF3EC; --glow: #F6CDB8; --orb: #F0B48C; --hill-a: #E3DDEC; --hill-b: #D3CADF; --hill-c: #BFB3CF;
+  --edge-line: var(--rule); --bar: var(--surface); --bar-ink: var(--ink); --pixel: var(--sans);
+}
+:root[data-theme="study-night"] {
+  --paper: #1B191E; --surface: #232026; --ink: #E9E4E8; --muted: #ABA3AC;
+  --rule: #3A353E; --trace: #E99DBB; --trace-soft: #3B2B37; --pad: #BB9EDB;
+  --pad-soft: #29252F; --code-bg: #201D23; --code-comment: #94BFA3; --redirect: #EC96A4;
+  --accent-red: #EC96A4; --accent-green: #94C3A3; color-scheme: dark;
+  --ex-bg: #2A2329; --ex-rule: #4F3B47;
+  --grid-a: #46303B; --grid-a-line: #E3A3BC; --grid-b: #352F47; --grid-b-line: #BBA3D6;
+  --stk-ret: #46303B; --stk-ret-line: #E3A3BC; --stk-rbp: #283848; --stk-rbp-line: #94BEDF;
+  --stk-callee: #352F47; --stk-callee-line: #BBA3D6; --stk-canary: #3D3828; --stk-canary-line: #D9CB94;
+  --stk-local: #2C2830; --stk-local-line: #ABA3AC; --stk-spill: #283A30; --stk-spill-line: #94C3A3;
+  --stk-arg: #452F29; --stk-arg-line: #E5AB97;
+  --q1: #2C2922; --q2: #282531; --q3: #1F2A34; --q4: #212930; --q5: #202D2F; --q6: #2F2623; --q7: #2A2332;
+  --q-die: #211E24; --q-chip: rgba(255, 255, 255, .065); --q-mfg: #6BA07A; --q-sys: #C36C7F; --q-design: #8D7AB5;
+  --c-die: #1D1B20; --c-core: #232026;
+  --c-fe: #25384B; --c-fe-l: #6595BB; --c-ooo: #263C30; --c-ooo-l: #6BA07A; --c-fp: #482E3B; --c-fp-l: #BF738D;
+  --c-lsu: #233B3E; --c-lsu-l: #619EA7; --c-sram: #302B44; --c-sram-l: #8574B0; --c-coh: #3C2C45; --c-coh-l: #9876AF;
+  --c-io: #432E28; --c-io-l: #B68270; --c-misc: #363329; --c-misc-l: #938B62;
+  --sky-a: #232230; --sky-b: #2E2A39; --glow: #6B4A5C; --orb: #E2DAE6; --hill-a: #37323F; --hill-b: #2F2A36; --hill-c: #26222C;
+  --edge-line: var(--rule); --bar: var(--surface); --bar-ink: var(--ink); --pixel: var(--sans);
 }
 /* The worlds, a night and a day each. --paper fades to --paper2 down the scene. */
 :root[data-theme="sea-night"] {
@@ -1326,30 +1369,30 @@ header.top { position: relative; z-index: 30; }
 @media print { .perch, [data-world="cabana"] header.top::after { display: none; } [data-world="cabana"] article.note { margin-top: 0; } }
 @media print { #worldScene, .world-fx, .world-track, .world-cast { display: none !important; } [data-world] .note { border: 0; box-shadow: none; padding: 0; } }
 /* Defne theme and worlds: the chip */
-[data-look="pixel"] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
-[data-look="pixel"] .chip .core-edge { fill: var(--c-core); stroke: var(--rule); }
-[data-look="pixel"] .chip .g-fe { fill: var(--c-fe); stroke: var(--c-fe-l); }
-[data-look="pixel"] .chip-legend .sw.g-fe { background: var(--c-fe) !important; border-color: var(--c-fe-l) !important; }
-[data-look="pixel"] .chip .g-ooo { fill: var(--c-ooo); stroke: var(--c-ooo-l); }
-[data-look="pixel"] .chip-legend .sw.g-ooo { background: var(--c-ooo) !important; border-color: var(--c-ooo-l) !important; }
-[data-look="pixel"] .chip .g-fp { fill: var(--c-fp); stroke: var(--c-fp-l); }
-[data-look="pixel"] .chip-legend .sw.g-fp { background: var(--c-fp) !important; border-color: var(--c-fp-l) !important; }
-[data-look="pixel"] .chip .g-lsu { fill: var(--c-lsu); stroke: var(--c-lsu-l); }
-[data-look="pixel"] .chip-legend .sw.g-lsu { background: var(--c-lsu) !important; border-color: var(--c-lsu-l) !important; }
-[data-look="pixel"] .chip .g-sram { fill: var(--c-sram); stroke: var(--c-sram-l); }
-[data-look="pixel"] .chip-legend .sw.g-sram { background: var(--c-sram) !important; border-color: var(--c-sram-l) !important; }
-[data-look="pixel"] .chip .g-coh { fill: var(--c-coh); stroke: var(--c-coh-l); }
-[data-look="pixel"] .chip-legend .sw.g-coh { background: var(--c-coh) !important; border-color: var(--c-coh-l) !important; }
-[data-look="pixel"] .chip .g-io { fill: var(--c-io); stroke: var(--c-io-l); }
-[data-look="pixel"] .chip-legend .sw.g-io { background: var(--c-io) !important; border-color: var(--c-io-l) !important; }
-[data-look="pixel"] .chip .g-misc { fill: var(--c-misc); stroke: var(--c-misc-l); }
-[data-look="pixel"] .chip-legend .sw.g-misc { background: var(--c-misc) !important; border-color: var(--c-misc-l) !important; }
+[data-look] .chip .die-bg { fill: var(--c-die); stroke: var(--edge-line); }
+[data-look] .chip .core-edge { fill: var(--c-core); stroke: var(--rule); }
+[data-look] .chip .g-fe { fill: var(--c-fe); stroke: var(--c-fe-l); }
+[data-look] .chip-legend .sw.g-fe { background: var(--c-fe) !important; border-color: var(--c-fe-l) !important; }
+[data-look] .chip .g-ooo { fill: var(--c-ooo); stroke: var(--c-ooo-l); }
+[data-look] .chip-legend .sw.g-ooo { background: var(--c-ooo) !important; border-color: var(--c-ooo-l) !important; }
+[data-look] .chip .g-fp { fill: var(--c-fp); stroke: var(--c-fp-l); }
+[data-look] .chip-legend .sw.g-fp { background: var(--c-fp) !important; border-color: var(--c-fp-l) !important; }
+[data-look] .chip .g-lsu { fill: var(--c-lsu); stroke: var(--c-lsu-l); }
+[data-look] .chip-legend .sw.g-lsu { background: var(--c-lsu) !important; border-color: var(--c-lsu-l) !important; }
+[data-look] .chip .g-sram { fill: var(--c-sram); stroke: var(--c-sram-l); }
+[data-look] .chip-legend .sw.g-sram { background: var(--c-sram) !important; border-color: var(--c-sram-l) !important; }
+[data-look] .chip .g-coh { fill: var(--c-coh); stroke: var(--c-coh-l); }
+[data-look] .chip-legend .sw.g-coh { background: var(--c-coh) !important; border-color: var(--c-coh-l) !important; }
+[data-look] .chip .g-io { fill: var(--c-io); stroke: var(--c-io-l); }
+[data-look] .chip-legend .sw.g-io { background: var(--c-io) !important; border-color: var(--c-io-l) !important; }
+[data-look] .chip .g-misc { fill: var(--c-misc); stroke: var(--c-misc-l); }
+[data-look] .chip-legend .sw.g-misc { background: var(--c-misc) !important; border-color: var(--c-misc-l) !important; }
 [data-look="pixel"] .chip .dl, [data-look="pixel"] .chip .gname { fill: var(--ink); }
 [data-look="pixel"] .chip .ds { font-family: var(--pixel); font-size: 13.5px; fill: var(--muted); }
 [data-look="pixel"] .chip :is(.cname, .fw) { font-family: var(--pixel); font-weight: 400; fill: var(--ink); }
 [data-look="pixel"] .chip .fw { font-size: calc(var(--fs) * 1.2); }
 [data-look="pixel"] .chip .cname { font-size: 76px; transform: translateX(56px); }
-[data-look="pixel"] .chip .near-bg { fill: var(--c-die); }
+[data-look] .chip .near-bg { fill: var(--c-die); }
 [data-look="pixel"] .chip .plate { fill: var(--surface); stroke: var(--edge-line); stroke-width: 5; }
 [data-look="pixel"] .chip .far-zoom .plate { fill: var(--pad-soft); stroke: var(--pad); }
 [data-look="pixel"] .chip :is(.dghost:hover, .dghost:focus-visible) .plate { fill: var(--trace-soft); }
@@ -1366,8 +1409,8 @@ header.top { position: relative; z-index: 30; }
    Cyberpunk's day is an evening with dark colors, so it doesn't. */
 :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dghost .gl { opacity: .9; }
 :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .scan-ln { fill: var(--trace); fill-opacity: .05; }
-[data-look="pixel"] .chip .ext-ln { stroke: var(--pad); }
-[data-look="pixel"] .chip .ah-chip-p, [data-look="pixel"] .chip .core-tag text, [data-look="pixel"] .chip .ext:hover .ext-t { fill: var(--pad); }
+[data-look] .chip .ext-ln { stroke: var(--pad); }
+[data-look] .chip .ah-chip-p, [data-look="pixel"] .chip .core-tag text, [data-look="pixel"] .chip .ext:hover .ext-t { fill: var(--pad); }
 [data-look="pixel"] .chip .core-tag:hover text { fill: var(--ink); }
 :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .sram-ln { stroke: var(--trace); stroke-opacity: .1; }
 :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dblk:hover .b, :is([data-theme$="-day"]:not([data-theme="cyberpunk-day"]), [data-theme="cabana-night"]) .chip .dblk:focus-visible .b { filter: saturate(1.6) brightness(.96); }
@@ -1458,6 +1501,53 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
 [data-world="cyberpunk"] .home-tab:not([aria-current="page"], :hover) { color: var(--ink); }
 [data-world="cyberpunk"] .world-track { --z: 3; }
 @media (min-width: 1330px) { [data-world="cyberpunk"] #friends { --z: 5; } }
+
+/* ---------- Study Mode (data-look="quiet") ---------- */
+[data-look="quiet"] :is(.intro h1, .note h1, .block h2, .stack-fig h2, .practice > h2) { font-family: var(--mono); font-weight: 500; letter-spacing: -0.02em; }
+[data-look="quiet"] .die { border: 0; background: var(--q-die); border-radius: 14px; }
+[data-look="quiet"] .floor .block:nth-child(n) { border: 1px solid var(--rule); border-radius: 10px; }
+[data-look="quiet"] .floor .block:nth-child(7n+1) { background: var(--q1); } [data-look="quiet"] .floor .block:nth-child(7n+2) { background: var(--q2); }
+[data-look="quiet"] .floor .block:nth-child(7n+3) { background: var(--q3); } [data-look="quiet"] .floor .block:nth-child(7n+4) { background: var(--q4); }
+[data-look="quiet"] .floor .block:nth-child(7n+5) { background: var(--q5); } [data-look="quiet"] .floor .block:nth-child(7n+6) { background: var(--q6); }
+[data-look="quiet"] .floor .block:nth-child(7n+7) { background: var(--q7); }
+[data-look="quiet"] .block li a { background: var(--q-chip); border-radius: 6px; }
+[data-look="quiet"] .block li a:hover { background: var(--trace); color: var(--surface); }
+[data-look="quiet"] .practice { border: 0; background: var(--pad-soft); border-radius: 10px; }
+[data-look="quiet"] :is(.prob, .layer, .ex, .deep) { border-radius: 8px; }
+[data-look="quiet"] .deep { --deep-accent: var(--pad); background: var(--pad-soft); }
+[data-look="quiet"] .layer { --edge: var(--q-mfg); } [data-look="quiet"] .layer.sys { --edge: var(--q-sys); } [data-look="quiet"] .layer.design { --edge: var(--q-design); }
+[data-look="quiet"] .lyr-size { color: var(--ink); }
+[data-look="quiet"] .stack-key i { background: var(--q-mfg); } [data-look="quiet"] .stack-key i.sys { background: var(--q-sys); } [data-look="quiet"] .stack-key i.design { background: var(--q-design); }
+[data-look="quiet"] .chip :is(.dl, .gname) { fill: var(--ink); } [data-look="quiet"] .chip .ds { fill: var(--ink); fill-opacity: .8; }
+[data-look="quiet"] .theme-move { display: none; }
+/* The menu lists the pixel themes by name only, and its check marks line up on the right. */
+[data-look="quiet"] .theme-menu [data-key] .theme-ico { display: none; }
+[data-look="quiet"] .theme-menu .theme-day .theme-ico { order: 1; width: auto; margin-left: auto; color: var(--trace); }
+/* Without the animated windows, the AI tab's blocks fill their rows */
+@media (min-width: 861px) { [data-look="quiet"] .floor[data-tab="ai"] { grid-template-areas:
+    "gen gen gen llm llm llm"
+    "accel accel accel accel accel accel"
+    "aisys aisys aisys aisys aisys aisys"; } }
+/* The focus timer: the sun (the moon at night) sinks behind the hills as the time runs out */
+.focus-sky, [data-look="quiet"] .focus-cat { display: none; }
+[data-look="quiet"] .focus-sky { display: block; width: 100%; height: 100%; }
+[data-look="quiet"] .focus-win { width: 232px; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; box-shadow: 0 6px 20px rgba(30, 20, 30, .12); }
+[data-look="quiet"] .focus-bar { padding: 7px 8px 7px 14px; font-size: .86rem; font-weight: 600; color: var(--muted); border-bottom: 0; }
+[data-look="quiet"] .focus-bar > span { font-size: 0; } [data-look="quiet"] .focus-bar > span::after { content: "Focus"; font-size: .86rem; }
+[data-look="quiet"] .focus-room { height: 112px; margin: 0; border: 0; }
+[data-look="quiet"] .focus-win button { font: 600 .86rem/1.1 var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 7px; box-shadow: none; }
+[data-look="quiet"] .focus-win button:hover:not(:disabled) { border-color: var(--trace); color: var(--trace); }
+[data-look="quiet"] .focus-win button:active { transform: none; }
+[data-look="quiet"] .focus-win .focus-hide { border-color: transparent; }
+[data-look="quiet"] .focus-win [data-do="main"] { background: var(--trace-soft); border-color: transparent; }
+[data-look="quiet"] .focus-time { margin-top: 12px; font-size: 1.9rem; font-weight: 500; letter-spacing: -.02em; }
+[data-look="quiet"] .focus-time button { font-size: 1.05rem; }
+[data-look="quiet"] .focus-say { margin-top: 5px; font-size: .84rem; }
+[data-look="quiet"] .focus-btns { padding: 11px 14px 14px; }
+.focus-sky .orb { fill: var(--orb); transform: translateY(calc(var(--sunk, 0) * 68px)); transition: transform 1.2s ease; }
+.focus-sky .dusk { opacity: calc(var(--sunk, 0) * .9); transition: opacity 1.2s ease; }
+.focus-sky .stars { fill: var(--ink); opacity: 0; } [data-theme="study-night"] .focus-sky .stars { opacity: calc(.55 - var(--sunk, 0) * .4); }
+[data-theme="study-night"] .focus-sky .day { display: none; } [data-theme="study-day"] .focus-sky .night { display: none; }
 
 /* ---------- The animated windows on the home page (js/windows.js) ---------- */
 .tab-win { margin: 0 0 30px; min-width: 0; }
@@ -1581,23 +1671,23 @@ window.MathJax = {
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="js/site.js?v=9ba6531b"></script>
 <script src="js/manifest.js?v=28cbddb3"></script>
-<script src="js/diagrams.js?v=cdf525e1"></script>
+<script src="js/diagrams.js?v=733f8b1d"></script>
 <script src="js/glossary.js?v=59556a6a"></script>
 <script src="js/calc.js?v=6d8c6024"></script>
 <script src="js/trace.js?v=dee93611"></script>
 <script src="js/visual.js?v=ccc8e0b6"></script>
 <script src="js/names.js?v=d0452c87"></script>
-<script src="js/friends.js?v=09d93caa"></script>
-<script src="js/worlds/engine.js?v=6c175618"></script>
+<script src="js/friends.js?v=80a02438"></script>
+<script src="js/worlds/engine.js?v=8ddb2dc2"></script>
 <script src="js/worlds/sea.js?v=c8633819"></script>
 <script src="js/worlds/sky.js?v=a52391df"></script>
 <script src="js/worlds/dungeon.js?v=be123eff"></script>
 <script src="js/worlds/aegean.js?v=e525cf9d"></script>
 <script src="js/worlds/cabana.js?v=0f5b7ddb"></script>
 <script src="js/worlds/cyberpunk.js?v=3283e189"></script>
-<script src="js/windows.js?v=238cbaa5"></script>
-<script src="js/focus.js?v=aa947e77"></script>
-<script src="js/theme.js?v=3aff5241"></script>
+<script src="js/windows.js?v=bc6b1993"></script>
+<script src="js/focus.js?v=3842842e"></script>
+<script src="js/theme.js?v=57e04c25"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
 <script src="js/app.js?v=cf11a442"></script>
 </body>
