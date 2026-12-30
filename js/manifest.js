@@ -16,7 +16,7 @@ loadManifest({
     "sections/dram.js": {"v":"3554e7dd"},
     "sections/cache-tradeoffs.js": {"v":"66cdfc57"},
     "sections/virtual-memory.js": {"v":"9d0a23a4"},
-    "sections/tlb-shootdowns.js": {"v":"c521b0a9"},
+    "sections/tlb-shootdowns.js": {"v":"4e46f013"},
     "sections/shootdown-triggers.js": {"v":"1a476411"},
     "sections/shootdown-latency.js": {"v":"96a3d07b"},
     "sections/cache-coherence.js": {"v":"feeeba05"},
