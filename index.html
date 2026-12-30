@@ -580,7 +580,7 @@ header.top .wrap { display: flex; align-items: center; gap: 12px; padding-top: 1
 .body h3[id] { scroll-margin-top: 16px; }
 .side .home { display: block; margin-bottom: 18px; text-decoration: none; }
 
-.note { max-width: 70ch; min-width: 0; }
+.note { max-width: 70ch; min-width: 0; overflow-wrap: break-word; }
 .region { color: var(--trace); font-weight: 600; font-size: .95rem; margin: 0 0 6px; }
 .note h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.08; letter-spacing: -0.03em; margin: 0 0 24px; }
 .body { font-family: var(--serif); font-size: 1.06rem; line-height: 1.68; }
@@ -1598,6 +1598,15 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
     "waccel waccel waccel waccel waccel waccel"
     "aisys aisys aisys aisys aisys aisys"; }
 }
+@keyframes side-in { from { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .side.open { animation: none !important; } }
+/* The menu column hidden by a swipe: the text takes its room */
+@media (min-width: 861px) {
+  .side-off .page { grid-template-columns: minmax(0, 1fr); }
+  .side-off .side { display: none; }
+  .side-off .note { max-width: none; }
+  .side-off .menu-btn.show { display: inline-block; }
+}
 @media (max-width: 860px) {
   .floor, .floor[data-tab] { grid-template-columns: 1fr; grid-template-areas: none; }
   .floor .block, .floor .win-beside { grid-area: auto !important; }
@@ -1605,8 +1614,9 @@ a.lyr-name::after { content: ""; position: absolute; inset: 0; border-radius: 4p
   .intro { padding-top: 32px; }
   .page { grid-template-columns: 1fr; gap: 0; padding-top: 16px; }
   .menu-btn.show { display: inline-block; }
-  .side { display: none; position: static; max-height: none; background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; padding: 14px; margin-bottom: 20px; }
-  .side.open { display: block; }
+  .side { display: none; position: fixed; z-index: 45; inset: 0 auto 0 0; align-self: stretch; height: 100%; width: min(320px, 84vw); box-sizing: border-box; max-height: none; overscroll-behavior: contain; background: var(--surface); border-right: 1px solid var(--rule); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .35);
+    padding: calc(18px + env(safe-area-inset-top, 0px)) 14px calc(18px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
+  .side.open { display: block; animation: side-in .2s ease-out; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
@@ -1689,6 +1699,6 @@ window.MathJax = {
 <script src="js/focus.js?v=3842842e"></script>
 <script src="js/theme.js?v=57e04c25"></script>
 <script src="coding/crun.js?v=a9acf486"></script>
-<script src="js/app.js?v=c20e3533"></script>
+<script src="js/app.js?v=bce02fa3"></script>
 </body>
 </html>

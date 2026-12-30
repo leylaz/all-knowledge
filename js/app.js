@@ -1816,12 +1816,71 @@ function showRoute(parts) {
   window.scrollTo(0, 0);
 }
 
-menuBtn.addEventListener("click", () => {
+/* ---------- Showing and hiding the side menu ----------
+   Up to 860 px the menu is a drawer over the page (.open), closed again on
+   every new page. Wider, it is a column, and hiding it (.side-off on <html>,
+   remembered) gives its room to the text. */
+const NARROW = window.matchMedia("(max-width: 860px)");
+const SIDE_KEY = "sideMenuOff";
+try { document.documentElement.classList.toggle("side-off", localStorage.getItem(SIDE_KEY) === "1"); } catch (e) {}
+function menuShown() {
   const side = document.getElementById("side");
-  if (!side) return;
-  const open = side.classList.toggle("open");
-  menuBtn.setAttribute("aria-expanded", String(open));
-});
+  return !!side && getComputedStyle(side).display !== "none";
+}
+function showMenu(on) {
+  const side = document.getElementById("side");
+  if (!side || side.closest(".panel-open, .week-view")) return;
+  if (NARROW.matches) side.classList.toggle("open", on);
+  else {
+    /* The text rewraps to its new width, so keep the line being read in place. */
+    const at = window.scrollY > 0 && [...app.querySelectorAll(".note h1, .note .body > *, .note .prob, .note .pager")]
+      .find(el => el.getBoundingClientRect().bottom > 0);
+    const top = at && at.getBoundingClientRect().top;
+    document.documentElement.classList.toggle("side-off", !on);
+    try { on ? localStorage.removeItem(SIDE_KEY) : localStorage.setItem(SIDE_KEY, "1"); } catch (e) {}
+    if (at) window.scrollBy(0, at.getBoundingClientRect().top - top);
+  }
+  menuBtn.setAttribute("aria-expanded", String(on));
+}
+menuBtn.addEventListener("click", () => showMenu(!menuShown()));
+/* A tap beside the open drawer only closes it. A tap on one of its links closes it too. */
+document.addEventListener("click", e => {
+  if (!NARROW.matches || !menuShown() || menuBtn.contains(e.target)) return;
+  if (!e.target.closest("#side")) { e.preventDefault(); e.stopPropagation(); showMenu(false); }
+  else if (e.target.closest("a")) showMenu(false);
+}, true);
+
+/* Swipe left anywhere to hide the menu, right to show it. A swipe is left
+   alone when it belongs to something else: a box that can still scroll that
+   way, a field, a drag handle, selected text, a zoomed-in page, or Safari's
+   own back swipe from the screen's left edge. */
+let SWIPE = null;
+document.addEventListener("touchstart", e => {
+  SWIPE = null;
+  const t = e.touches[0];
+  if (e.touches.length > 1 || !document.getElementById("side")) return;
+  if (e.target.closest("input, textarea, select, .todo-grip, .cal-panel")) return;
+  if (window.visualViewport && visualViewport.scale > 1.05) return;
+  const room = { left: false, right: false };
+  for (let el = e.target; el && el !== document.body; el = el.parentElement) {
+    if (el.scrollWidth <= el.clientWidth + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+    if (el.scrollLeft > 1) room.right = true;
+    if (el.scrollLeft + el.clientWidth < el.scrollWidth - 1) room.left = true;
+  }
+  SWIPE = { x: t.clientX, y: t.clientY, at: Date.now(), room };
+}, { passive: true });
+document.addEventListener("touchend", e => {
+  const s = SWIPE, t = e.changedTouches[0];
+  SWIPE = null;
+  if (!s || e.touches.length || Date.now() - s.at > 800) return;
+  const dx = t.clientX - s.x, dy = t.clientY - s.y, w = window.innerWidth;
+  if (Math.abs(dx) < w * .12 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+  if (String(window.getSelection())) return;
+  const on = dx > 0;
+  if (s.room[on ? "right" : "left"] || (on && s.x < w * .05) || menuShown() === on) return;
+  showMenu(on);
+}, { passive: true });
+document.addEventListener("touchcancel", () => { SWIPE = null; }, { passive: true });
 q.addEventListener("input", () => {
   if (location.hash && location.hash !== "#/" && !location.hash.startsWith("#/t/")) location.hash = "#/";
   else applySearch();
