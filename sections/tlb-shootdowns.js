@@ -32,7 +32,20 @@ addPages("vm", [
 <li><strong>Core 1 accesses the page again and hits in its TLB.</strong> A hit never reads the PTE, so core 1 can't see that it was cleared. The access goes to frame 0x1C4B7 as if nothing had happened, when it should have faulted.</li>
 </ol>
 <p>The OS therefore has to remove the old translation itself, with <code>INVLPG</code> on its own core and a shootdown for the others.</p>
-<p>A page-table entry that matters is almost always in the caches when the OS changes it. The walker loaded its line on the last TLB miss to that page (step 3 of <a href="#/walk-steps/walk">What a Page Walk Does</a>), and the kernel reads the entry before it writes it, usually with an atomic exchange or compare-and-swap. The most common stores to an entry:</p>
+<p>The OS's write to a PTE is an ordinary store, and it usually hits in the data caches (L1D, L2, or L3). If a core used the page recently, its walker loaded the PTE's line into those caches on the TLB miss (step 3 of <a href="#/walk-steps/walk">What a Page Walk Does</a>). If the line has been evicted since, the kernel's own read brings it back, because the kernel nearly always reads an entry before changing it. It needs what the old entry holds:</p>
+<ul>
+<li><strong>Present bit:</strong> whether a page is mapped here at all. If not, there may be nothing to free, or the entry may hold a swap slot to release.</li>
+<li><strong>Frame number:</strong> which physical frame is losing a mapping, so <code>munmap</code> knows what to free.</li>
+<li><strong>Dirty bit:</strong> whether the page was modified, so a page of a shared file mapping gets written back to disk.</li>
+<li><strong>The bits that stay the same:</strong> <code>mprotect</code> changes only the permissions and must keep the frame number and the rest.</li>
+</ul>
+<p>While other cores can still use the page, the read and the write have to be one atomic operation, usually an exchange or a compare-and-swap, because another core's walker can set the dirty bit at any moment. With a separate load and store, an update can be lost:</p>
+<ol>
+<li><strong>Core 0 (the kernel) loads the PTE</strong> and sees D = 0.</li>
+<li><strong>Core 1 stores to the page,</strong> and its walker sets D = 1 in the PTE.</li>
+<li><strong>Core 0 stores 0 to the PTE,</strong> which wipes out D = 1. The kernel now takes the page for clean and can drop core 1's data.</li>
+</ol>
+<p>An atomic exchange returns the old value and writes the new one with no gap between them, so step 2 can't fall in the middle. The most common stores to an entry:</p>
 <ul>
 <li><strong>Demand paging:</strong> the page-fault handler fills a not-present entry on the first touch of a heap or stack page, or once a file page has been read in.</li>
 <li><strong><code>fork</code>:</strong> the kernel clears R/W in every writable private entry of the parent, so parent and child share the frames read-only for copy-on-write. The first store to such a page faults, and the handler points the entry at a fresh copy with R/W set.</li>
