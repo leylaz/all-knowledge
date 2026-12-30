@@ -3,6 +3,8 @@
    link to the page that covers it. Keys are matched case-sensitively as
    whole words. `page` is a page id, optionally "/<section id>". */
 const GLOSSARY = {
+  "osnoise": { def: "A Linux tracer that spins on a core, records every gap in its own running time, and counts the interrupts, softirqs, NMIs, and threads behind them. Gaps with no such cause are counted as hardware noise.", page: "core-jitter/source" },
+  "housekeeping cores": { def: "The cores left for the kernel's background work, device interrupts, and ordinary threads when other cores are isolated for hot threads.", page: "core-jitter/layout" },
   "RAT": { def: "Register alias table: maps each architectural register to the physical register holding its newest value. Read by sources and written by destinations at rename.", page: "rat-design/rat-hardware" },
   "CDB": { def: "Common data bus: in Tomasulo's algorithm, the bus that carries a finished result's tag and value to every waiting reservation station and register. Modern cores split it into tag buses and result buses.", page: "wakeup/cdb" },
   "AMAT": { def: "Average memory access time: hit time + miss rate × miss penalty, applied level by level.", page: "cache-size" },

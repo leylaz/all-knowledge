@@ -80,6 +80,7 @@ const FILES = [
   "sections/processes-and-threads.js",
   "sections/os-memory-management.js",
   "sections/files-and-io.js",
+  "sections/low-latency-systems.js",
   "sections/compilers.js",
   "sections/software-stack.js",
   "sections/fabrication.js",
