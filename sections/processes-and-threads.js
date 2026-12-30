@@ -15,7 +15,7 @@ section({
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <ul>
 <li><a href="#/process-syscalls">Process System Calls</a>: creating a process with <code>fork</code>, starting a program with <code>execve</code>, exiting and waiting, and signals.</li>
-<li><a href="#/context-switch">Context Switching</a>: when the scheduler takes a core from one thread and gives it to another, and what that costs directly and in cold caches and TLBs.</li>
+<li><a href="#/context-switch">Context Switching</a>: when the scheduler takes a core from one thread and gives it to another, what that costs directly and in cold caches and TLBs, and how low-latency systems avoid it.</li>
 <li><a href="#/sync">Locks and Atomic Instructions</a>: data races and what a mutex guarantees, then building a lock from loads and stores, fences, exchange, compare-and-swap, and lock-free structures.</li>
 <li><a href="#/spinlocks-futex">Spinlocks and the Futex</a>: spinlocks and the coherence traffic they cause, ticket and MCS locks, kernel spinlocks, and how a mutex sleeps through the futex system call, down to <code>std::mutex</code>.</li>
 <li><a href="#/lock-hazards">Lock Alternatives, Hazards, and Costs</a>: seqlocks and RCU for read-mostly data, deadlock, priority inversion, and what locks cost.</li>
@@ -174,21 +174,40 @@ section({
   region: "task",
   title: "Context Switching",
   sections: [
+    { group: "What Has to Happen" },
     { id: "what-switch", label: "What a Context Switch Is" },
     { id: "triggers", label: "What Triggers a Switch" },
     { id: "preemption", label: "Preemption Points" },
-    { id: "scheduler", label: "How the Scheduler Decides" },
     { id: "switch-path", label: "The Switch Itself" },
-    { id: "cost", label: "Direct and Indirect Costs" },
-    { id: "measure", label: "Measuring and Modeling" }
+    { id: "scheduler", label: "How the Scheduler Decides" },
+    { group: "What It Costs" },
+    { id: "cost", label: "The Direct Cost" },
+    { id: "indirect", label: "The Indirect Cost" },
+    { id: "wakeup", label: "Wakeup Latency and the Tail" },
+    { id: "measure", label: "Measuring and Modeling" },
+    { group: "How to Avoid or Soften It" },
+    { id: "dont-block", label: "Don't Block" },
+    { id: "dont-preempt", label: "Don't Get Preempted" },
+    { id: "soften", label: "Make the Remaining Switches Cheaper" },
+    { id: "verify", label: "Checking That It Worked" }
   ],
   body: `
+<p>This page answers three questions in order: what has to happen during a context switch, what it costs, and how to avoid the switch or soften its effects. The third matters most in low-latency systems such as trading.</p>
+<div class="callout"><p><strong>The one-minute answer.</strong></p>
+<ol>
+<li><strong>What happens:</strong> a thread enters the kernel, either because it blocks or because an interrupt takes the core. The scheduler picks another thread, switches the page-table root if that thread is in a different process, switches kernel stacks and callee-saved registers, saves the vector state, and returns to user mode as the new thread.</li>
+<li><strong>What it costs:</strong> a microsecond or two directly, then often tens of microseconds of cache, TLB, and branch-predictor misses. A thread that slept also pays for being woken, including the time its core needs to leave an idle state.</li>
+<li><strong>How to avoid it:</strong> give each critical thread its own isolated core, never let it block (poll instead), and keep the tick, interrupts, and kernel threads off that core. For threads that must switch, batch the work, keep the working set small, and limit deep idle states. Then measure to check that it worked.</li>
+</ol></div>
+
+<p class="callout"><strong>Part 1: What Has to Happen.</strong></p>
+
 <h3 id="sec-what-switch">What a Context Switch Is</h3>
 <p>A <strong>context switch</strong> moves a core from running one thread to running another. It is different from a mode switch: a system call or an interrupt enters the kernel and usually returns to the same thread (see <a href="#/exceptions">Faults, Traps, Interrupts, and System Calls</a>). A context switch happens only when the kernel, already running on behalf of one thread, decides to return to a different one.</p>
 <p>The state that has to change hands:</p>
 <ul>
 <li><strong>User registers, PC, and flags.</strong> These were already saved in the thread's <a href="#/exceptions/trap-frame">trap frame</a> on its kernel stack when it entered the kernel, so the switch doesn't copy them again.</li>
-<li><strong>The kernel's own context:</strong> the callee-saved registers and the kernel stack pointer at the point where the thread called the scheduler. Linux keeps them in the thread's <code>task_struct</code>.</li>
+<li><strong>The kernel's own context:</strong> the callee-saved registers and the kernel stack pointer at the point where the thread called the scheduler. On x86-64, Linux pushes the registers onto the thread's kernel stack and keeps only the stack pointer in its <code>task_struct</code>. On Arm, it keeps both in the <code>task_struct</code>.</li>
 <li><strong>Floating-point and vector state.</strong> With AVX-512 the XSAVE area is about 2.7 KB, and AMX tiles add 8 KB more.</li>
 <li><strong>The address space</strong> (CR3 on x86, <code>satp</code> on RISC-V, TTBR0 on Arm), but only if the next thread belongs to a different process.</li>
 <li><strong>Per-thread registers</strong> such as the thread-local storage base (FS base on x86-64) and debug registers.</li>
@@ -199,15 +218,15 @@ section({
 <p>Every switch starts with the kernel running, either because the thread called into it or because an interrupt took the core there. The triggers fall into two groups, which Linux counts separately per thread:</p>
 <div class="tbl"><table>
 <tr><th>Trigger</th><th>Kind</th><th>Example</th></tr>
-<tr><td>Blocking</td><td>Voluntary</td><td>A <code>read</code> on an empty socket, a <code>futex</code> wait on a held lock, a major page fault waiting for the disk, <code>nanosleep</code></td></tr>
-<tr><td>Yielding</td><td>Voluntary</td><td><code>sched_yield</code>, or a spin-then-sleep lock giving up</td></tr>
+<tr><td>Blocking</td><td>Voluntary</td><td>A <code>read</code> on an empty socket, a <code>futex</code> wait on a held lock (including a spin-then-sleep lock that gives up spinning), a major page fault waiting for the disk, <code>nanosleep</code></td></tr>
+<tr><td>Yielding</td><td>Counted as involuntary</td><td><code>sched_yield</code>. The thread asks for the switch, but it stays runnable, and Linux counts a switch as voluntary only if the thread stops being runnable</td></tr>
 <tr><td>Exit</td><td>Voluntary</td><td>The thread calls <code>exit</code></td></tr>
 <tr><td>Time slice used up</td><td>Involuntary</td><td>The timer interrupt finds that the running thread has had its share</td></tr>
 <tr><td>Wakeup preemption</td><td>Involuntary</td><td>A thread that was blocked becomes runnable and deserves the core more than the one running</td></tr>
 <tr><td>Priority or policy change</td><td>Involuntary</td><td>A real-time thread becomes runnable, or a thread's priority is raised</td></tr>
 <tr><td>Migration</td><td>Involuntary</td><td>Load balancing moves a thread to this core, or <code>sched_setaffinity</code> moves the running one away</td></tr>
 </table></div>
-<p>The timer is what makes involuntary switches possible at all. Without it, a thread in an infinite loop that never makes a system call would keep the core forever. Linux programs the local APIC timer to fire <code>CONFIG_HZ</code> times per second (typically 250 or 1,000), and the tick handler charges the running thread for the time it used and checks whether it should yield. An idle core stops its tick, and a core with a single runnable thread can stop it too (<code>nohz_full</code>), which matters to latency-sensitive and HPC workloads.</p>
+<p>The timer is what makes involuntary switches possible at all. Without it, a thread in an infinite loop that never makes a system call would keep the core forever. Linux programs the local APIC timer to fire <code>CONFIG_HZ</code> times per second (typically 250 or 1,000), and the tick handler charges the running thread for the time it used and checks whether it should yield. An idle core stops its tick, and a core with a single runnable thread can stop it too (<code>nohz_full</code>), which matters to latency-sensitive and HPC workloads (see <a href="#/context-switch/dont-preempt">Don't Get Preempted</a>).</p>
 <p>A wakeup on another core arrives as a <strong>reschedule IPI</strong>: when the thread a core wakes should run on a different core, it sends that core an inter-processor interrupt so it re-evaluates its choice right away instead of at its next tick.</p>
 
 <h3 id="sec-preemption">Preemption Points</h3>
@@ -219,6 +238,15 @@ section({
 </ul>
 <p>Linux offers several preemption models that trade throughput for latency: none (switch only on return to user or on blocking), voluntary (also at explicit checks), full (also on return from interrupts into the kernel), lazy (6.13 onward: full preemption for real-time threads, but fair-class threads are preempted in the kernel only at the next tick), and real-time (<code>PREEMPT_RT</code>, merged in 6.12, which makes even most spinlock sections preemptible).</p>
 
+<h3 id="sec-switch-path">The Switch Itself</h3>
+<p>On Linux x86-64, the scheduler's <code>__schedule</code> picks the next thread and calls <code>context_switch</code>, which does three things:</p>
+<ol>
+<li><strong>Switch the address space</strong> (<code>switch_mm_irqs_off</code>). If the next thread is in another process, it writes that process's page-table root into CR3 with its PCID, so the TLB keeps both processes' entries instead of flushing (see <a href="#/demand-paging/root-table">Setting Up CR3 and the Root Table</a>). Threads of the same process skip this step. Kernel threads have no user address space and borrow the previous one ("lazy TLB" mode), so switching to them and back costs no CR3 write either.</li>
+<li><strong>Switch stacks</strong> (<code>switch_to</code>). It pushes the callee-saved registers on the old thread's kernel stack, saves the stack pointer in its <code>task_struct</code>, loads the new thread's stack pointer, and pops its callee-saved registers. From this instruction on, the core is running the new thread, still inside the scheduler, where that thread last called it.</li>
+<li><strong>Switch the rest</strong> (<code>__switch_to</code>): the FS and GS bases, the per-CPU top-of-stack variable that the entry code reads to find the new thread's kernel stack on the next kernel entry, and the FPU state. The CPU itself still lands on the per-CPU entry stack from RSP0, which doesn't change between threads. Linux saves the old thread's vector registers with <code>XSAVES</code>, which skips components still in their initial state, and restores the new thread's lazily, on its next return to user mode, so a kernel thread or a thread that blocks again before returning never pays for it.</li>
+</ol>
+<p>The new thread then returns out of the scheduler along its own call chain, and eventually to user mode through its own trap frame. That is the sense in which a context switch "returns through a different thread's trap frame."</p>
+
 <h3 id="sec-scheduler">How the Scheduler Decides</h3>
 <p>Each core has its own run queue, and the scheduler picks the next thread from it. Linux tries its scheduling classes in strict priority order, and a thread in a higher class always runs before any thread in a lower one:</p>
 <ol>
@@ -227,6 +255,8 @@ section({
 <li><strong>Fair</strong> (<code>SCHED_NORMAL</code>, <code>SCHED_BATCH</code>): almost every thread, sharing the core in proportion to weights set by the nice value.</li>
 <li><strong>Idle</strong> (<code>SCHED_IDLE</code>): runs only when nothing else wants the core.</li>
 </ol>
+<p>Most threads are in the fair class, which gives each runnable thread a share of the core in proportion to its weight. How soon a thread runs after it wakes depends on its slice: a thread that asks for a shorter one runs sooner. The box has the details.</p>
+<details class="deep"><summary>In depth: how the fair class picks a thread (CFS and EEVDF)</summary>
 <p><strong>The fair class.</strong> Each nice value maps to a weight: 1,024 at nice 0, about 1.25&times; more per step down and 1.25&times; less per step up (nice 5 is 335, nice &minus;5 is 3,121). The scheduler gives each runnable thread a share of the core proportional to its weight. To track that, it keeps each thread's <strong>virtual runtime</strong>: real running time scaled by 1,024 / weight, so a heavy thread's virtual clock runs slowly. The completely fair scheduler (CFS, Linux 2.6.23 to 6.5) always ran the thread with the smallest virtual runtime, kept in a red-black tree, and let it run for a slice of a target latency (6 ms by default, scaled up on machines with more cores) divided among the runnable threads.</p>
 <p>Since Linux 6.6 the fair class uses <strong>EEVDF</strong> (earliest eligible virtual deadline first, Stoica and Abdel-Wahab, 1995). It keeps the same weights and virtual time, but picks threads in two steps:</p>
 <ul>
@@ -234,6 +264,7 @@ section({
 <li><strong>Deadline:</strong> each thread asks for a slice (3 ms by default on a machine with 8 or more CPUs), and its virtual deadline is its eligible time plus slice &times; 1,024 / weight. Among eligible threads, the one with the earliest virtual deadline runs.</li>
 </ul>
 <p>Fairness over time comes from the weights, and latency comes from the slice: a thread that asks for a shorter slice (through <code>sched_setattr</code>, since 6.12) gets an earlier deadline and runs sooner after it wakes, without getting a larger share. A waking thread preempts the running one if it is eligible and its deadline is earlier.</p>
+</details>
 <p><strong>Across cores</strong>, the scheduler balances load periodically and whenever a core goes idle, walking a hierarchy of scheduling domains (SMT siblings, then cores sharing a last-level cache, then NUMA nodes). Moving a thread costs its cache warmth, so the balancer prefers nearby cores and treats a thread that ran within the last 0.5 ms as cache-hot and not worth moving.</p>
 <details class="ex"><summary>Worked example: how weights divide a core</summary>
 <p><strong>Question.</strong> Two CPU-bound threads share one core under the fair class: thread A at nice 0 (weight 1,024) and thread B at nice 5 (weight 335). Neither ever blocks. Find:</p>
@@ -250,17 +281,12 @@ section({
 </ol>
 </details>
 
-<h3 id="sec-switch-path">The Switch Itself</h3>
-<p>On Linux x86-64, the scheduler's <code>__schedule</code> picks the next thread and calls <code>context_switch</code>, which does three things:</p>
-<ol>
-<li><strong>Switch the address space</strong> (<code>switch_mm_irqs_off</code>). If the next thread is in another process, it writes that process's page-table root into CR3 with its PCID, so the TLB keeps both processes' entries instead of flushing (see <a href="#/demand-paging/root-table">Setting Up CR3 and the Root Table</a>). Threads of the same process skip this step. Kernel threads have no user address space and borrow the previous one ("lazy TLB" mode), so switching to them and back costs no CR3 write either.</li>
-<li><strong>Switch stacks</strong> (<code>switch_to</code>). It pushes the callee-saved registers on the old thread's kernel stack, saves the stack pointer in its <code>task_struct</code>, loads the new thread's stack pointer, and pops its callee-saved registers. From this instruction on, the core is running the new thread, still inside the scheduler, where that thread last called it.</li>
-<li><strong>Switch the rest</strong> (<code>__switch_to</code>): the FS and GS bases, the per-CPU top-of-stack variable that the entry code reads to find the new thread's kernel stack on the next kernel entry, and the FPU state. The CPU itself still lands on the per-CPU entry stack from RSP0, which doesn't change between threads. Linux saves the old thread's vector registers with <code>XSAVES</code>, which skips components still in their initial state, and restores the new thread's lazily, on its next return to user mode, so a kernel thread or a thread that blocks again before returning never pays for it.</li>
-</ol>
-<p>The new thread then returns out of the scheduler along its own call chain, and eventually to user mode through its own trap frame. That is the sense in which a context switch "returns through a different thread's trap frame."</p>
+<p class="callout"><strong>Part 2: What It Costs.</strong></p>
 
-<h3 id="sec-cost">Direct and Indirect Costs</h3>
+<h3 id="sec-cost">The Direct Cost</h3>
 <p><strong>The direct cost</strong> is the kernel's work: the trap in, the scheduler's decision, the register and stack switch, a CR3 write for a process switch, and the trap out. Ping-ponging a token between two processes on one core through a pipe measures it at a microsecond or two per switch on recent cores, including the system calls around it. Security mitigations add to it: an indirect-branch predictor barrier (IBPB) on a switch between processes costs thousands of cycles on many cores, so Linux by default issues one only for processes that ask for it.</p>
+
+<h3 id="sec-indirect">The Indirect Cost</h3>
 <p><strong>The indirect cost</strong> is usually larger. While the other thread ran, it replaced the first thread's lines in the caches, its TLB entries, and its branch-predictor state. PCIDs keep the TLB from being flushed, but they can't stop the other process's entries from evicting its entries. When the first thread resumes, it runs slowly until it has refilled them. Li, Ding, and Shen measured direct costs of a few microseconds and indirect costs that grew with the working set, past a millisecond for large ones.</p>
 <details class="ex"><summary>Worked example: refilling the cache after a switch</summary>
 <p><strong>Question.</strong> Two processes alternate on one 3.0 GHz core, each running for 3 ms before the other one gets the core. Assume:</p>
@@ -280,22 +306,135 @@ section({
 <p>The switch itself is cheap. What costs time is the working set B destroyed, which is why the balancer keeps cache-hot threads where they are, and why latency-sensitive services pin threads to cores instead of sharing them.</p>
 </details>
 
+<h3 id="sec-wakeup">Wakeup Latency and the Tail</h3>
+<p>The two costs above are usually quoted as a share of CPU time. In the example that was 2.25%, which a batch job would never notice. A trading system asks a different question: how long after the packet arrived did the thread start working on it? For that one packet, the whole cost lands at once, and if the thread was asleep there is more to pay than the switch:</p>
+<ol>
+<li><strong>The interrupt.</strong> The network card writes the packet to memory and interrupts a core, which runs the handler and then the network stack (see <a href="#/io-path/one-io">One I/O From Start to Finish</a>).</li>
+<li><strong>The wakeup.</strong> The kernel marks the thread runnable and picks a core for it. If that is another core, it may need a reschedule IPI.</li>
+<li><strong>Leaving the idle state.</strong> A core with nothing to run goes to sleep, and the deeper the sleep, the longer it takes to wake. Linux's idle driver lists worst-case exit latencies of 1 µs for C1 and 170 µs for C6 on Ice Lake servers, and 290 µs for C6 on Sapphire Rapids.</li>
+<li><strong>Waiting for the core.</strong> If another thread is running there, the woken thread may not preempt it, and then it waits for up to a slice, which is milliseconds.</li>
+<li><strong>The switch</strong>, and then <strong>the cold start</strong>: the thread's first instructions miss in the caches, the TLB, and the predictors, exactly when it is handling the packet.</li>
+</ol>
+<p>Steps 3 and 4 are why the tail is so much worse than the median. They cost almost nothing most of the time and hundreds of microseconds or more occasionally. Quiet periods make it worse, because a longer gap between packets lets the core sink into a deeper idle state and gives other threads more time to evict the cache. The message after a long silence, often the one that matters, is the slowest.</p>
+<p>A small test shows the difference between sleeping and spinning. One thread publishes 20,000 events 200 µs apart, and a second thread, pinned to another core, either sleeps on a <a href="#/spinlocks-futex/futex">futex</a> or spins on the variable. The table gives the time from publishing an event to the receiver seeing it, in three runs of each:</p>
+<div class="tbl"><table>
+<tr><th>Receiver</th><th>Median (µs)</th><th>99th percentile (µs)</th><th>99.9th percentile (µs)</th><th>Voluntary switches</th><th>Involuntary switches</th></tr>
+<tr><td>Sleeps, run 1</td><td>34.3</td><td>137</td><td>271</td><td>19,980</td><td>0</td></tr>
+<tr><td>Sleeps, run 2</td><td>46.7</td><td>207</td><td>395</td><td>19,860</td><td>0</td></tr>
+<tr><td>Sleeps, run 3</td><td>48.4</td><td>174</td><td>294</td><td>19,962</td><td>0</td></tr>
+<tr><td>Spins, run 1</td><td>0.1</td><td>15.1</td><td>141</td><td>0</td><td>9</td></tr>
+<tr><td>Spins, run 2</td><td>0.2</td><td>7,127</td><td>8,869</td><td>0</td><td>20</td></tr>
+<tr><td>Spins, run 3</td><td>0.3</td><td>121</td><td>235</td><td>0</td><td>12</td></tr>
+</table></div>
+<p>These runs are from a laptop (Core i7-8565U) under WSL2, so every wakeup also goes through a hypervisor, and a bare-metal server would be much faster and steadier. The pattern is what carries over. Spinning removes the voluntary switches and cuts the median by more than 100 times, but nothing stops other work from taking the spinning thread's core, so its tail stays bad. <strong>Not blocking fixes the median. Not being preempted fixes the tail.</strong> A low-latency thread needs both, and Part 3 takes them in that order.</p>
+
 <h3 id="sec-measure">Measuring and Modeling</h3>
 <ul>
-<li><strong>Counting switches:</strong> <code>/proc/&lt;pid&gt;/status</code> reports <code>voluntary_ctxt_switches</code> and <code>nonvoluntary_ctxt_switches</code> per thread. <code>perf stat -e context-switches,cpu-migrations</code> counts them over a run, and <code>vmstat</code>'s <code>cs</code> column shows the system-wide rate. Many voluntary switches mean the thread blocks a lot (on I/O or locks), and many involuntary ones mean the core is oversubscribed.</li>
+<li><strong>Counting switches:</strong> <code>/proc/&lt;pid&gt;/status</code> reports <code>voluntary_ctxt_switches</code> and <code>nonvoluntary_ctxt_switches</code> per thread. <code>perf stat -e context-switches,cpu-migrations</code> counts them over a run, and <code>vmstat</code>'s <code>cs</code> column shows the system-wide rate. Many voluntary switches mean the thread blocks a lot (on I/O or locks), and many involuntary ones mean the core is oversubscribed or the thread calls <code>sched_yield</code> in a loop.</li>
 <li><strong>Scheduling latency:</strong> <code>perf sched record</code> and <code>perf sched latency</code> show how long runnable threads waited for a core, which is often what a tail-latency problem really is.</li>
 <li><strong>In a performance model:</strong> trace-driven and sampled simulation (SimPoint regions of one process) never see a switch, so they report warm-cache behavior. To estimate the cost, flush or pollute the caches, TLBs, and predictor tables at the measured switch interval, or simulate a full system that runs the OS. A predictor or prefetcher that needs a long time to train loses more of its benefit at each switch than one that trains quickly.</li>
 </ul>
-<p class="refs">References: Arpaci-Dusseau and Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em>, Chapters 6&ndash;10 (limited direct execution, scheduling, multiprocessor scheduling) · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Section 2.4 and Appendix B (protection and process switching) · Stoica and Abdel-Wahab, "Earliest Eligible Virtual Deadline First," 1995 · Linux kernel documentation, "EEVDF Scheduler" and "CFS Scheduler" · Li, Ding, and Shen, "Quantifying the Cost of Context Switch," ExpCS 2007 · Love, <em>Linux Kernel Development</em>, Chapter 4 (process scheduling)</p>
+
+<p class="callout"><strong>Part 3: How to Avoid It or Soften It.</strong> Remove the voluntary switches, then the involuntary ones, then make the switches that remain cheaper, and check the result.</p>
+
+<h3 id="sec-dont-block">Don't Block</h3>
+<p>A voluntary switch happens because the thread asked the kernel for something that wasn't ready. So the hot path must never make a call that can sleep, and each reason for sleeping has its own replacement:</p>
+<ul>
+<li><strong>Waiting for a packet: poll.</strong> A thread that checks the receive queue in a loop is already running, with warm caches, when the packet lands. <code>SO_BUSY_POLL</code> does this inside the kernel for ordinary sockets, but still pays for the system call and the network stack, and it sleeps once its time limit (set in microseconds) runs out. Kernel bypass maps the card's rings into the process, so the loop makes no system calls at all (see <a href="#/io-path/napi">Interrupts vs. Polling</a> and <a href="#/io-path/bypass">Kernel Bypass</a>).</li>
+<li><strong>Waiting for another thread: use a lock-free queue.</strong> A single-producer, single-consumer ring between two pinned threads hands over a message for the price of moving a cache line or two between cores. A mutex is cheap until it is contended, and then the loser sleeps in the <a href="#/spinlocks-futex/futex">futex</a>. A spinlock only helps if its holder can't be preempted, because otherwise every waiter spins for the holder's whole time away.</li>
+<li><strong>Page faults: touch everything at startup.</strong> The first touch of a page enters the kernel, and a page that has to come from disk puts the thread to sleep. Allocate up front, write to every page once, and call <code>mlockall(MCL_CURRENT | MCL_FUTURE)</code> so nothing is paged out later (see <a href="#/cpp-heap-growth/hotpath">Keeping malloc off the Hot Path</a>).</li>
+<li><strong>Logging and files: hand them off.</strong> A <code>write</code> to a log can block on a full page cache or a busy disk. The hot thread copies a small binary record into a ring, and a thread on another core formats and writes it.</li>
+<li><strong>Time: read it in user mode.</strong> <code>clock_gettime</code> normally goes through the <a href="#/exceptions/system-calls">vDSO</a>, and <code>rdtsc</code> is cheaper still, so neither enters the kernel.</li>
+</ul>
+<p>A system call that doesn't block isn't a context switch, but it still costs about 100 ns or more, disturbs the caches, and gives the kernel a preemption point on the way out. A hot thread therefore does all its setup first and then never enters the kernel:</p>
+<pre><code>static void *hot_thread(void *arg)
+{
+    struct ring *rx = arg;
+    struct msg *m;
+    cpu_set_t set;
+
+    CPU_ZERO(&amp;set);
+    CPU_SET(5, &amp;set);                             <span class="cm">// core 5 is isolated (next section)</span>
+    pthread_setaffinity_np(pthread_self(), sizeof set, &amp;set);
+    mlockall(MCL_CURRENT | MCL_FUTURE);           <span class="cm">// nothing gets paged out later</span>
+    prefault_pools();                             <span class="cm">// write to every page once</span>
+
+    while (atomic_load_explicit(&amp;running, memory_order_relaxed)) {
+        while ((m = ring_poll(rx)) != NULL)       <span class="cm">// plain loads, no system call</span>
+            handle(m);
+        _mm_pause();                              <span class="cm">// eases the loop for an SMT sibling</span>
+    }
+    return NULL;
+}</code></pre>
+<p><code>PAUSE</code> takes about 140 cycles on Skylake and similar Intel cores, up from about 10 before, which adds tens of nanoseconds to noticing a message. Loops that own a whole physical core often leave it out.</p>
+
+<h3 id="sec-dont-preempt">Don't Get Preempted</h3>
+<p>A thread that never blocks can still lose its core to anything else that is allowed to run there. The fix is one hot thread per core, with everything else moved away. Each kind of intruder has its own switch:</p>
+<ul>
+<li><strong>Other threads: isolate the core.</strong> Pinning (<code>sched_setaffinity</code>, <code>taskset</code>) only says where your thread may run. It doesn't keep anyone else out. <code>isolcpus=</code> removes cores from the scheduler's load balancing, so only threads explicitly placed there run on them. The kernel documentation now calls it deprecated and recommends cpusets, where an <code>isolated</code> partition does the same at run time without a reboot.</li>
+<li><strong>The timer tick: <code>nohz_full=</code>.</strong> It stops the tick on a core while exactly one thread is runnable there. A second runnable thread brings the tick back, so it only works along with isolation. The scheduler still needs an update once per second, and the kernel runs that remotely from another core. In exchange, every kernel entry and exit on that core gets slightly slower.</li>
+<li><strong>RCU callbacks: <code>rcu_nocbs=</code>.</strong> It moves the freeing work of <a href="#/lock-hazards/read-mostly">RCU</a> to kernel threads that can run elsewhere. <code>nohz_full</code> turns this on for its cores by itself.</li>
+<li><strong>Device interrupts: <code>irqaffinity=</code></strong> and <code>/proc/irq/&lt;n&gt;/smp_affinity</code> send them to other cores. The <code>irqbalance</code> daemon has to be stopped or told to skip the isolated cores, or it may move them back. An interrupt isn't a context switch, but it takes the core and evicts cache lines the same way (see <a href="#/io-path/msix">Interrupts: MSI-X and Affinity</a>).</li>
+<li><strong>The SMT sibling: leave it idle or turn SMT off.</strong> A thread on the other half of the physical core never shows up as a switch, but it competes for the same L1, L2, and execution ports the whole time (see <a href="#/smt/sharing">Shared, Partitioned, and Replicated</a>).</li>
+</ul>
+<p>On an 8-core machine that keeps cores 0 to 3 for the operating system and gives cores 4 to 7 to hot threads, the kernel command line is:</p>
+<pre><code>isolcpus=managed_irq,domain,4-7 nohz_full=4-7 irqaffinity=0-3</code></pre>
+<p><strong>What about <code>SCHED_FIFO</code>?</strong> A real-time thread always beats every fair-class thread, so it helps when a core has to be shared. On a properly isolated core it adds little, because there is nobody left to beat, and combined with spinning it has two traps:</p>
+<ul>
+<li><strong>It starves the kernel's own threads.</strong> Per-core kernel threads such as <code>kworker</code> and <code>ksoftirqd</code> are fair-class and can't move to another core. If a spinning FIFO thread never lets them run, whatever waits on their work can hang, even on other cores.</li>
+<li><strong>The kernel protects itself by taking the core back.</strong> Before Linux 6.12, real-time throttling limited real-time threads to 950 ms of every second by default. Since 6.12, a <em>fair server</em> gives starved fair-class threads 50 ms of every second instead. Either way, a spinning FIFO thread can lose the core for up to 50 ms. Both limits can be turned off, but then the starvation is yours to prevent.</li>
+</ul>
+
+<h3 id="sec-soften">Make the Remaining Switches Cheaper</h3>
+<p>Most threads can't have a core of their own. For those, reduce how often they switch and how much each switch destroys:</p>
+<ul>
+<li><strong>Batch.</strong> Handle everything that is ready before sleeping again. The switch cost is then divided over the whole batch, though the first item in it waits longer if you hold it to collect more.</li>
+<li><strong>Spin briefly, then sleep.</strong> If the wait is usually shorter than a switch, a short spin avoids most switches. Spinning for about as long as a sleep and wakeup would cost is never worse than twice the best choice (see <a href="#/lock-hazards/perf">Performance Trade-Offs</a>).</li>
+<li><strong>Switch between threads of one process.</strong> That skips the page-table switch and any predictor barrier, and the two threads share TLB entries and code.</li>
+<li><strong>Keep the working set small.</strong> The indirect cost is the state that has to be refilled, so compact data structures cut it directly. Huge pages do the same for the TLB, since a few entries cover what took hundreds.</li>
+<li><strong>Keep the path warm.</strong> A thread that owns its core still goes cold if the critical code runs rarely. Trading systems often run the order path on dummy messages, stopping just short of sending, so its code, data, and branch history are still in place when a real signal comes.</li>
+<li><strong>Protect the shared cache.</strong> The last-level cache is shared even between isolated cores. Intel's Cache Allocation Technology can reserve some of its ways for the hot cores.</li>
+<li><strong>Limit deep idle states.</strong> A process that holds <code>/dev/cpu_dma_latency</code> open with a small value written to it keeps cores out of states that take longer than that to leave. A spinning core never idles, so this is for threads that do sleep. <code>idle=poll</code> goes further and stops all cores from idling, but the kernel documentation warns that the heat and lost turbo can make latency worse.</li>
+<li><strong>Ask for a shorter slice.</strong> With <a href="#/context-switch/scheduler">EEVDF</a>, a thread with a short slice gets an earlier deadline and runs sooner after it wakes, without a larger share of the core.</li>
+<li><strong>Stay on one core and one NUMA node.</strong> A migrated thread leaves its L1 and L2 contents behind, and one that crosses sockets also leaves its memory behind.</li>
+</ul>
+
+<h3 id="sec-verify">Checking That It Worked</h3>
+<p>These settings fail silently, so check each source of delay separately:</p>
+<div class="tbl"><table>
+<tr><th>What takes the core</th><th>How to stop it</th><th>How to see it</th></tr>
+<tr><td>The thread blocks</td><td>Poll, lock-free queues, no blocking calls</td><td><code>voluntary_ctxt_switches</code> in <code>/proc/&lt;pid&gt;/task/&lt;tid&gt;/status</code> stops growing, and <code>strace -f</code> is silent on the hot path</td></tr>
+<tr><td>Another thread runs</td><td>Isolated core, one thread on it</td><td><code>nonvoluntary_ctxt_switches</code> stops growing. <code>perf sched timehist -C 5</code> names the intruder</td></tr>
+<tr><td>Timer tick</td><td><code>nohz_full</code></td><td>The <code>LOC</code> row of <code>/proc/interrupts</code> almost stops growing for that core</td></tr>
+<tr><td>Device interrupts</td><td><code>irqaffinity</code>, no <code>irqbalance</code></td><td>The device rows of <code>/proc/interrupts</code> stay flat for that core</td></tr>
+<tr><td>Page faults</td><td>Prefault and <code>mlockall</code></td><td><code>perf stat -e page-faults -t &lt;tid&gt;</code> reads 0</td></tr>
+<tr><td>TLB shootdowns</td><td>No <code>munmap</code>, <code>mprotect</code>, or <code>free</code> of large blocks anywhere in the process while trading</td><td>The <code>TLB</code> row of <code>/proc/interrupts</code> (see <a href="#/tlb/coherence">Keeping TLBs Coherent</a>)</td></tr>
+<tr><td>System management interrupts</td><td>Firmware settings only, since the kernel can't block them</td><td><code>MSR_SMI_COUNT</code> on Intel, or the kernel's hardware latency detector on a test machine</td></tr>
+</table></div>
+<p>Then measure the result itself. A loop that does nothing but read the timestamp counter and record every large gap shows all the time stolen from a core, whatever the source. The kernel's <code>osnoise</code> tracer does this and attributes the gaps to interrupts, softirqs, and threads. For the application, record the latency of every message and look at the 99.9th percentile and the maximum, not the mean.</p>
+<p><strong>What it costs.</strong> Every polling thread burns a whole core and its power even when the market is quiet, and the heat can lower turbo frequencies for its neighbors. The isolated cores are lost to everything else, so the remaining cores are busier and the threads there switch more. There must be no more hot threads than isolated cores, because two spinning threads on one core are far worse than two sleeping ones: each burns its whole slice while the other waits. So only the few threads between market data and order get this treatment.</p>
+<p class="refs">References: Arpaci-Dusseau and Arpaci-Dusseau, <em>Operating Systems: Three Easy Pieces</em>, Chapters 6&ndash;10 (limited direct execution, scheduling, multiprocessor scheduling) · Hennessy &amp; Patterson, <em>Computer Architecture: A Quantitative Approach</em>, Section 2.4 and Appendix B (protection and process switching) · Stoica and Abdel-Wahab, "Earliest Eligible Virtual Deadline First," 1995 · Linux kernel documentation, "EEVDF Scheduler" and "CFS Scheduler" · Li, Ding, and Shen, "Quantifying the Cost of Context Switch," ExpCS 2007 · Love, <em>Linux Kernel Development</em>, Chapter 4 (process scheduling) · Linux 6.12 documentation, "NO_HZ: Reducing Scheduling-Clock Ticks," "The kernel's command-line parameters," "Control Group v2," "PM Quality Of Service Interface," "NAPI," and "OSNOISE Tracer" · Linux 6.12 source, <code>kernel/sched/core.c</code>, <code>kernel/sched/deadline.c</code>, and <code>drivers/idle/intel_idle.c</code> (idle exit latencies) · Intel 64 and IA-32 Architectures Optimization Reference Manual (PAUSE latency)</p>
 `,
   practice: {
     guided: [
       {
         q: `<p>An event-driven server on a 3.2 GHz core handles 40,000 requests per second on one thread. For each request, the thread blocks in <code>epoll_wait</code> and is woken when the request arrives, so every request costs 2 context switches (the switch away to the idle task and the switch back). Assume each switch costs 1.6 µs directly and 3 µs more in refilling caches and predictors, and nothing else runs on the core. Find:</p><ol><li>The fraction of the core the switches use, and whether <code>/proc</code> would report them as voluntary or involuntary.</li><li>The fraction if requests arrive in bursts so that each <code>epoll_wait</code> returns 8 requests on average.</li></ol>`,
         a: `<ol><li><strong>One request per wakeup:</strong> 40,000 &times; 2 = 80,000 switches per second, each 1.6 + 3 = 4.6 µs, so 80,000 &times; 4.6 µs = 368 ms per second, or <strong>36.8%</strong> of the core. They are <strong>voluntary</strong>, since the thread blocks itself.</li><li><strong>Eight per wakeup:</strong> the thread blocks 40,000 / 8 = 5,000 times per second, so 10,000 switches &times; 4.6 µs = 46 ms, or <strong>4.6%</strong>.</li></ol><p>Batching cuts the switch rate by 8. The alternative at very high rates is busy polling, which removes the switches but keeps the core at 100% even when idle.</p>`
+      },
+      {
+        q: `<p>How much latency does a market-data thread save by busy polling instead of sleeping, at the median and at the 99th percentile?</p><p>Given:</p><ul><li>The server has Ice Lake cores, and the thread has a core to itself.</li><li>Interrupt delivery and the interrupt handler: 1.5 µs. Only the sleeping thread needs this.</li><li>Network stack work per packet: 2.0 µs, the same either way.</li><li>Waking the thread and switching to it: 1.8 µs.</li><li>Leaving the idle state: 1 µs from C1 and 170 µs from C6.</li><li>5% of packets arrive after a gap long enough for the core to be in C6. The other 95% find it in C1.</li><li>After each sleep, the thread refills 400 cache lines at 70 ns each, with 2 misses overlapped at a time. Assume this is the same after C1 and C6.</li><li>Handling a packet with warm caches: 2.5 µs.</li><li>A polling thread notices a packet at once and has warm caches.</li><li>Packets never queue, and nothing else adds delay.</li></ul><p>Find:</p><ol><li>The latency of a packet that finds the core in C1, and of one that finds it in C6.</li><li>The mean, median, and 99th percentile when the thread sleeps.</li><li>The latency when it polls.</li><li>What changes if the thread still sleeps but the core is kept out of C6.</li></ol>`,
+        a: `<ol class="steps"><li><strong>Refilling the cache.</strong> The misses overlap in pairs, so the thread waits for half of the total miss time.<div class="math chain"><span>\\(\\displaystyle T_{\\text{refill}} = \\frac{400\\ \\text{lines}}{2\\ \\text{lines at a time}} \\times 70\\ \\text{ns} \\)</span><span>\\(\\displaystyle = 14\\ \\text{µs} \\)</span></div></li><li><strong>Latency from C1.</strong> A packet pays for the idle exit, interrupt, network stack, wakeup, refill, and handling, one after another.<div class="math chain"><span>\\(\\displaystyle T_{\\text{C1}} = (1 + 1.5 + 2.0 + 1.8 + 14 + 2.5)\\ \\text{µs} \\)</span><span>\\(\\displaystyle = \\mathbf{22.8}\\ \\textbf{µs} \\)</span></div></li><li><strong>Latency from C6.</strong> Only the idle exit changes.<div class="math chain"><span>\\(\\displaystyle T_{\\text{C6}} = (170 + 1.5 + 2.0 + 1.8 + 14 + 2.5)\\ \\text{µs} \\)</span><span>\\(\\displaystyle = \\mathbf{191.8}\\ \\textbf{µs} \\)</span></div></li><li><strong>Mean when sleeping.</strong> Weight the two cases by how often they happen.<div class="math chain"><span>\\(\\displaystyle \\bar{T} = 0.95 \\times 22.8\\ \\text{µs} + 0.05 \\times 191.8\\ \\text{µs} \\)</span><span>\\(\\displaystyle = \\mathbf{31.25}\\ \\textbf{µs} \\)</span></div></li><li><strong>Median and 99th percentile when sleeping.</strong> 95% of packets take 22.8 µs, so the median is <strong>22.8 µs</strong>. The slow case covers the worst 5% of packets, which includes the 99th percentile, so that is <strong>191.8 µs</strong>. The mean describes neither kind of packet.</li><li><strong>Latency when polling.</strong> The thread is already running and warm, so only the network stack and the handling remain, for every packet.<div class="math chain"><span>\\(\\displaystyle T_{\\text{poll}} = (2.0 + 2.5)\\ \\text{µs} \\)</span><span>\\(\\displaystyle = \\mathbf{4.5}\\ \\textbf{µs} \\)</span></div>That is about 5 times better at the median and 43 times better at the 99th percentile.</li><li><strong>Sleeping without C6.</strong> Every packet now finds the core in C1, so the 99th percentile falls from 191.8 µs to <strong>22.8 µs</strong>. The median stays at 22.8 µs. Limiting idle states fixes most of the tail cheaply, but only polling removes the refill, which is 14 µs of the 22.8 µs.</li></ol>`
       }
     ],
     interview: [
+      {
+        q: `<p>A feed handler's busy-polling thread is pinned to core 5, but its latency still has spikes. What is taking the core, and what do you change?</p><p>Given:</p><ul><li>The thread is pinned with <code>sched_setaffinity</code> and runs under <code>SCHED_NORMAL</code>. The kernel command line has no isolation options.</li><li>Over one second, its <code>voluntary_ctxt_switches</code> doesn't change and its <code>nonvoluntary_ctxt_switches</code> grows by 240.</li><li>Over the same second on core 5, the <code>LOC</code> row of <code>/proc/interrupts</code> grows by 1,000, and a network card's row grows by 3,500.</li><li><code>perf sched timehist -C 5</code> shows <code>ksoftirqd/5</code>, <code>kworker/5:1</code>, and a metrics agent running between the thread's own runs.</li><li>The kernel is built with <code>CONFIG_HZ=1000</code>.</li></ul>`,
+        a: `<ol class="steps"><li><strong>Read the switch counters.</strong> With no voluntary switches, the thread really never blocks, so the polling loop is fine. The 240 involuntary switches mean other threads take the core. Pinning restricted where this thread runs, but didn't keep anyone else off core 5.</li><li><strong>The metrics agent</strong> is an ordinary thread that the load balancer placed there, and the fair scheduler gives it a share. It may hold the core for up to a slice, milliseconds at a time, so it is the likely source of the worst spikes. Isolate core 5 with a cpuset <code>isolated</code> partition or <code>isolcpus=</code>.</li><li><strong>The network card's interrupts</strong> are 3,500 of the 4,500 interrupts per second counted here. Each one runs its handler on core 5, and the network stack's work follows it there. When there is too much of that work, it moves to <code>ksoftirqd/5</code>, which explains that thread too. Send the interrupts to another core with <code>irqaffinity=</code> or <code>/proc/irq/&lt;n&gt;/smp_affinity</code>, and keep <code>irqbalance</code> from moving them back.</li><li><strong>The tick</strong> is the 1,000 <code>LOC</code> interrupts, one per millisecond. Add <code>nohz_full=5</code>. It has to come with the isolation, because the tick returns as soon as a second thread is runnable on the core.</li><li><strong><code>kworker/5:1</code></strong> is a kernel thread bound to core 5, so isolation doesn't move it. It runs work that something queued on that core, often from an interrupt or a system call there. Removing those removes most of it. Trace the <code>workqueue_queue_work</code> event to find what is left.</li><li><strong>Check again.</strong> The involuntary count and the network card's row should stop growing, and <code>LOC</code> should nearly stop. If spikes remain with all of them flat, look at what these counters don't show: the SMT sibling, page faults, and system management interrupts.</li></ol><p>Raising the thread to <code>SCHED_FIFO</code> would hide the metrics agent, but not the interrupts or the tick, and it would starve <code>ksoftirqd/5</code> and <code>kworker/5:1</code>.</p>`
+      },
+      {
+        q: `<p>A producer thread and a consumer thread pass messages through a lock-free ring, and both busy-wait. Someone pins both to core 3 to "share the cache." What happens to latency, and what happens if both are then made <code>SCHED_FIFO</code>?</p><p>Given:</p><ul><li>Linux 6.12 or later with the default 3 ms slice.</li><li>Both threads start as <code>SCHED_NORMAL</code> at nice 0, and nothing else runs on core 3.</li><li>The consumer spins while the ring is empty, and the producer spins while it is full. Neither makes a system call.</li><li>In the second case, both have the same real-time priority.</li></ul>`,
+        a: `<ul><li><strong>Under <code>SCHED_NORMAL</code>, latency becomes milliseconds.</strong> Only one of them can run at a time. When the consumer empties the ring, it keeps spinning, and to the scheduler a spinning thread looks like one doing useful work. The producer can't add a message until the consumer's slice runs out, up to about 3 ms later. The same happens in reverse: messages the producer adds wait until its own turn ends. A handoff that takes around 100 ns between two cores now takes a good part of a slice.</li><li><strong>Under <code>SCHED_FIFO</code>, it hangs.</strong> A FIFO thread runs until it blocks, yields, or is preempted by a higher priority. The consumer does none of these, so once the ring is empty it spins forever, waiting for a producer that never gets the core. The fair server doesn't help, because it only gives time to starved fair-class threads, and the producer is real-time.</li><li><strong>What would make sharing work:</strong> the waiting thread has to give up the core. Calling <code>sched_yield</code> when the ring is empty or full lets the other run, and so does sleeping on a futex. Either one brings back a context switch for every handoff, which is what the lock-free ring was meant to avoid.</li><li><strong>The right fix</strong> is one spinning thread per core, on two physical cores that share a last-level cache, so the ring's lines move between them without crossing a socket. If only one core is available, do both jobs in one thread and call the consumer's code directly, which needs no handoff at all.</li></ul><p>The goal of sharing the cache was reasonable, but busy-waiting assumes that the thread you are waiting for is running at the same moment.</p>`
+      },
       {
         q: `<p>On Linux 6.6 or later with EEVDF, on a 16-core machine with the default 3 ms base slice, a latency-critical thread at nice 0 shares a core with a CPU-bound batch thread, also at nice 0. The latency thread wakes for each request and runs for about 50 µs. Its p99 latency is about 3 ms worse than when it has the core to itself. Explain the 3 ms and give three fixes.</p>`,
         a: `<p>Assume the batch thread never blocks and the machine has no idle core to move either thread to.</p><ul><li><strong>Why:</strong> when the latency thread wakes, it preempts the batch thread only if it is eligible and its virtual deadline is earlier. Both threads have the same weight and the same 3 ms slice, so the waking thread's deadline is often not earlier than the batch thread's current one. Then it waits until the batch thread's slice ends, which takes up to 3 ms. Over many requests, the tail is that worst case.</li><li><strong>Fix 1:</strong> give the latency thread a short slice with <code>sched_setattr</code> (for example 0.1 ms, kernel 6.12 or later). Its deadline then lands early, so it preempts on wakeup, and its share of the core doesn't change.</li><li><strong>Fix 2:</strong> demote the batch thread to <code>SCHED_IDLE</code> (or nice 19), so any wakeup of the latency thread preempts it.</li><li><strong>Fix 3:</strong> separate them: pin the latency thread to a core the batch thread can't use (cpusets), or make it <code>SCHED_FIFO</code>, which always preempts the fair class. Pinning also keeps the batch thread from evicting the latency thread's cache lines.</li></ul>`
@@ -306,7 +445,7 @@ section({
       },
       {
         q: `<p>A bulk-synchronous HPC code runs on 64 cores, one thread per core, and every iteration takes 100 µs of compute followed by a barrier. Each core has a timer tick at 1,000 Hz that steals 5 µs (handler plus refilled state). Assume the ticks on different cores are not aligned (Linux's <code>skew_tick=1</code>), so each core's tick falls at an independent random point. What fraction of time does one core lose to ticks, and how much does the application slow down? What changes with <code>nohz_full</code>?</p>`,
-        a: `<ol><li><strong>One core:</strong> 1,000 &times; 5 µs = 5 ms per second, or <strong>0.5%</strong>.</li><li><strong>Per iteration:</strong> a tick lands in a given 100 µs window on a given core with probability 100 µs / 1 ms = 0.1. The chance that no core is hit is 0.9<sup>64</sup> &asymp; 0.0012, so <strong>about 99.9%</strong> of iterations have at least one delayed core.</li><li><strong>Slowdown:</strong> the barrier waits for the slowest core, so almost every iteration takes 105 µs instead of 100 µs: about <strong>5%</strong>, 10 times the per-core loss.</li><li><strong>With <code>nohz_full</code>:</strong> a core with a single runnable thread stops its tick (down to about once per second for housekeeping), so the jitter nearly disappears.</li></ol><p>With aligned ticks (the default <code>skew_tick=0</code>), every core is delayed in the same iteration, which happens in 1 of 10 iterations, so the slowdown would be about 0.5% instead.</p>`
+        a: `<ol><li><strong>One core:</strong> 1,000 &times; 5 µs = 5 ms per second, or <strong>0.5%</strong>.</li><li><strong>Per iteration:</strong> a tick lands in a given 100 µs window on a given core with probability 100 µs / 1 ms = 0.1. The chance that no core is hit is 0.9<sup>64</sup> &asymp; 0.0012, so <strong>about 99.9%</strong> of iterations have at least one delayed core.</li><li><strong>Slowdown:</strong> the barrier waits for the slowest core, so almost every iteration takes 105 µs instead of 100 µs: about <strong>5%</strong>, 10 times the per-core loss.</li><li><strong>With <code>nohz_full</code>:</strong> a core with a single runnable thread stops its tick, and another core handles the once-per-second update that remains, so the jitter nearly disappears.</li></ol><p>With aligned ticks (the default <code>skew_tick=0</code>), every core is delayed in the same iteration, which happens in 1 of 10 iterations, so the slowdown would be about 0.5% instead.</p>`
       }
     ]
   }
