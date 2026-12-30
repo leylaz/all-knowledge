@@ -1,5 +1,5 @@
 /* Page of the region Virtual Memory (vm), registered with addPages() and placed
-   after tlb. TLB Shootdowns: why TLB entries go stale, which cores are
+   after tlb-miss. TLB Shootdowns: why TLB entries go stale, which cores are
    interrupted, and what the flush costs. Linux facts were read from the kernel
    source (versions named in the text). */
 
@@ -32,7 +32,7 @@ addPages("vm", [
 <li><strong>Core 1 accesses the page again and hits in its TLB.</strong> A hit never reads the PTE, so core 1 can't see that it was cleared. The access goes to frame 0x1C4B7 as if nothing had happened, when it should have faulted.</li>
 </ol>
 <p>The OS therefore has to remove the old translation itself, with <code>INVLPG</code> on its own core and a shootdown for the others.</p>
-<p>A page-table entry that matters is almost always in the caches when the OS changes it. The walker loaded its line on the last TLB miss to that page (step 3 of <a href="#/page-walk/walk">What a Page Walk Does</a>), and the kernel reads the entry before it writes it, usually with an atomic exchange or compare-and-swap. The most common stores to an entry:</p>
+<p>A page-table entry that matters is almost always in the caches when the OS changes it. The walker loaded its line on the last TLB miss to that page (step 3 of <a href="#/walk-steps/walk">What a Page Walk Does</a>), and the kernel reads the entry before it writes it, usually with an atomic exchange or compare-and-swap. The most common stores to an entry:</p>
 <ul>
 <li><strong>Demand paging:</strong> the page-fault handler fills a not-present entry on the first touch of a heap or stack page, or once a file page has been read in.</li>
 <li><strong><code>fork</code>:</strong> the kernel clears R/W in every writable private entry of the parent, so parent and child share the frames read-only for copy-on-write. The first store to such a page faults, and the handler points the entry at a fresh copy with R/W set.</li>
@@ -42,7 +42,7 @@ addPages("vm", [
 <li><strong>Writeback of a shared file mapping:</strong> before writing a dirty page to disk, the kernel clears D and R/W, so it notices the next store to the page.</li>
 <li><strong>Moving pages:</strong> NUMA balancing, memory compaction, and <code>khugepaged</code> copy a page to another frame and change the frame number, or replace 512 page-table entries with one 2 MB entry.</li>
 </ul>
-<p>The walker stores to entries too: it sets A and D with atomic read-modify-writes through the same caches (step 4 of <a href="#/page-walk/walk">What a Page Walk Does</a>). Those stores only record use and never make a cached translation wrong.</p>
+<p>The walker stores to entries too: it sets A and D with atomic read-modify-writes through the same caches (step 4 of <a href="#/walk-steps/walk">What a Page Walk Does</a>). Those stores only record use and never make a cached translation wrong.</p>
 <p>Software has to remove the stale translation, but not after every store. A TLB entry is a snapshot of the leaf entry, with the permissions of every level above it, taken when the walk ran, and a hit uses the snapshot without reading memory. What matters is what a core can still do through the old snapshot:</p>
 <ul>
 <li><strong>The old snapshot allows more than the new entry,</strong> or sends the access to a different frame. A hit then does something the OS has ruled out, and nothing stops it, because no fault or walk happens. The change needs an invalidation.</li>
@@ -215,4 +215,4 @@ addPages("vm", [
     ]
   }
 }
-], "tlb");
+], "tlb-miss");
