@@ -102,12 +102,19 @@ addPages("hotds", [
 <p>Each step clears one set bit, and a number up to n has at most log<sub>2</sub>(n) + 1 bits. So a sum over a million elements reads at most 20 slots.</p>
 
 <h3 id="sec-update">Changing One Weight</h3>
-<p>When element i changes by some amount, every block that contains it has to change by the same amount. Which blocks are those? The first is slot i, whose block ends at i. To find the next one, let L be the lowest set bit of i, and look at the slots after i in turn:</p>
+<p>When element i changes by some amount, every block that contains it has to change by the same amount. Which blocks are those? The first is slot i, whose block ends at element i. The next one is always slot i + L, where L is the value of the lowest set bit of i. The slots in between, if there are any, can be skipped.</p>
+<p>Take element 4 first, because it has slots to skip. 4 is <code>100</code>, so L is 4, and the next slot is 4 + 4 = 8:</p>
 <ul>
-<li><strong>Slots i + 1 to i + L − 1 don't contain element i.</strong> Write such a slot as i + k, with k less than L. The bits of i below L are all 0, so the lowest set bit of i + k is the lowest set bit of k, which is at most k. The block is at most k long and ends at i + k, so it begins after i.</li>
-<li><strong>Slot i + L does.</strong> Adding L to a number whose lowest set bit is L carries into a higher bit, so the lowest set bit of i + L is at least 2L. Its block ends at i + L and is at least 2L long, so it reaches back over all of slot i's block.</li>
+<li><strong>Slots 5, 6 and 7 don't contain element 4.</strong> Their blocks are element 5, elements 5 to 6, and element 7. All of them begin after element 4.</li>
+<li><strong>Slot 8 does.</strong> Its block is elements 1 to 8.</li>
 </ul>
-<p>The same argument then continues from slot i + L. So: <strong>change slot i, add the lowest set bit, and repeat until i is past the end.</strong> For element 5 that gives 5, then 5 + 1 = 6, then 6 + 2 = 8. Look back at the picture of the bars: those are the three bars above element 5.</p>
+<p>Now element 5. 5 is <code>101</code>, so L is 1, and the next slot is 5 + 1 = 6. That is the very next slot, so there is nothing in between to skip. Slot 6 covers elements 5 to 6, so it does contain element 5. The same happens for every odd i, because L is then 1.</p>
+<p>Here is why it works for every i:</p>
+<ul>
+<li><strong>The slots between i and i + L don't contain element i.</strong> Write such a slot as i + k, where k is at least 1 and less than L. The bits of i below L are all 0, so the lowest set bit of i + k is the lowest set bit of k, which is at most k. The block is at most k long and ends at element i + k, so it begins after element i. If L is 1, there is no such k, and no slot is skipped.</li>
+<li><strong>Slot i + L does.</strong> Adding L to a number whose lowest set bit is L carries into a higher bit, so the lowest set bit of i + L is at least 2L. Its block ends at element i + L and is at least 2L long, so it reaches back over all of slot i's block.</li>
+</ul>
+<p>The same argument then continues from slot i + L. So: <strong>change slot i, add the lowest set bit, and repeat until i is past the end.</strong> For element 5 that gives slot 5, then 5 + 1 = 6, then 6 + 2 = 8. The last step skips slot 7, which holds only element 7. Look back at the picture of the bars: slots 5, 6 and 8 are the three bars above element 5.</p>
 <div class="anim" data-anim="hp-update"></div>
 <p>Each step moves the lowest set bit to a higher position, and there are at most log<sub>2</sub>(n) + 1 positions. So an update also touches at most 20 slots for a million elements.</p>
 
