@@ -50,24 +50,50 @@ addPages("hotds", [
 <p>The opposite extreme is to store only the weights themselves. Then a change is one write, and a pick has to add them up from the start, which is O(n) again. Running totals put all the work into the update, and plain weights put all of it into the pick. We need something in between, where both are O(log n).</p>
 
 <h3 id="sec-blocks">Store Sums of Blocks</h3>
-<p>A running total is expensive because it covers so much: the last one contains every element, so every change affects it. A single weight is cheap to update, and it says very little. So store sums of <em>blocks</em>, some short and some long. We want two things from them:</p>
+<p>A running total is expensive because it covers so much: the last one contains every weight, so every change affects it. A single weight is cheap to update, and it says very little. So store something in between: sums of a few neighboring weights. Three words are needed to describe that, and the rest of the page uses them all the time:</p>
+<ul>
+<li><strong>Element:</strong> one order's weight. Element 1 is the weight of the first order on the line, element 2 is the weight of the second, and so on. These are the inputs.</li>
+<li><strong>Block:</strong> a group of elements next to each other, such as elements 5 and 6. What we store for a block is one number, the sum of its elements.</li>
+<li><strong>Slot:</strong> one position in a second array, the array of sums. Each slot holds the sum of one block.</li>
+</ul>
+<p>So there are two arrays of the same length. Element 6 is the weight of one order. Slot 6 is a place in the other array, and it holds a sum of several weights. For the rest of the page, take eight orders with these weights:</p>
+<div class="tbl"><table>
+<thead><tr><th>Element</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr></thead>
+<tbody><tr><td>Weight in lots</td><td>5</td><td>3</td><td>7</td><td>2</td><td>6</td><td>4</td><td>1</td><td>8</td></tr></tbody>
+</table></div>
+<p>Which blocks should we store? We want two things from them:</p>
 <ul>
 <li>Any running total can be put together from a few blocks.</li>
 <li>Each element is in only a few blocks, so a change touches only a few numbers.</li>
 </ul>
-<p>Powers of two do this. Every number is a sum of a few powers of two, which is what writing it in binary means. To cover the first 6 elements, take a block of 4 and then a block of 2, because 6 is 4 + 2. A <strong>Fenwick tree</strong> is an array of exactly the blocks that this needs, one block per slot.</p>
-<p>The rule is: <strong>slot i holds the sum of a block that ends at element i, and the length of the block is the value of the lowest set bit of i.</strong> The <em>value</em> of the bit is meant, not its position. The slots and elements are numbered from 1, because 0 has no set bit and could not have a block.</p>
+<p>Block lengths that are powers of two do this, because every number is a sum of a few different powers of two. That is what writing it in binary means. Take the running total of the first 6 elements. 6 is 4 + 2, so lay down a block of 4 and then a block of 2, from left to right:</p>
+<ul>
+<li>The block of 4 covers elements 1, 2, 3 and 4. Its sum is 5 + 3 + 7 + 2 = 17.</li>
+<li>The block of 2 covers the next two, elements 5 and 6. Its sum is 6 + 4 = 10.</li>
+</ul>
+<p>The running total is 17 + 10 = 27. Each block is stored in the slot with the same number as the block's <em>last</em> element. The block of 4 ends at element 4, so its sum is in slot 4. The block of 2 ends at element 6, so its sum is in slot 6.</p>
+<p>That is why slot 6 covers elements 5 and 6 and not all six: elements 1 to 4 are already in slot 4. The slot number says where the block ends, and the block reaches <em>back</em> from there. Slot 6 has a block of length 2, so count two elements back, beginning with element 6 itself: 6, then 5. The order doesn't matter for the sum, so we write it as "5 to 6".</p>
+<p>How long is the block in a given slot? The longer pieces are laid down first, so the piece that ends at element 6 is the smallest power of two in 4 + 2, which is 2. In binary, 6 is <code>110</code>, and its smallest power of two is its lowest set bit. The same holds for every slot, which gives the rule for slot number i:</p>
+<ul>
+<li><strong>Where the block ends:</strong> at element i.</li>
+<li><strong>How many elements it has:</strong> the value of the lowest set bit of i. The <em>value</em> of the bit is meant, not its position, so for <code>110</code> it is 2.</li>
+</ul>
+<p>An array of sums that follows this rule is a <strong>Fenwick tree</strong>. Here are all eight slots:</p>
 <div class="tbl"><table>
-<thead><tr><th>Slot</th><th>In binary</th><th>Value of the lowest set bit</th><th>Elements in its block</th></tr></thead>
+<thead><tr><th>Slot number i</th><th>i in binary</th><th>Number of elements in the block (value of the lowest set bit)</th><th>Elements in the block (the last one is element i)</th><th>Sum stored in the slot, in lots</th></tr></thead>
 <tbody>
-<tr><td>4</td><td><code>100</code></td><td>4</td><td>1 to 4</td></tr>
-<tr><td>5</td><td><code>101</code></td><td>1</td><td>5</td></tr>
-<tr><td>6</td><td><code>110</code></td><td>2</td><td>5 to 6</td></tr>
-<tr><td>7</td><td><code>111</code></td><td>1</td><td>7</td></tr>
-<tr><td>8</td><td><code>1000</code></td><td>8</td><td>1 to 8</td></tr>
+<tr><td>1</td><td><code>1</code></td><td>1</td><td>1</td><td>5</td></tr>
+<tr><td>2</td><td><code>10</code></td><td>2</td><td>1 to 2</td><td>5 + 3 = 8</td></tr>
+<tr><td>3</td><td><code>11</code></td><td>1</td><td>3</td><td>7</td></tr>
+<tr><td>4</td><td><code>100</code></td><td>4</td><td>1 to 4</td><td>5 + 3 + 7 + 2 = 17</td></tr>
+<tr><td>5</td><td><code>101</code></td><td>1</td><td>5</td><td>6</td></tr>
+<tr><td>6</td><td><code>110</code></td><td>2</td><td>5 to 6</td><td>6 + 4 = 10</td></tr>
+<tr><td>7</td><td><code>111</code></td><td>1</td><td>7</td><td>1</td></tr>
+<tr><td>8</td><td><code>1000</code></td><td>8</td><td>1 to 8</td><td>5 + 3 + 7 + 2 + 6 + 4 + 1 + 8 = 36</td></tr>
 </tbody>
 </table></div>
-<p>For the rest of the page, take eight elements with the weights 5, 3, 7, 2, 6, 4, 1 and 8. Slot 6 holds 6 + 4 = 10, and slot 4 holds 5 + 3 + 7 + 2 = 17.</p>
+<p>Slots and elements are both numbered from 1 here. The number 0 has no set bit, so a slot 0 would have a block with no elements.</p>
+<p>The picture shows the same thing. The elements are at the bottom, and each bar above them is one slot, drawn over the elements that it sums:</p>
 <div class="anim" data-anim="hp-blocks"></div>
 <p>It is called a tree because short blocks lie inside longer ones, but there are no nodes and no pointers. Each slot is one number, and the whole tree is one array with as many numbers as there are elements. The elements stay in their own array and don't know about it. So it can be allocated at startup, and nothing here ever calls <code>malloc</code>.</p>
 <p>The code needs the value of the lowest set bit, and <code>i &amp; -i</code> gives it. Negating a number in binary flips all the bits and adds 1. The zeros below the lowest set bit become ones, and the added 1 carries through them and back into that bit's place. So <code>-i</code> has the same lowest set bit as <code>i</code>, and above it every bit is flipped. The AND keeps only the one bit that they share. For 6, that is <code>0110 &amp; 1010 = 0010</code>, which is 2.</p>
