@@ -1,5 +1,5 @@
 /* Section: C++ Memory and Ownership
-   The second of three regions on what C++ compiles to. Each page lives in its
+   The second of four regions on what C++ compiles to. Each page lives in its
    own file, loaded after this one in index.html.
    Sizes and layouts are for GCC 15, libstdc++ 15 and glibc 2.43 on x86-64
    Linux unless a page says otherwise. Writing rules: tools/STYLE.md. */
@@ -7,23 +7,21 @@
 section({
   id: "cppm",
   name: "C++ Memory and Ownership",
-  cap: "Copies, lifetimes, the heap, containers, and smart pointers",
+  cap: "Copies, lifetimes, the heap, and smart pointers",
   sections: [{ id: "pages", label: "How the Pages Fit Together" }],
   body: `
 <p>In C, who frees a block of memory is a convention, kept in comments and in your head. In C++ it is part of the type: a class that owns memory frees it in its destructor, and its copy and move operations say what happens to the memory when the object is copied or handed on. That makes two questions worth asking about any C++ object. Which of its bytes are in the object itself and which are on the heap, and who is responsible for the heap ones? These pages answer both, from a single returned struct down to the allocator's chunk headers, and count what each answer costs in allocations, copied bytes and cache lines.</p>
 <p>They rely on <a href="#/r/cpph">C++ Objects and Construction</a> for when constructors and destructors run. The runtime mechanisms and measured costs come after, in <a href="#/r/cppr">C++ Dispatch, Runtime and Cost</a>.</p>
 
 <h3 id="sec-pages">How the Pages Fit Together</h3>
-<p>The pages go from copying one object, to a class that owns memory, to where that memory comes from, and then to the library types built on all of it.</p>
+<p>The pages go from copying one object, to a class that owns memory, to where that memory comes from, and then to the smart pointers that put ownership in a type.</p>
 <p><a href="#/cpp-elision">Returning Objects and Copy Elision</a> covers initializing one object from another when no copy happens: when C++17 guarantees that no temporary exists, and how objects are returned without copies.</p>
 <p><a href="#/cpp-copies">What Copies and Moves Compile To</a> covers the calls that do happen: what the implicit copy and move constructors compile to, and what a move actually copies.</p>
 <p><a href="#/cpp-lifetime">Object Lifetime and RAII</a> applies that picture to one class, <code>std::vector</code>. The vector is a small handle whose elements live on the heap, so something must free them when the handle dies, and that is why the class needs a destructor. A shallow copy of the handle would free the buffer twice, which is why it needs a copy constructor and copy assignment, then move operations to avoid copying at all. The rules of three, five and zero, and the destructor calls on exception paths, fall out of that one example.</p>
 <p><a href="#/cpp-heap">From New to Malloc</a> follows the vector's buffer to where it comes from: <code>new</code> to <code>operator new</code> to <code>malloc</code>, the hidden count in front of an array, and constructing objects in memory you already have.</p>
 <p><a href="#/cpp-malloc">Inside the Allocator</a> opens glibc's <code>malloc</code>: the chunk headers, the bins of free chunks, and the path a request and a free take through them.</p>
-<p><a href="#/cpp-heap-growth">Heap Growth and the Hot Path</a> covers the <code>brk</code> and <code>mmap</code> calls that get memory from the kernel, arenas and fragmentation, and ends with why latency-sensitive code keeps <code>malloc</code> off the hot path and what it uses instead.</p>
-<p><a href="#/cpp-containers">Vectors, Strings and Arrays in Memory</a> uses the lifetime and allocator pages to show each standard container as a handle plus heap blocks, starting with the contiguous ones: vector's three pointers and its growth, short strings stored inside the handle, and <code>std::array</code> with no handle at all.</p>
-<p><a href="#/cpp-nodes">Nodes, Hash Tables and Deques</a> covers the rest: list and map nodes, hash buckets, the priority queue's heap, deque's map of chunks, and what one element costs in heap bytes and cache lines.</p>
 <p><a href="#/cpp-smart">Smart Pointers</a> applies the same lifetime rules to ownership itself: <code>unique_ptr</code> as a pointer with a destructor and no other cost, and <code>shared_ptr</code> as a pointer plus a heap control block with atomic counts, which is where the first real run-time cost appears.</p>
+<p>The story of the heap continues in <a href="#/r/cppc">C++ Containers Under the Hood</a>, which covers how the heap grows, why latency-sensitive code avoids it, and what every standard container looks like in memory.</p>
 `,
   practice: {
     guided: [

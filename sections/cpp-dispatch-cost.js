@@ -1,5 +1,5 @@
 /* Section: C++ Dispatch, Runtime and Cost
-   The third of three regions on what C++ compiles to. Each page lives in its
+   The last of four regions on what C++ compiles to. Each page lives in its
    own file, loaded after this one in index.html.
    Sizes and layouts are for GCC 15, libstdc++ 15 and glibc 2.43 on x86-64
    Linux unless a page says otherwise. Writing rules: tools/STYLE.md. */

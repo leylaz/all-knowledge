@@ -576,7 +576,7 @@ function subpStatus(a, runs, cycles, c) {
 }
 
 function initAnims(root) {
-  const kinds = { steps: animSteps, cycles: animCycles, heap: animHeap, deque: animDeque };
+  const kinds = { steps: animSteps, cycles: animCycles, heap: animHeap, deque: animDeque, figure: animFigure };
   root.querySelectorAll(".anim[data-anim]").forEach(el => {
     const a = ANIMS[el.dataset.anim];
     if (!a || el.dataset.ready || !kinds[a.kind]) return;
@@ -963,6 +963,13 @@ function animDeque(el, a) {
   });
   init();
   draw();
+}
+
+/* One still drawing with a title and a caption (js/containers.js). */
+function animFigure(el, a) {
+  const name = a.title.replace(/</g, "&lt;");
+  el.innerHTML = `<p class="calc-title">${name}</p>
+    <div class="anim-fig"><svg viewBox="0 0 680 ${a.height}" role="img" aria-label="${name}" style="font-family:var(--sans)">${mfDraw(a.height, a.svg())}</svg></div><p class="anim-cap">${a.cap}</p>`;
 }
 
 function animSteps(el, a) {

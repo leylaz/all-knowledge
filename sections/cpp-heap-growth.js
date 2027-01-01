@@ -1,12 +1,12 @@
-/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
+/* Page of the region C++ Containers Under the Hood (cppc), registered with addPages().
    Heap Growth and the Hot Path: brk and mmap, arenas, fragmentation, allocation on hot paths, jemalloc and tcmalloc.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cppm", [
+addPages("cppc", [
 {
   id: "cpp-heap-growth",
-  region: "cppm",
+  region: "cppc",
   title: "Heap Growth and the Hot Path",
   sections: [
     { id: "top", label: "The Top Chunk and brk" },

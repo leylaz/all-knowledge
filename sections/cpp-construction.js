@@ -1,5 +1,5 @@
 /* Section: C++ Objects and Construction
-   The first of three regions on what the compiler and runtime turn C++ into,
+   The first of four regions on what the compiler and runtime turn C++ into,
    told for a C programmer. Each page lives in its own file (sections/cpp-*.js),
    loaded after this one in index.html. Usage rules live in Using C++ and the STL.
    Sizes and layouts are for GCC 15, libstdc++ 15 and glibc 2.43 on x86-64
@@ -53,7 +53,7 @@ section({
 </table></div>
 
 <h3 id="sec-pages">How the Pages Fit Together</h3>
-<p>The pages are in an order where each one uses only what the earlier ones explained. The next regions, <a href="#/r/cppm">C++ Memory and Ownership</a> and <a href="#/r/cppr">C++ Dispatch, Runtime and Cost</a>, build on them.</p>
+<p>The pages are in an order where each one uses only what the earlier ones explained. The next regions, <a href="#/r/cppm">C++ Memory and Ownership</a>, <a href="#/r/cppc">C++ Containers Under the Hood</a> and <a href="#/r/cppr">C++ Dispatch, Runtime and Cost</a>, build on them.</p>
 <p><a href="#/cpp-objects">Objects and Calls</a> starts with the smallest translation: a class with no virtual functions is a C struct, and a member function is a C function with a hidden <code>this</code> pointer. From there it covers how overloaded names become distinct linker symbols, and why references are pointers in the ABI.</p>
 <p><a href="#/cpp-ctor">Constructors and Destructors</a> adds the calls you don't write: where the compiler inserts constructor and destructor calls, including for temporaries, members and bases, and in what order. Everything later relies on this picture of objects as bytes plus compiler-inserted calls.</p>
 <p><a href="#/cpp-member-init">Member Initializer Lists</a> looks inside one of those constructor calls. Every member is built before the body runs, so the initializer list decides how each member starts, and const members, reference members and members with no default constructor can only be set there.</p>

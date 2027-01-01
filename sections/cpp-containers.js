@@ -1,12 +1,12 @@
-/* Page of the region C++ Memory and Ownership (cppm), registered with addPages().
-   Vectors, Strings and Arrays in Memory: handles, vector, growth, invalidation, string SSO, array.
+/* Page of the region C++ Containers Under the Hood (cppc), registered with addPages().
+   Vectors, Strings and Arrays in Memory: handles, vector, growth, invalidation, string SSO, array, span, optional, packed bits.
    Sizes, layouts and assembly are for GCC 15 and libstdc++ on x86-64 Linux
    (Itanium C++ ABI) unless the page says otherwise. Writing rules: tools/STYLE.md. */
 
-addPages("cppm", [
+addPages("cppc", [
 {
   id: "cpp-containers",
-  region: "cppm",
+  region: "cppc",
   title: "Vectors, Strings and Arrays in Memory",
   sections: [
     { id: "sizes", label: "The Handle and the Heap" },
@@ -14,15 +14,18 @@ addPages("cppm", [
     { id: "growth", label: "Vector Growth and Amortized Cost" },
     { id: "invalidation", label: "Iterator and Pointer Invalidation" },
     { id: "sso", label: "Short Strings" },
-    { id: "array", label: "std::array: No Handle at All" }
+    { id: "array", label: "std::array: No Handle at All" },
+    { id: "views", label: "string_view and span: Borrowed Memory" },
+    { id: "optional", label: "optional: A Value and a Flag" },
+    { id: "bits", label: "vector<bool> and bitset: Packed Bits" }
   ],
   body: `
-<p>This page starts with what every standard container has in common, a small handle that owns memory on the heap, and then takes apart the ones that keep their elements in one contiguous block. The containers built from many blocks are on the next page, <a href="#/cpp-nodes">Nodes, Hash Tables and Deques</a>.</p>
+<p>This page starts with what every standard container has in common, a small handle that owns memory on the heap, and then takes apart the ones that keep their elements in one contiguous block. The containers built from many blocks come after it: <a href="#/cpp-nodes">lists, maps and sets</a>, <a href="#/cpp-hash">hash tables</a>, and <a href="#/cpp-deque">deques, queues and heaps</a>.</p>
 
 <h3 id="sec-sizes">The Handle and the Heap</h3>
 <p>A C++ container has to have a size known at compile time, because the compiler must reserve stack space for a local <code>std::vector</code> or lay it out inside a struct before anyone knows how many elements it will hold. So every container except <code>std::array</code> is split in two: a small fixed-size <em>handle</em>, which is what <code>sizeof</code> measures and what lives wherever you declared the variable, and a variable amount of memory on the heap that the handle points to and owns. The handle's constructor gets that memory through <code>std::allocator&lt;T&gt;</code>, which calls <code>operator new</code>, which calls <code>malloc</code> (the whole path is on <a href="#/cpp-heap/new">the heap page</a>), and its destructor gives it back. That ownership is the reason containers need destructors, copy constructors and moves at all, which <a href="#/cpp-lifetime/handle">the lifetime page</a> derives.</p>
 <p>So <code>sizeof</code> measures only the inline footprint, and it is a compile-time constant: a <code>std::vector&lt;int&gt;</code> is 24 B empty and still 24 B after <code>reserve(1000)</code>. Reaching an element means loading the handle's data pointer first and then the element, a pointer chase that can cost a second cache miss when the handle and the elements are both cold.</p>
-<p>The handle sizes below were printed with <code>sizeof</code> on GCC 15.2 and libstdc++ 15. Each one follows from the members in the library headers, and the sections below and <a href="#/cpp-nodes">the next page</a> take them apart.</p>
+<p>The handle sizes below were printed with <code>sizeof</code> on GCC 15.2 and libstdc++ 15. Each one follows from the members in the library headers, and the sections below and the next three pages take them apart.</p>
 <div class="tbl"><table>
 <thead><tr><th>Type</th><th>sizeof the handle</th><th>What the handle holds</th><th>Where the elements live</th></tr></thead>
 <tbody>
@@ -36,6 +39,10 @@ addPages("cppm", [
 <tr><td><code>deque&lt;T&gt;</code></td><td>80 B</td><td>map pointer, map size, two 32 B iterators</td><td>512 B heap chunks plus a heap array of chunk pointers</td></tr>
 <tr><td><code>priority_queue&lt;T&gt;</code></td><td>32 B</td><td>a <code>vector&lt;T&gt;</code> and the comparator (1 B padded to 8 B)</td><td>the vector's heap block</td></tr>
 <tr><td><code>queue&lt;T&gt;</code>, <code>stack&lt;T&gt;</code></td><td>80 B</td><td>a <code>deque&lt;T&gt;</code></td><td>the deque's chunks</td></tr>
+<tr><td><code>forward_list&lt;T&gt;</code></td><td>8 B</td><td>a pointer to the first node</td><td>one heap node per element</td></tr>
+<tr><td><code>flat_map&lt;K, V&gt;</code> (C++23)</td><td>48 B</td><td>a <code>vector&lt;K&gt;</code> and a <code>vector&lt;V&gt;</code></td><td>two heap blocks</td></tr>
+<tr><td><code>vector&lt;bool&gt;</code></td><td>40 B</td><td>two bit iterators (word pointer and bit offset, 16 B each) and an end pointer</td><td>one heap block, 1 bit per element</td></tr>
+<tr><td><code>bitset&lt;N&gt;</code></td><td>N bits rounded up to a multiple of 8 B</td><td>the bits themselves</td><td>inside the object, no heap</td></tr>
 <tr><td><code>optional&lt;T&gt;</code></td><td>sizeof(T) + 1 B, rounded up to alignof(T) (16 B for <code>double</code>)</td><td>the value and an engaged flag</td><td>inside the object</td></tr>
 <tr><td><code>unique_ptr&lt;T&gt;</code>, <code>shared_ptr&lt;T&gt;</code></td><td>8 B, 16 B</td><td>see <a href="#/cpp-smart">Smart Pointers</a></td><td>the owned object (and a control block)</td></tr>
 <tr><td><code>function&lt;Sig&gt;</code></td><td>32 B</td><td>16 B buffer, manager pointer, invoker pointer</td><td>the buffer, or the heap when the callable doesn't fit (<a href="#/cpp-templates/function">details</a>)</td></tr>
@@ -64,6 +71,7 @@ addPages("cppm", [
   pointer _M_finish;           <span class="cm">// one past the last element in use, offset 8</span>
   pointer _M_end_of_storage;   <span class="cm">// one past the end of the block, offset 16</span>
 };</code></pre>
+<div class="anim" data-anim="mem-vector"></div>
 <p>Pointers win because the operations a vector does most are pointer operations. <code>begin()</code> and <code>end()</code> return <code>_M_start</code> and <code>_M_finish</code> with no arithmetic, <code>push_back</code> constructs at <code>_M_finish</code> and bumps it, and "is it full" is <code>_M_finish == _M_end_of_storage</code>. Counts are derived on demand: <code>size()</code> is <code>_M_finish - _M_start</code>, and C pointer subtraction divides the byte difference by <code>sizeof(T)</code>. GCC 15 at <code>-O2</code>:</p>
 <pre><code>std::size_t vsize(const std::vector&lt;double&gt;&amp; v) { return v.size(); }
 std::size_t vcap(const std::vector&lt;double&gt;&amp; v)  { return v.capacity(); }
@@ -86,6 +94,7 @@ vcap:   mov  rax, QWORD PTR 16[rdi]    <span class="cm">// _M_end_of_storage ins
 <li>Move each old element into the new block if T's move constructor is <code>noexcept</code> (libstdc++ calls this relocation and uses one <code>memcpy</code> for trivially copyable types), otherwise copy each one.</li>
 <li>Destroy the old elements, free the old block, and point the three pointers at the new one.</li>
 </ol>
+<div class="anim" data-anim="mem-growth"></div>
 <p>Step 3's condition is where the rule "mark move constructors <code>noexcept</code>" comes from. <code>push_back</code> promises the strong exception guarantee: if it throws, the vector is unchanged. If a move constructor threw halfway through step 3, some elements would already be moved out of the old block, and moving them back could throw too, so there would be no way to restore the old state. Copies leave the old elements intact, so a throwing copy can simply be abandoned. The library therefore moves only when moves can't throw, through <code>std::move_if_noexcept</code>, and a <code>std::string</code> member with a non-<code>noexcept</code> move constructor turns every reallocation into a full copy of every string.</p>
 <p>Doubling makes <code>push_back</code> amortized O(1), even though a single call that triggers growth costs O(n). Starting empty, the capacity runs through 1, 2, 4, 8, … (printing <code>capacity()</code> after each <code>push_back</code> on GCC 15 gives 1 2 4 8 16 32 64 128). Reaching n = 2<sup>k</sup> elements has reallocated at sizes 1, 2, 4, …, 2<sup>k−1</sup>, and each reallocation moves every element present:</p>
 <div class="math chain"><span>\\(\\displaystyle \\text{moves} = \\sum_{j=0}^{k-1} 2^j \\)</span><span>\\(\\displaystyle = 2^k - 1 \\)</span><span>\\(\\displaystyle = n - 1 \\)</span><span>\\(\\displaystyle \\lt n \\)</span></div>
@@ -126,6 +135,7 @@ union {                             <span class="cm">// offset 16, 16 B</span>
   _CharT    _M_local_buf[_S_local_capacity + 1];   <span class="cm">// 15 chars + NUL, for short strings</span>
   size_type _M_allocated_capacity;                 <span class="cm">// heap capacity, for long strings</span>
 };</code></pre>
+<div class="anim" data-anim="mem-string"></div>
 <p>A short string doesn't need a capacity field, because its capacity is fixed at 15, and a long string doesn't need a local buffer, so the two share the last 16 B. One byte must hold the terminating NUL that <code>c_str()</code> promises, which is why the limit is 15 chars rather than 16. A test program shows it: a 10-char string's <code>data()</code> is the object's own address + 16 B, an empty string reports <code>capacity()</code> 15, and a 16-char string is on the heap with capacity 16, a 17 B request in a 32 B malloc chunk.</p>
 <p>libstdc++ keeps <code>_M_p</code> pointing at the text even when the text is inside the object, so <code>data()</code> and <code>size()</code> compile to one load each with no branch:</p>
 <pre><code>sdata:  mov  rax, QWORD PTR [rdi]     <span class="cm">// _M_p, wherever the text is</span>
@@ -134,6 +144,7 @@ ssize:  mov  rax, QWORD PTR 8[rdi]    <span class="cm">// _M_string_length</span
 
 <h3 id="sec-array">std::array: No Handle at All</h3>
 <p>When the element count is a compile-time constant, there is nothing to put on the heap and nothing to own. <code>std::array&lt;T, N&gt;</code> is a struct whose only member is a C array <code>T _M_elems[N]</code>, so <code>sizeof(std::array&lt;int, 4&gt;)</code> is 16 B, the same as <code>int[4]</code>. It is an aggregate with no constructor or destructor of its own, which is why <code>std::array&lt;int, 8&gt; a{};</code> is brace initialization of the C array inside it. The only oddity is <code>std::array&lt;int, 0&gt;</code>, which is 1 B because every complete object needs a distinct address.</p>
+<div class="anim" data-anim="mem-array"></div>
 <p>Indexing generates exactly what a C array does:</p>
 <pre><code>int aget(const std::array&lt;int, 8&gt;&amp; a, std::size_t i) { return a[i]; }
 int cget(const int (&amp;a)[8], std::size_t i)          { return a[i]; }
@@ -151,7 +162,35 @@ amake:  pxor    xmm0, xmm0
         ret</code></pre>
 <p>The flip side is that moving a <code>std::array</code> moves each element, so for <code>int</code> it is a full copy of N × 4 B, while moving a <code>vector</code> copies three pointers whatever its size. A <code>std::array</code> also lives where it is declared, so a large one as a local can overflow the 8 MiB default stack.</p>
 
-<p class="refs">References: libstdc++ 15 headers <code>bits/stl_vector.h</code>, <code>bits/vector.tcc</code>, <code>bits/basic_string.h</code>, <code>bits/stl_tree.h</code>, <code>bits/stl_list.h</code>, <code>bits/hashtable.h</code>, <code>bits/stl_deque.h</code> · sizes, allocations and assembly checked with GCC 15.2 (<code>-std=c++20 -O2</code>, x86-64) and glibc 2.43 on Ubuntu · System V AMD64 ABI (struct return in memory) · ISO C++ [container.reqmts] · libc++ (LLVM main) <code>&lt;string&gt;</code> (<code>__min_cap</code>) · Microsoft STL (main) <code>&lt;xstring&gt;</code> (<code>_BUF_SIZE</code>) and <code>&lt;vector&gt;</code> (<code>_Calculate_growth</code>)</p>
+<h3 id="sec-views">string_view and span: Borrowed Memory</h3>
+<p>A function that only reads some characters shouldn't care who owns them. If its parameter is a <code>const std::string&amp;</code>, a caller holding a literal or a slice of a packet buffer has to build a <code>std::string</code> first, which copies the text and may call <code>malloc</code>, just to have it read once. C solved this by passing a pointer and a length as two arguments. <code>std::string_view</code> and <code>std::span&lt;T&gt;</code> are that pair as one 16 B object.</p>
+<div class="anim" data-anim="mem-span"></div>
+<p>The pair is trivially copyable and at most 16 B, so the System V ABI passes it in two registers, and a call with a <code>string_view</code> is as cheap as the C version. Taking a slice is an add and a subtract on those two words, with no allocation, which is why parsers are built on it. When the length is a compile-time constant, <code>std::span&lt;int, 4&gt;</code> moves it into the type and shrinks to the 8 B pointer.</p>
+<p>What's missing from the layout is ownership. The view has no destructor and no way to keep the memory alive, so it is only as good as the block it points into. It dangles when that block is freed or when the vector behind it reallocates. <code>std::string_view v = make_name();</code> is the classic bug: the temporary string dies at the semicolon and takes its characters with it. Use views as function parameters, where the caller's object outlives the call, and be careful about storing one in a class.</p>
+
+<h3 id="sec-optional">optional: A Value and a Flag</h3>
+<p>"There may be no result" needs a representation. C code returns a null pointer, which means the result has to live somewhere with an address, or a special value such as −1, which works only if −1 can never be a real answer. <code>std::optional&lt;T&gt;</code> stores the answer to "is there one?" next to the value: storage for a T, then a <code>bool</code>. Both are inside the object, so returning an optional never allocates.</p>
+<div class="anim" data-anim="mem-optional"></div>
+<p>The storage is a union member rather than a plain T, so that an empty optional can exist without constructing a T. That matters when T is a class whose constructor does work or that has no default constructor. The cost is the flag plus alignment: 1 B becomes 8 B next to a <code>double</code>, and 4 B next to an <code>int</code>. For one return value that is nothing. For a large array of optionals it can double the memory, and then a sentinel value or a separate bitmap of flags is the better layout.</p>
+
+<h3 id="sec-bits">vector&lt;bool&gt; and bitset: Packed Bits</h3>
+<p>A <code>bool</code> takes a whole byte, because a byte is the smallest thing that has an address. For a large set of flags, 7 of every 8 bits are then wasted, along with the cache they occupy. <code>std::vector&lt;bool&gt;</code> is a special case in the standard library that packs 8 flags into each byte, and libstdc++ stores them in 64-bit words.</p>
+<div class="anim" data-anim="mem-bits"></div>
+<p>Packing breaks the thing every other vector offers, an address per element. There is no <code>bool*</code> to a bit, so <code>v[i]</code> can't return a <code>bool&amp;</code>. It returns a small proxy object holding a word pointer and a mask, and it is why <code>auto x = v[0];</code> gives you a live handle to the bit and not a copy of it. Reading a bit takes a load plus some arithmetic to find the word and mask the bit:</p>
+<pre><code>bool vb(const std::vector&lt;bool&gt;&amp; v, std::size_t i) { return v[i]; }
+
+vb:     ...
+        mov   rdx, QWORD PTR [rax]           <span class="cm">// the word array</span>
+        shr   rdi, 6                         <span class="cm">// word number = i / 64</span>
+        mov   eax, 1
+        sal   rax, cl                        <span class="cm">// mask = 1 &lt;&lt; (i % 64)</span>
+        and   rax, QWORD PTR [rdx+rdi*8]     <span class="cm">// load the word, keep one bit</span>
+        setne al
+        ret</code></pre>
+<p>Writing a bit is a read, a change and a write of the whole word, so two threads that set different elements of a <code>vector&lt;bool&gt;</code> race with each other, which no other vector does. Use <code>vector&lt;char&gt;</code> when threads write different flags or when you need real references.</p>
+<p><code>std::bitset&lt;N&gt;</code> is the same packing with the size fixed at compile time, so it relates to <code>vector&lt;bool&gt;</code> as <code>array</code> does to <code>vector</code>: no handle, no heap, just ⌈N / 64⌉ words in the object (<code>bitset&lt;100&gt;</code> is 16 B). Its strength is working on 64 flags at a time. <code>&amp;</code>, <code>|</code> and <code>count()</code> go word by word, which makes it the natural type for a scheduler's ready mask in a core model.</p>
+
+<p class="refs">References: libstdc++ 15 headers <code>bits/stl_vector.h</code>, <code>bits/vector.tcc</code>, <code>bits/basic_string.h</code>, <code>bits/stl_tree.h</code>, <code>bits/stl_list.h</code>, <code>bits/hashtable.h</code>, <code>bits/stl_deque.h</code>, <code>bits/stl_bvector.h</code>, <code>bitset</code>, <code>optional</code>, <code>span</code> · sizes, allocations and assembly checked with GCC 15.2 (<code>-std=c++20 -O2</code>, x86-64) and glibc 2.43 on Ubuntu · System V AMD64 ABI (struct return in memory) · ISO C++ [container.reqmts] · libc++ (LLVM main) <code>&lt;string&gt;</code> (<code>__min_cap</code>) · Microsoft STL (main) <code>&lt;xstring&gt;</code> (<code>_BUF_SIZE</code>) and <code>&lt;vector&gt;</code> (<code>_Calculate_growth</code>)</p>
 `,
   practice: {
     guided: [
