@@ -1,8 +1,8 @@
 /* Pictures for the region Data Structures for the Hot Path (hotds): fixed
    node arrays, the open-addressing table, the LRU cache, packed arrays, the
    Fenwick tree, the design framework (hp-d-*), the chunk reader (hp-c-*), the
-   bounded queue (hp-q-*), k smallest (hp-k-*) and the sweep over ranges
-   (hp-i-*). Added to ANIMS (js/visual.js) as hp-*, drawn with the mf* helpers
+   bounded queue (hp-q-*), k smallest (hp-k-*), the sweep over ranges
+   (hp-i-*), the two linked tables (hp-b-*) and the cut window (hp-w-*). Added to ANIMS (js/visual.js) as hp-*, drawn with the mf* helpers
    and colors of js/containers.js, which loads first.
    The walk-throughs run the same algorithm as the C++ on the page and draw each
    state it passes through, so a picture can't disagree with the code.
@@ -609,6 +609,107 @@ const hpITie = (() => {
   return f;
 })();
 
+/* ---------- Two linked tables: orders rolled up into batches ----------
+   Runs the page's open() and close() on small tables with the page's hash, and
+   keeps a copy of both tables after each line. */
+const HP_OPENS = [[5012, 71, 100], [8840, 71, 130], [3307, 90, 145], [6621, 71, 160]], HP_CLOSES = [[8840, 170], [3307, 210], [5012, 250]];
+const HP_BKEY = { spill: "ID and times", rbp: "batch ID, the link", local: "orders still open", pad: "empty slot" };
+const hpAt = (t, id, bits) => { let i = hpHome(id, bits); while (t[i] && t[i].id !== id) i = (i + 1) & (t.length - 1); return i; };
+const hpRoll = (() => {
+  const o = Array(8).fill(null), b = Array(4).fill(null), st = [], copy = t => t.map(e => e && Object.assign({}, e));
+  const snap = more => st.push(Object.assign({ o: copy(o), b: copy(b) }, more));
+  snap({});
+  HP_OPENS.forEach(([id, batch, t]) => {
+    const i = hpAt(o, id, 3), j = hpAt(b, batch, 2), fresh = !b[j];
+    o[i] = { id, batch, open: t, close: 0 };
+    if (fresh) b[j] = { id: batch, n: 0, first: t, last: 0 };
+    b[j].n++;
+    snap({ kind: "open", id, batch, t, i, j, fresh });
+  });
+  HP_CLOSES.forEach(([id, t]) => {
+    const i = hpAt(o, id, 3), batch = o[i].batch, j = hpAt(b, batch, 2);
+    o[i].close = t; b[j].last = Math.max(b[j].last, t); b[j].n--;
+    snap({ kind: "close", id, batch, t, i, j });
+  });
+  return st;
+})();
+const hpOrderCols = (s, y, hl) => hpCols(16, y, 81, s.o.map((e, i) => ["slot " + i, e
+  ? [["spill", "id", e.id, hl === i], ["rbp", "batch", e.batch, hl === i], ["spill", "open", e.open, hl === i], ["spill", "close", e.close, hl === i]]
+  : [["pad", ""], ["pad", ""], ["pad", ""], ["pad", ""]]]));
+const hpBatchCols = (s, y, hl) => hpCols(16, y, 162, s.b.map((e, i) => ["slot " + i, e
+  ? [["spill", "id", e.id, hl === i], ["local", "still open", e.n, hl === i], ["spill", "first open", e.first, hl === i], ["spill", "last close", e.last, hl === i]]
+  : [["pad", ""], ["pad", ""], ["pad", ""], ["pad", ""]]]));
+/* Both tables. s.i and s.j are the slots that the line touched. */
+function hpRollSvg(s, note, raw) {
+  const link = s.i !== undefined && s.j !== undefined, x = 16 + s.i * 81 + 36, tx = 16 + s.j * 162 + 138;
+  const svg = mfText(16, 18, "Order table", "hd") + hpOrderCols(s, 42, s.i) + mfText(16, 160, "Batch table", "hd") + hpBatchCols(s, 186, s.j) +
+    (link ? mfTo(`M${x},133 C${x},162 ${tx},146 ${tx},183`) : "") + (note ? hpMid(340, 297, note, "ptr") : "");
+  return raw ? svg : hpDraw(330, svg, HP_BKEY);
+}
+const hpAnswer = (s, id) => { const e = s.b.find(v => v && v.id === id); return [e.first, e.n ? 0 : e.last, e]; };
+const hpRollTrace = (() => {
+  const last = hpRoll[hpRoll.length - 1], pl = n => n === 1 ? "1 order is" : n + " orders are";
+  const f = hpRoll.map(s => {
+    const b = s.b[s.j];
+    return !s.kind ? { label: "Start", cap: "Four lines in the open file, so the order table has 2 × 4 = 8 slots. The batch table starts with 4 in this small example.", svg: () => hpRollSvg(s) }
+      : s.kind === "open" ? { label: `Open ${s.id}`, svg: () => hpRollSvg(s), cap: `Order ${s.id} goes to slot ${s.i}, together with its batch, ${s.batch}. ` + (s.fresh ? `Batch ${s.batch} is new, so its first open is ${s.t} and its count starts at 1.` : `Batch ${s.batch} already opened at ${b.first}, which is earlier, so only its count changes, to ${b.n}.`) }
+        : { label: `Close ${s.id}`, svg: () => hpRollSvg(s), cap: `The line has an order ID and a time. Order ${s.id} is in slot ${s.i}, and the slot says batch ${s.batch}. The batch's last close becomes ${s.t}, and ${pl(b.n)} still open.` };
+  });
+  [90, 71].forEach(id => {
+    const [a, z, e] = hpAnswer(last, id), j = last.b.indexOf(last.b.find(v => v && v.id === id));
+    f.push({ label: `Ask for batch ${id}`, svg: () => hpRollSvg(Object.assign({}, last, { i: undefined, j }), `batch ${id}: (${a}, ${z})`),
+      cap: e.n ? `The count is ${e.n}, so an order of this batch is still open and the end is 0. The last close so far, ${e.last}, isn't reported.` : `The count is 0, so the last close, ${e.last}, is the end of the batch. One lookup, and the orders weren't read.` });
+  });
+  return f;
+})();
+/* The batch table doubles: batches 71 and 90 in 4 slots, and 104 arrives. */
+const hpGrowB = (() => {
+  const ids = [71, 90], fill = (list, bits) => { const t = Array(1 << bits).fill(null); list.forEach(id => { t[hpAt(t, id, bits)] = { id }; }); return t; };
+  const show = (t, bits, o) => hpSlots(Object.fromEntries(t.map((e, i) => [i, e && ["batch " + e.id, hpHome(e.id, bits)]]).filter(p => p[1])), Object.assign({ show: t.map((_, i) => i), w: 81, x: 16 }, o));
+  const fr = (label, cap, small, big, hl) => ({ label, cap, svg: () => hpDraw(232, mfText(16, 18, "4 slots", "hd") + (small ? show(small, 2, { y: 26 }) : mfText(16, 50, "given back")) +
+    (big ? mfText(16, 120, "8 slots", "hd") + show(big, 3, { y: 128, hl }) : ""), { spill: "batch slot", pad: "empty" }) });
+  const s = fill(ids, 2), b1 = fill(ids, 3), b2 = fill(ids.concat(104), 3);
+  return [
+    fr("Half full", "2 of the 4 slots are in use. That is the limit that we set.", s, null),
+    fr("Batch 104 arrives: get a table of twice the size", "A third batch would make the table more than half full. So a new, empty table with 8 slots is allocated.", s, fill([], 3)),
+    fr("Insert every batch again", `The home comes from the top bits of the product, and now it is 3 bits and not 2. So every batch gets a new home: ${ids.map(id => `batch ${id} goes from home ${hpHome(id, 2)} to home ${hpHome(id, 3)}`).join(", and ")}.`, s, b1),
+    fr("Free the old table, insert batch 104", "3 of 8 slots are in use, and there is room for one more batch before the next doubling.", null, b2, hpAt(b2, 104, 3))
+  ];
+})();
+
+/* ---------- Everything except a window: suffix minima and maxima ---------- */
+const HP_PR = [4, 1, 6, 3, 5], HP_WKEY = { spill: "prefix", canary: "suffix", pad: "cut out", local: "number" };
+const hpInf = v => v === Infinity ? "+∞" : v === -Infinity ? "−∞" : v;
+const hpSuf = p => { const r = Array(p.length + 1); r[p.length] = [Infinity, -Infinity]; for (let i = p.length - 1; i >= 0; i--) r[i] = [Math.min(r[i + 1][0], p[i]), Math.max(r[i + 1][1], p[i])]; return r; };
+/* The page's smallest_gap, with the state at every cut. */
+function hpCuts(p, k) {
+  const suf = hpSuf(p), st = [];
+  let lo = Infinity, hi = -Infinity, best = Infinity;
+  for (let i = 0; ; i++) {
+    const [a, b] = suf[i + k], min = Math.min(lo, a), max = Math.max(hi, b), gap = max - min, up = gap < best;
+    best = Math.min(best, gap);
+    st.push({ i, lo, hi, a, b, min, max, gap, best, up });
+    if (i + k === p.length) return { suf, st };
+    lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]);
+  }
+}
+const HP_CUT = hpCuts(HP_PR, 1);
+const hpPrices = (X, y, W, i, k) => mfCells(X, y, W, HP_PR.map((v, q) => [q < i ? "spill" : q < i + k ? "pad" : "canary", v]), 30);
+const hpIdxRow = (X, y, W, n) => mfIdx(X, y, W, hpUpTo(0, n - 1, 1).map(i => `[${i}]`));
+/* Suffix rows from index `from` on, the rest still unknown. */
+const hpSufRows = (X, y, W, from, hl) => ["min", "max"].map((t, r) => mfText(16, y + 19 + r * 30, "suffix " + t, "mono") +
+  HP_CUT.suf.map((v, q) => hpChg(q === hl, mfCells(X + q * W, y + r * 30, W, [q < from ? ["red", ""] : ["canary", hpInf(v[r])]], 30))).join("")).join("");
+const hpSufSteps = hpUpTo(0, 5, 1).map(n => { const i = 5 - n, [lo, hi] = HP_CUT.suf[i], q = HP_CUT.suf[i + 1];
+  return { label: n ? `Index ${i}` : "Nothing to the right of the end", svg: () => hpDraw(176, mfText(16, 29, "prices", "mono") + HP_PR.map((v, j) => hpChg(n && j === i, mfCells(118 + j * 84, 10, 84, [["local", v]], 30))).join("") + hpIdxRow(118, 54, 84, 6) + hpSufRows(118, 66, 84, i, i) +
+      hpMid(370, 146, n ? `min(${HP_PR[i]}, ${hpInf(q[0])}) = ${lo} and max(${HP_PR[i]}, ${hpInf(q[1])}) = ${hi}` : "empty", "ptr"), { canary: "suffix, known", red: "not yet computed", local: "price" }),
+    cap: !n ? "Index 5 is one past the last price, so this suffix is empty. Its min starts at the largest value there is, and its max at the smallest, so that any price replaces both."
+      : `The price at ${i} is ${HP_PR[i]}, and the entry to the right already covers everything after it. One min and one max give the entry for ${i}.` }; });
+const hpCutSteps = HP_CUT.st.map(s => ({
+  label: `Cut out index ${s.i}`, svg: () => hpDraw(204, mfText(16, 29, "prices", "mono") + hpPrices(118, 10, 84, s.i, 1) + hpIdxRow(118, 54, 84, 6) + hpSufRows(118, 62, 84, 0, s.i + 1) +
+    [["prefix min", hpInf(s.lo), "spill"], ["prefix max", hpInf(s.hi), "spill"], ["min", s.min, "local"], ["max", s.max, "local"], ["gap", s.gap, "local"], ["best", s.best, "local"]].map(([t, v, k], q) => mfRow(16 + q * 109, 138, 103, k, t, v, 28)).join(""), HP_WKEY),
+  cap: (s.i === 0 ? "The prefix is empty, and the suffix starts at index 1. " : s.i === 4 ? "The suffix is empty, and its entry is the one past the end. " : `The prefix holds ${s.i === 1 ? "one price" : s.i + " prices"}, and the suffix starts at index ${s.i + 1}. `) +
+    `The smaller min is ${s.min} and the larger max is ${s.max}, so the gap is ${s.max} − ${s.min} = ${s.gap}. ` + (s.up ? s.i ? "That is the best so far." : "It is the first one, so it is the best so far." : `The best stays ${s.best}.`) }));
+
 /* Three values a list visits, drawn as arcs over a strip of memory. */
 const hpHops = (x0, w, y, cells) => cells.slice(1).map((c, k) => {
   const a = x0 + cells[k] * w + w / 2, b = x0 + c * w + w / 2, up = 14 + Math.abs(a - b) * 0.09;
@@ -796,6 +897,95 @@ Object.assign(ANIMS, {
   },
   "hp-i-tie": { kind: "steps", title: "Step 7: An End and a Start at the Same Point", height: 188, frames: hpITie, intro: "Lamps 3–5 and 6–9. They touch and never overlap, so the count must not reach 2." },
   "hp-i-trace": { kind: "steps", title: "Trace: Seven Lamps", height: 188, frames: hpITrace, intro: "Lamps 3–5, 4–5, 5–8 and four times 7–7. Each picture shows the state after the step, and the value just taken is outlined." },
+
+  "hp-b-files": {
+    kind: "figure", title: "Step 1: Two Files In, Two Kinds of Questions", height: 184, names: { spill: "order ID or time", rbp: "batch ID", local: "answer: start and end" },
+    cap: "Each file is sorted by its time, in the last column. Only the open file knows which batch an order belongs to. Order 6621 isn't in the close file, so it is still open, and so is batch 71.",
+    svg: () => mfText(16, 18, "Open file", "hd") + mfText(16, 36, "order, batch, time") + HP_OPENS.map((r, i) => mfCells(16, 44 + i * 28, 56, [["spill", r[0]], ["rbp", r[1]], ["spill", r[2]]], 28)).join("") +
+      mfText(224, 18, "Close file", "hd") + mfText(224, 36, "order, time") + HP_CLOSES.map((r, i) => mfCells(224, 44 + i * 28, 56, r.map(v => ["spill", v]), 28)).join("") +
+      mfText(376, 18, "Questions", "hd") + mfText(376, 36, "0 means not finished") + [["order 5012", "100, 250"], ["order 6621", "160, 0"], ["batch 90", "145, 210"], ["batch 71", "100, 0"]].map(([a, b], i) => mfRow(376, 44 + i * 28, 200, "local", a, b, 28)).join("")
+  },
+  "hp-b-time": {
+    kind: "figure", title: "Step 1: A Batch Spans Its Orders", height: 208, names: { spill: "order", rbp: "batch" },
+    cap: "Batch 71 starts with its earliest order, at 100. Two of its orders are closed, and 6621 isn't, so the batch has no end yet. Batch 90 has one order and the same span.",
+    svg: () => { const X = t => 130 + (t - 100) * 3, end = Object.fromEntries(HP_CLOSES), bar = (y, k, t, a, z) => mfText(16, y + 15, t, "mono") + `<rect class="c k-${k}" x="${X(a)}" y="${y}" width="${X(z || 262) - X(a)}" height="20" rx="3"${z ? "" : ` style="stroke-dasharray:5 4"`}/>` + hpMid(X(a) + 24, y + 14, a, "mono") + (z ? mfText(X(z) - 8, y + 14, z, "mono", "end") : mfText(X(262) - 8, y + 14, "still open", "note", "end"));
+      const rows = [71, 90].flatMap(b => { const os = HP_OPENS.filter(o => o[1] === b), zs = os.map(o => end[o[0]]); return [["rbp", "batch " + b, Math.min(...os.map(o => o[2])), zs.every(Boolean) ? Math.max(...zs) : 0], ...os.map(o => ["spill", "  order " + o[0], o[2], end[o[0]]])]; });
+      return rows.map((r, i) => bar(10 + i * 26 + (i > 3 ? 12 : 0), ...r)).join(""); }
+  },
+  "hp-b-maps": {
+    kind: "figure", title: "Step 2: Closing One Order in the Simple Version", height: 142, names: { rbp: "bucket pointer", spill: "order node", local: "batch node", pad: "other data" },
+    cap: "In libstdc++ a bucket points to the node in front of its first one. So the close for 8840 goes from the bucket to 3307 and on to 8840, and then in the batch map from the bucket to 90 and on to 71. Each arrow is a load that can't start before the one in front of it has finished.",
+    svg: () => { const W = 54, c = Array(12).fill(["pad", ""]); [0, 1].forEach(i => { c[i] = ["rbp", ""]; }); [6, 7].forEach(i => { c[i] = ["rbp", ""]; }); c[3] = ["spill", 8840]; c[5] = ["spill", 3307]; c[9] = ["local", 71]; c[11] = ["local", 90];
+      return mfText(16, 18, "The heap", "hd") + mfCells(16, 62, W, c, 30) + hpHops(16, W, 62, [0, 5, 3]) + hpHops(16, W, 62, [6, 11, 9]) + hpMid(16 + W, 106, "orders") + hpMid(16 + 7 * W, 106, "batches"); }
+  },
+  "hp-b-flat": {
+    kind: "figure", title: "Step 3: The Orders in the Array Itself", height: 172, names: HP_BKEY,
+    cap: "The four orders after the open file, in a table of 8 slots. A lookup for 8840 computes its home, slot 3, and finds the ID there, with everything else about the order next to it. No pointer is followed.",
+    svg: () => { const s = hpRoll[HP_OPENS.length], i = hpAt(s.o, 8840, 3); return mfText(16, 18, "Order table", "hd") + hpOrderCols(s, 42, i) + hpMid(16 + i * 81 + 36, 146, `home of 8840: slot ${i}`, "ptr"); }
+  },
+  "hp-b-size": {
+    kind: "figure", title: "Step 4: Two Slots per Order, Rounded Up", height: 96, names: { spill: "orders", pad: "empty" },
+    cap: "3,000,000 orders in 8,388,608 slots. The table is 36% full when the whole open file has been read, and it is never fuller than that.",
+    svg: () => { const a = 648 * 3000000 / 8388608; return mfText(16, 18, "The order table, 201 MB", "hd") + mfCells(16, 28, a, [["spill", "3,000,000"]], 32) + mfCells(16 + a, 28, 648 - a, [["pad", "5,388,608 empty slots"]], 32); }
+  },
+  "hp-b-link": {
+    kind: "figure", title: "Step 5: From the Close to the Batch", height: 304, names: HP_BKEY,
+    cap: "The line says only \"8840 closed at 170\". The order's slot is found by its ID, and the batch ID in that slot finds the batch. Outlined slots were read and written.",
+    svg: () => hpRollSvg(hpRoll.find(s => s.kind === "close" && s.id === 8840), "", true)
+  },
+  "hp-b-count": {
+    kind: "figure", title: "Step 6: Batch 71, Line by Line", height: 176, names: { spill: "last close", local: "orders still open", rbp: "end to report" },
+    cap: "The lines of both files that belong to batch 71. After the last one, the latest close is 250, but the count is 1. Without the count, 250 would look like the end.",
+    svg: () => { const s = hpRoll.filter(v => v.batch === 71), X = 118, W = 110, row = (y, t, k, f) => mfText(16, y + 19, t) + mfCells(X, y, W, s.map(v => [k, f(v.b[v.j])]), 30);
+      return s.map((v, i) => hpMid(X + (i + 0.5) * W, 18, `${v.kind} ${v.id}`, "mono") + hpMid(X + (i + 0.5) * W, 34, "at " + v.t)).join("") + row(44, "still open", "local", b => b.n) + row(78, "last close", "spill", b => b.last) + row(112, "end", "rbp", b => b.n ? 0 : b.last); }
+  },
+  "hp-b-waste": {
+    kind: "figure", title: "Step 7: 4,000 Batches in Two Table Sizes", height: 166, names: { spill: "batches", pad: "empty" },
+    cap: "Above, 4,000 batches in as many slots as the order table has. They fill less than 0.05% of it, a line too thin to see at this scale. Below, the same batches in 16,384 slots, drawn larger.",
+    svg: () => { const a = 648 * 4000 / 16384; return mfText(16, 18, "8,388,608 slots, 201 MB", "hd") + mfCells(16, 28, 648, [["pad", "8,384,608 empty slots"]], 32) + `<rect class="c k-spill" x="16" y="28" width="1" height="32"/>` +
+      mfText(16, 86, "16,384 slots, 393 KB", "hd") + mfCells(16, 96, a, [["spill", "4,000"]], 32) + mfCells(16 + a, 96, 648 - a, [["pad", "12,384 empty slots"]], 32); }
+  },
+  "hp-b-grow": { kind: "steps", title: "Step 7: The Batch Table Doubles", height: 232, frames: hpGrowB, intro: "A small table with 4 slots, so that it fills up quickly. Each box shows a batch and its home slot." },
+  "hp-b-trace": { kind: "steps", title: "Trace: Both Files, Then Two Questions", height: 330, frames: hpRollTrace, intro: "Every line of the example. The outlined slots are the ones that the line touched, and the arrow is the step from an order to its batch." },
+  "hp-b-dense": {
+    kind: "figure", title: "Optional: The Order Knows Where Its Batch Is", height: 250, names: { rbp: "index into the records", spill: "ID or time", local: "orders still open", pad: "empty" },
+    cap: "The records are in order of arrival, without gaps. A close goes from the order straight to the record. The batch table is needed only when somebody asks by batch ID, and for each line of the open file.",
+    svg: () => { const s = hpRoll.find(v => v.kind === "close" && v.id === 8840), o = s.o[s.i], order = [71, 90], recs = order.map(id => s.b.find(b => b && b.id === id));
+      return mfText(16, 18, "Order 8840's slot", "hd") + mfRows(16, 28, 150, [["spill", "id", o.id], ["rbp", "batch index", order.indexOf(o.batch)], ["spill", "open", o.open], ["spill", "close", o.close]], 24) +
+        mfText(300, 18, "Batch records, a dense array", "hd") + hpCols(300, 46, 150, recs.map((b, i) => [`[${i}]`, [["local", "still open", b.n], ["spill", "first open", b.first], ["spill", "last close", b.last]]]), 24) + mfTo("M166,64 H297") +
+        mfText(16, 156, "Batch table, ID to index", "hd") + s.b.map((b, i) => mfCells(16 + i * 162, 166, 77, b ? [["spill", b.id], ["rbp", order.indexOf(b.id)]] : [["pad", ""], ["pad", ""]], 30) + hpMid(16 + i * 162 + 77, 212, "slot " + i)).join(""); }
+  },
+
+  "hp-w-shape": {
+    kind: "figure", title: "Step 1: Take One Chunk Out, Look at the Rest", height: 168, names: { spill: "stays", pad: "cut out", local: "answer" },
+    cap: "K = 1, and the price at index 1 is cut out. What is left is 4, 6, 3 and 5. The largest is 6 and the smallest is 3, so the gap is 3. No other cut does better.",
+    svg: () => { const X = 118, W = 84, r = HP_PR.filter((_, i) => i !== 1), d = Math.max(...r) - Math.min(...r); return mfText(16, 29, "prices", "mono") + mfCells(X, 10, W, HP_PR.map((v, i) => [i === 1 ? "pad" : "spill", v]), 30) + hpIdxRow(X, 54, W, 5) +
+      mfText(16, 99, "what is left", "mono") + mfCells(X, 80, W, [["spill", r[0]]], 30) + mfCells(X + 2 * W, 80, W, r.slice(1).map(v => ["spill", v]), 30) + mfText(X, 132, `largest ${Math.max(...r)}, smallest ${Math.min(...r)}`) + mfRow(X + 2 * W, 116, 84, "local", "gap", d, 26); }
+  },
+  "hp-w-cuts": {
+    kind: "figure", title: "Step 2: All Five Cuts", height: 200, names: { spill: "stays", pad: "cut out", local: "gap" },
+    cap: "Each row is one cut, and the simple version reads all the other prices of the row again to find its gap. The smallest gap is 3, from the cut at index 1.",
+    svg: () => HP_CUT.st.map((s, r) => mfText(16, 28 + r * 34, `cut at ${s.i}`) + mfCells(90, 10 + r * 34, 72, HP_PR.map((v, q) => [q === s.i ? "pad" : "spill", v]), 28) + mfText(468, 28 + r * 34, `${s.max} − ${s.min}`, "mono") + hpChg(s.gap === 3, mfRow(530, 10 + r * 34, 84, "local", "gap", s.gap, 28))).join("")
+  },
+  "hp-w-slide": {
+    kind: "figure", title: "Step 3: Only Two Prices Change Sides", height: 184, names: HP_WKEY,
+    cap: "The cut moves from index 0 to index 1. The 4 joins the part on the left, and the 1 leaves the part on the right. The 6, the 3 and the 5 stay where they were, and the simple version reads them again.",
+    svg: () => { const X = 118, W = 84; return mfText(16, 29, "cut at 0") + hpPrices(X, 10, W, 0, 1) + mfText(16, 125, "cut at 1") + hpPrices(X, 106, W, 1, 1) + [0, 1].map(i => mfTo(`M${X + (i + .5) * W},43 V103`)).join("") + hpIdxRow(X, 152, W, 5) +
+      mfText(X + .5 * W + 6, 76, "joins left") + mfText(X + 1.5 * W + 6, 76, "leaves right"); }
+  },
+  "hp-w-undo": {
+    kind: "figure", title: "Step 4: A Count Can Go Back, a Minimum Can't", height: 166, names: { local: "running value", canary: "the right part", pad: "has left" },
+    cap: "Above, a running count of 3 loses one, and 3 − 1 is the new count. Below, the running minimum is 1, and the 1 leaves. The new minimum is 3, but nothing that we kept says so. Only the prices do.",
+    svg: () => mfText(16, 18, "A count", "hd") + mfRow(16, 28, 110, "local", "count", 3, 28) + mfTo("M129,42 H247") + hpMid(188, 36, "−1") + mfRow(250, 28, 110, "local", "count", 2, 28) +
+      mfText(16, 88, "A minimum", "hd") + mfRow(16, 98, 110, "local", "min", 1, 28) + mfTo("M129,112 H247") + hpMid(188, 106, "the 1 leaves") + mfRow(250, 98, 110, "local", "min", "?", 28) + mfCells(400, 98, 60, HP_PR.slice(1).map((v, i) => [i ? "canary" : "pad", v]), 28)
+  },
+  "hp-w-suffix": { kind: "steps", title: "Step 5: Fill the Suffix Entries from the Right", height: 176, frames: hpSufSteps, intro: "Each entry holds the min and the max from its index to the end." },
+  "hp-w-trace": { kind: "steps", title: "Step 6: Every Cut, from Left to Right", height: 204, frames: hpCutSteps, intro: "The outlined entry is the suffix that starts right after the cut. The prefix needs only its two numbers." },
+  "hp-w-pairs": {
+    kind: "figure", title: "Step 7: Min and Max Side by Side", height: 128, names: { canary: "min", spill: "max" },
+    cap: "An entry is 8 B, so eight of them fit in one 64 B line. The forward pass reads both halves of an entry, and the next seven cuts find theirs in the same line.",
+    svg: () => mfText(20, 20, "One 64 B line", "hd") + hpUpTo(0, 7, 1).map(i => mfCells(20 + i * 80, 32, 40, [["canary", "min"], ["spill", "max"]], 34) + hpMid(60 + i * 80, 82, `[${i}]`)).join("")
+  },
 
   "hp-list-array": {
     kind: "figure", title: "The Same List, Twice", height: 262, names: Object.assign({}, HP_KEY, { rbp: "next link", pad: "other data or a free slot" }),

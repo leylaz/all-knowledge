@@ -70,6 +70,8 @@ const FILES = [
   "sections/hot-queue.js",
   "sections/hot-k-smallest.js",
   "sections/hot-sweep.js",
+  "sections/hot-rollup.js",
+  "sections/hot-window.js",
   "sections/cpp-dispatch-cost.js",
   "sections/cpp-dispatch.js",
   "sections/cpp-templates.js",

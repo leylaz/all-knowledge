@@ -107,6 +107,8 @@ addPages("hotds", [
 <tr><td><a href="#/hot-queue">Bounded queue</a></td><td>one number, the finish time of the last accepted sample</td><td>11 samples in the system, one on the machine and 10 in line</td><td><ul><li>the queue of finish times, which were always 300 s apart</li></ul></td></tr>
 <tr><td><a href="#/hot-k-smallest">K smallest</a></td><td>the K smallest values so far, with the largest of them on top</td><td>K itself</td><td><ul><li>putting the values that aren't in the answer in order</li></ul></td></tr>
 <tr><td><a href="#/hot-sweep">Busiest point</a></td><td>the sorted starts, the sorted ends, and a running count</td><td>two events per lamp, 200,000 in all</td><td><ul><li>a counter for every empty point</li></ul></td></tr>
+<tr><td><a href="#/hot-rollup">Orders rolled up into batches</a></td><td>every order with its times and its batch, and for each batch the earliest open, the latest close and a count of open orders</td><td>the lines of the open file for the orders, and a few thousand batches in a table that may double at startup</td><td><ul><li>one <code>malloc</code> per order and per batch</li><li>the pointers from bucket to node, twice per close</li><li>a batch table as large as the order table</li></ul></td></tr>
+<tr><td><a href="#/hot-window">Everything except a window</a></td><td>the min and max of every suffix, and the running min and max of the prefix</td><td>one pair per price, and one for the empty suffix</td><td><ul><li>reading all the remaining prices again for every cut</li></ul></td></tr>
 </tbody>
 </table></div>
 <p>The third column is the one to practice. In every row the bound was already in the problem, and nobody had called it a data structure decision.</p>
