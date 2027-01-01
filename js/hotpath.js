@@ -1056,6 +1056,20 @@ Object.assign(ANIMS, {
             hpMid(x + z * W / 2, 112, `${HP_W.slice(i - z + 1, i + 1).join(" + ")} = ${t[i]}`, "mono") + mfTo(`M${X + (i - 0.5) * W},124 V160`); }).join("") +
         mfCells(X, 162, W, n.map(i => on.includes(i) ? ["local", t[i]] : ["pad", ""]), 32) + mfIdx(X, 210, W, n.map(i => "slot " + i)); }
   },
+  "hp-back": {
+    kind: "figure", title: "Why Slot 6 Covers Only Elements 5 and 6", height: 236, names: { spill: "element in the running total", local: "slot: the sum of its block", canary: "running total", pad: "element after the first 6" },
+    cap: "Slot 6 ends at element 6 and has a block of 2, so count two elements back: element 6 is the first, element 5 is the second, and there it stops. Elements 1 to 4 are already summed in slot 4. Together the two slots give the running total of the first 6 elements.",
+    svg: () => { const X = 76, W = 72, end = 6, t = hpTree(HP_W), n = [1, 2, 3, 4, 5, 6, 7, 8], mid = i => X + (i - 0.5) * W;
+      const len = end & -end, rest = end - len, slots = [rest, end];
+      const bar = (a, b, y, kind, text) => `<rect class="c k-${kind}" x="${X + (a - 1) * W + 2}" y="${y}" width="${(b - a + 1) * W - 4}" height="30" rx="3"/>` + hpMid(X + (a + b - 1) * W / 2, y + 19, text, "mono");
+      const back = Array.from({ length: len }, (_, k) => end - k);
+      return [["elements", 54], ["slots", 99], ["count back", 137], ["total", 189]].map(([r, y]) => mfText(68, y, r, "note", "end")).join("") +
+        mfIdx(X, 24, W, n.map(i => "element " + i)) + mfCells(X, 34, W, n.map(i => [i <= end ? "spill" : "pad", HP_W[i]]), 32) +
+        slots.map(i => bar(i - (i & -i) + 1, i, 80, "local", `slot ${i}: ${t[i]}`)).join("") +
+        hpMid(X + rest * W / 2, 137, `already in slot ${rest}`) +
+        back.map((i, k) => hpMid(mid(i), 137, ["1st", "2nd"][k], "ptr")).join("") + back.slice(1).map(i => mfTo(`M${mid(i + 1) - 16},133 H${mid(i) + 18}`)).join("") +
+        bar(1, end, 170, "canary", `first ${end} elements: ${slots.map(i => t[i]).join(" + ")} = ${slots.reduce((a, i) => a + t[i], 0)}`); }
+  },
   "hp-blocks": {
     kind: "figure", title: "Which Elements Each Slot Covers", height: 254, names: { local: "slot: the sum of the elements below it", spill: "weight" },
     cap: "Each bar is one number in the tree's array, drawn over the elements that it sums. A slot's bar always ends at its own number. Its length is the value of the lowest set bit: slot 6 is 110 in binary, its lowest set bit is worth 2, so it covers elements 5 and 6.",
