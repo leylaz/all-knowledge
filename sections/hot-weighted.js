@@ -26,7 +26,8 @@ addPages("hotds", [
 <p>This page continues the <a href="#/hot-packed/set">packed set</a>. Everything there stays: the array of IDs without holes, and the table from ID to index. Only the pick changes, and that one change needs a new data structure. The Fenwick tree looks like a trick when you see its code first, so here it comes last, after the reasons for it.</p>
 
 <h3 id="sec-problem">The Problem: Bigger Orders, Better Odds</h3>
-<p>We simulate an exchange and want realistic executions. An order for 90 lots should be hit more often than an order for 10 lots, nine times as often. So pick an order at random, with a probability <strong>proportional to its quantity</strong>. The quantities change all the time: every execution makes one smaller, orders are added, and orders are cancelled.</p>
+<p>An order waits at the exchange until somebody trades with it. Its quantity is counted in <em>lots</em>, the units in which the instrument is traded. An <strong>execution</strong> is a trade against a waiting order, and it can be for all of the order's lots or only some of them. If an order for 90 lots is executed for 5 lots, those 5 are traded, and the order stays with the other 85. It is removed only when no lots are left.</p>
+<p>We simulate an exchange and want realistic executions. An order for 90 lots should be executed more often than an order for 10 lots, nine times as often. So pick an order at random, with a probability <strong>proportional to its quantity</strong>. The quantities change all the time: every execution makes one smaller, orders are added, and orders are cancelled.</p>
 <p>Each pick must be an independent random draw. Nine out of ten picks should be the big order on average, and the next pick must not depend on the ones before it.</p>
 
 <h3 id="sec-line">Lay the Weights on a Line</h3>
@@ -45,7 +46,7 @@ addPages("hotds", [
 <p>In C++, <code>std::upper_bound</code> does this search: it finds the first element of a sorted array that is greater than a given value. With a million orders it takes about 20 steps.</p>
 
 <h3 id="sec-wrong">What Is Wrong: One Change Moves Everything After It</h3>
-<p>The pick is O(log n), and the array can be allocated at startup, so this is a good design as long as nothing changes. But suppose the first order is executed for 5 lots. Every order after it now begins and ends 5 earlier, so every running total has to be rewritten. With a million orders, that is up to a million writes for one execution.</p>
+<p>The pick is O(log n), and the array can be allocated at startup, so this is a good design as long as nothing changes. But suppose the first order, A, is executed for 5 lots: 5 of its 90 lots are traded. A isn't deleted. It stays with 85 lots, so its running total goes from 90 to 85. Every order after it now begins and ends 5 earlier, and B's running total goes from 100 to 95. So every running total has to be rewritten. With a million orders, that is up to a million writes for one execution.</p>
 <p>The opposite extreme is to store only the weights themselves. Then a change is one write, and a pick has to add them up from the start, which is O(n) again. Running totals put all the work into the update, and plain weights put all of it into the pick. We need something in between, where both are O(log n).</p>
 
 <h3 id="sec-blocks">Store Sums of Blocks</h3>
