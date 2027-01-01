@@ -26,7 +26,7 @@ addPages("hotds", [
 <p>A machine works on one job at a time, and the jobs that arrive meanwhile wait in a line that can get full. Whether a job is accepted depends on the jobs before it, so it looks as if the program has to keep the whole line. This page follows the <a href="#/hot-design">six steps</a>, and at the end the line is gone and one number is left.</p>
 
 <h3 id="sec-problem">The Problem: A Line with Ten Places</h3>
-<p>The jobs are samples in a lab. One machine processes them one at a time, in the order in which they arrived, and each takes 300 s. The arrival times are given up front as a sorted list, in seconds from 0 on. While the machine is busy, new samples wait in line, and at most 10 can wait. A sample that arrives when the line is full is rejected for good. We return the time at which the last accepted sample finishes, or 0 if there were no samples.</p>
+<p>The jobs are samples in a lab. One machine processes them one at a time, in the order in which they arrived, and each takes 300 s. The arrival times are given up front as a sorted list, in seconds from 0 on. While the machine is busy, new samples wait in line, and at most 10 can wait. A sample that arrives when the line is full is rejected for good. Write a function that returns the time at which the last accepted sample finishes, or 0 if there were no samples.</p>
 <pre><code>long last_finish(const long* arrival, size_t n);   <span class="cm">// arrival[0..n) is sorted</span></code></pre>
 
 <h3 id="sec-shape">Spot the Shape</h3>

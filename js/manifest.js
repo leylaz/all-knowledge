@@ -57,7 +57,7 @@ loadManifest({
     "sections/hot-packed.js": {"v":"f8b03e67"},
     "sections/hot-weighted.js": {"v":"eee08e97"},
     "sections/hot-chunk.js": {"v":"06bf0374"},
-    "sections/hot-queue.js": {"v":"75a1f49a"},
+    "sections/hot-queue.js": {"v":"de800ffe"},
     "sections/hot-k-smallest.js": {"v":"ed02741d"},
     "sections/hot-sweep.js": {"v":"62c841a8"},
     "sections/hot-rollup.js": {"v":"0c1d8791"},
