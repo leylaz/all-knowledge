@@ -67,10 +67,12 @@ long last_finish(const long* arrival, size_t count, long N, long T);</code></pre
 
 <h3 id="sec-final">The Final Design</h3>
 <pre><code>long last_finish(const long* arrival, size_t count, long N, long T) {
-  long finish = 0;                              <span class="cm">// of the last accepted sample</span>
+  <span class="cm">// finish time of the last accepted sample</span>
+  long finish = 0;
   for (size_t i = 0; i &lt; count; ++i) {
     long t = arrival[i];
-    if (t &lt; finish - N * T) continue;           <span class="cm">// N + 1 still in the system: rejected</span>
+    <span class="cm">// N + 1 still in the system: rejected</span>
+    if (t &lt; finish - N * T) continue;
     finish = std::max(t, finish) + T;
   }
   return finish;
@@ -98,11 +100,14 @@ long last_finish(const long* arrival, size_t count, long N, long T);</code></pre
 <p>Suppose that each sample brings its own service time in place of one T. The samples in the system still run back to back, but the gaps between their finish times now have different lengths, and the newest one says nothing about the others. So here they do have to be stored.</p>
 <p>How many? The question is still the same one: has the oldest of the last N + 1 accepted samples finished? Samples finish in the order in which they were accepted, so if that one is over, there is room, and if it isn't, none of the N after it is over either. Keep the last N + 1 accepted finish times in a small ring. The slot that will be written next is the one that was written longest ago, so it holds exactly the time to compare with.</p>
 <div class="anim" data-anim="hp-q-ring"></div>
-<pre><code>long last_finish_varied(const long* arrival, const long* service, size_t count, size_t N) {
-  std::vector&lt;long&gt; ring(N + 1);                <span class="cm">// the last N + 1 accepted finish times, all 0 at first</span>
+<pre><code>long last_finish_varied(const long* arrival, const long* service,
+                        size_t count, size_t N) {
+  <span class="cm">// the last N + 1 accepted finish times, all 0 at first</span>
+  std::vector&lt;long&gt; ring(N + 1);
   long finish = 0;
   for (size_t i = 0, next = 0; i &lt; count; ++i) {
-    if (arrival[i] &lt; ring[next]) continue;      <span class="cm">// the one N + 1 places back is still here</span>
+    <span class="cm">// the one N + 1 places back is still here</span>
+    if (arrival[i] &lt; ring[next]) continue;
     finish = std::max(arrival[i], finish) + service[i];
     ring[next] = finish;
     if (++next == ring.size()) next = 0;
@@ -153,10 +158,12 @@ Every second row is an arrival exactly at a finish, and the rule accepts it.</li
 <li><strong>The condition is never true by mistake.</strong> Suppose t &lt; <code>older</code> − 6400. Then block k − 2 starts at <code>older</code> − 1600, which is later than t, so it is still waiting, and block k − 4 finishes at <code>older</code> − 1600. That one starts at <code>older</code> − 3200, also later than t. Two more steps of the same kind give block k − 10 a finish time of <code>older</code> − 6400, which is later than t. So it really is still there, and the system is full.</li>
 <li><strong>The code.</strong>
 <pre><code>long last_finish2(const long* arrival, size_t n) {
-  long older = 0, newer = 0;                    <span class="cm">// the last two accepted finish times</span>
+  <span class="cm">// the last two accepted finish times</span>
+  long older = 0, newer = 0;
   for (size_t i = 0; i &lt; n; ++i) {
     long t = arrival[i];
-    if (t &lt; older - 4 * 1600) continue;         <span class="cm">// 10 still in the system</span>
+    <span class="cm">// 10 still in the system</span>
+    if (t &lt; older - 4 * 1600) continue;
     long f = std::max(t, older) + 1600;
     older = newer;
     newer = f;
