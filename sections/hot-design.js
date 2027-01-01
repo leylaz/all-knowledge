@@ -10,6 +10,7 @@ addPages("hotds", [
   region: "hotds",
   title: "How to Design a Hot-Path Structure",
   sections: [
+    { id: "problem", label: "The Problem: Time Every Ack" },
     { id: "shapes", label: "Step 1: What Comes In, What Goes Out" },
     { id: "state", label: "Step 2: What Must Be Remembered" },
     { id: "simple", label: "Step 3: The Simple Version" },
@@ -21,11 +22,39 @@ addPages("hotds", [
   ],
   body: String.raw`
 <p>The pages of this region solve different problems, and they all get to their answers in the same way. This page is about that way: six steps, and the reason why each one comes where it does. The order matters, because every step needs something that the one before it found.</p>
-<p>A small example goes through all six. A program sends numbered messages to an exchange, and the exchange acknowledges each one by its number. For every acknowledgment, or <em>ack</em>, we want the round-trip time. The numbers start at 1 and go up by 1, and acks can arrive in any order.</p>
+<p>One small example goes through all six steps, so here is the full problem first.</p>
+
+<h3 id="sec-problem">The Problem: Time Every Ack</h3>
+<p>Our trading program sends messages to an exchange, such as new orders and cancels. It numbers them 1, 2, 3 and so on, and writes the number into each message. For every message that it receives, the exchange sends back a short reply called an acknowledgment, or <em>ack</em>. The ack contains the number of the message that it answers, and no time.</p>
+<p>We want to know how long each message took to be acknowledged. This is its <strong>round-trip time</strong>: the time at which our program received the ack, minus the time at which our program sent the message. Both times are read from the same clock, on our machine. For example, if message 42 was sent at 14 µs and its ack arrived at 45 µs, the round-trip time is 31 µs.</p>
+<p>We have to write the structure that measures this. It has two functions, and our own program calls both of them. The exchange never calls anything. It only sends acks over the network.</p>
+<pre><code><span class="cm">// our program calls this just before it sends message number seq</span>
+bool send(uint64_t seq, uint64_t now);
+
+<span class="cm">// our program calls this when the ack for message number seq arrives</span>
+uint64_t ack(uint64_t seq, uint64_t now);</code></pre>
+<p>In both calls, <code>seq</code> is the message number and <code>now</code> is the current time in ns, which our program has just read from its clock. <code>send</code> returns whether the message may be sent. <code>ack</code> returns the round-trip time in ns, or 0 if no message with that number is waiting for an ack.</p>
+<p>These rules hold:</p>
+<ul>
+<li>The program calls <code>send</code> with consecutive numbers, starting at 1. If <code>send</code> returns false, the program doesn't send the message, and tries the same number again later.</li>
+<li>Acks can arrive in any order. The ack for message 43 may come before the ack for message 42.</li>
+<li>The exchange sets a limit: message number n + 8 may be sent only after message n has been acknowledged. Message 49, for example, has to wait for the ack of message 41. <code>send</code> has to enforce this limit, by returning false.</li>
+<li>An ack can arrive twice, or contain a number that was never sent. Neither may produce a round-trip time.</li>
+<li>An ack always arrives at least 1 ns after its message was sent, so a real round-trip time is never 0.</li>
+<li>One thread makes all the calls.</li>
+</ul>
 
 <h3 id="sec-shapes">Step 1: What Comes In, What Goes Out</h3>
-<p>Write down every call: what the caller passes in, what it gets back, and the exact shape of both. Shape means the type, the size, and the order in which things arrive. Also write down how often each call happens, since the most frequent one is the one worth making fast. This comes first because every later decision is checked against it. A design for the wrong calls can't be repaired by making it faster.</p>
-<p>In the example there are two calls. <code>send</code> gets a number and the current time. <code>ack</code> gets a number and the current time, and returns a duration.</p>
+<p>Write down every call: who makes it, what the caller passes in, what the call returns, and the exact shape of both. Shape means the type, the size, and the order in which things arrive. Also write down how often each call happens, since the most frequent one is the one worth making fast. This comes first because every later decision is checked against it. A design for the wrong calls can't be repaired by making it faster.</p>
+<p>In the example, our program makes both calls:</p>
+<div class="tbl"><table>
+<thead><tr><th>Call</th><th>When our program makes it</th><th>What our program passes in</th><th>What the call returns</th></tr></thead>
+<tbody>
+<tr><td><code>send(seq, now)</code></td><td>once per message, just before sending it, and again if the limit made it wait</td><td>the message number and the current time, 8 B each</td><td>true if the message may be sent, false if it has to wait</td></tr>
+<tr><td><code>ack(seq, now)</code></td><td>once per ack that arrives</td><td>the message number from the ack and the current time, 8 B each</td><td>the round-trip time in ns, or 0 if no such message is waiting</td></tr>
+</tbody>
+</table></div>
+<p>Both run about once per message, so both have to be fast. The numbers passed to <code>send</code> arrive in order, and the numbers passed to <code>ack</code> don't have to.</p>
 <p>Sometimes this step alone tells you what kind of problem you have. Suppose you are <em>given</em> a call with one fixed shape, and you are asked to <em>provide</em> one with a different shape. Then nothing has to be searched or sorted. It is a <strong>wrapper</strong>, also called an adapter, and its whole difficulty is that the two shapes don't line up. One call to the source brings more than this caller wants, or less. Whatever doesn't fit one call is carried over to the next.</p>
 <div class="anim" data-anim="hp-d-shape"></div>
 <p><a href="#/hot-chunk">Reading Any Size from a Fixed-Size Source</a> is a problem of exactly this kind, and most of its design follows from noticing that.</p>
@@ -33,19 +62,19 @@ addPages("hotds", [
 <h3 id="sec-state">Step 2: What Must Be Remembered</h3>
 <p>Now compare the two sides. Is there anything in the answer that can't be computed from the arguments of this call? It must have come from an earlier call, so something has to remember it in between. That is the <strong>state</strong>, and it is all that a data structure is for.</p>
 <p>This step comes before choosing any container, because a container is only a way to hold the state. If you begin with "I'll use a hash map", you have decided how to store something before knowing what it is. It also keeps the state small. For each thing that you want to store, name the later call that reads it. If there is none, don't store it.</p>
-<p>In the example, an ack brings its number and its own time. The send time is missing, so that is what has to be remembered, together with the number it belongs to. And once a message has been acknowledged, no later call asks about it, so it can be forgotten.</p>
+<p>In the example, take the call <code>ack(42, now)</code>. Its arguments are the message number, 42, and the time at which the ack arrived. To compute the round-trip time, it also needs the time at which message 42 was sent, and that is not one of its arguments. Our program passed that time to an earlier call, <code>send(42, now)</code>. So <code>send</code> has to store the send time together with the message number, and <code>ack</code> reads it. After that, no later call needs the send time of message 42, so <code>ack</code> can delete it.</p>
 <div class="anim" data-anim="hp-d-state"></div>
 
 <h3 id="sec-simple">Step 3: The Simple Version</h3>
 <p>Write it with whatever is easiest, such as a hash map or a vector, and don't think about speed yet. There are two reasons to do this before anything clever. A version that is obviously correct shows that steps 1 and 2 were right, and later it is what the fast version is tested against. It also gives the next steps something to look at. Waste can only be found in a design that exists.</p>
-<p>Here, that is an <code>unordered_map</code> from message number to send time. <code>send</code> inserts, and <code>ack</code> finds, subtracts and erases.</p>
+<p>Here, that is an <code>unordered_map</code> from message number to send time. <code>send</code> inserts the message number and the send time. <code>ack</code> looks up the number, subtracts the send time from the current time, and erases the entry. To enforce the limit, <code>send</code> first checks whether message seq − 8 is still in the map, and returns false if it is.</p>
 <div class="anim" data-anim="hp-d-simple"></div>
 
 <h3 id="sec-bound">Step 4: Find the Bound</h3>
 <p>Ask for <strong>the most you could ever hold at once</strong>. Not the total over the day, only what is in the structure at the same moment. The standard containers can't ask this question, so they have to be ready to grow, and growing is where their allocations come from. You can ask it, and the answer is usually in the problem: a risk limit, a window, a capacity, or the size of one chunk.</p>
 <p>This is the step that makes the hot path possible. With the number in hand, allocate everything once at startup, and <a href="#/hot-method/prefault">write to every page</a> of it. The allocation alone isn't enough, because the kernel only finds memory for a page when the page is first touched. After both, the hot path has no <code>malloc</code> and no first-touch page faults.</p>
 <p>It comes before the hunt for waste because it decides what counts as waste. A node for each element is needed in a container that grows, and it is pure cost in one that doesn't.</p>
-<p>In the example, the exchange accepts at most 8 messages in a row without an ack. So message 49 may only be sent after message 41 has been acknowledged, and 8 slots are always enough.</p>
+<p>In the example, the bound is the limit set by the exchange: message n + 8 may be sent only after message n has been acknowledged. Suppose the oldest message still waiting is number 41. Then message 49 can't be sent yet, so only messages 41 to 48 can be waiting. That is 8 messages, so 8 slots are always enough.</p>
 <div class="anim" data-anim="hp-d-bound"></div>
 
 <h3 id="sec-waste">Step 5: Hunt for Waste</h3>
@@ -57,7 +86,7 @@ addPages("hotds", [
 <li><strong>Searching for something you could index directly.</strong> If the key already says where the element is, a hash or a scan computes what you knew before.</li>
 </ul>
 <p>Fix one at a time, and check the result against the simple version after each. Then you can say why every part of the design is there.</p>
-<p>The example has the last kind. The message numbers are consecutive, and at most 8 in a row are waiting. Two numbers can only share the same low 3 bits if they are a multiple of 8 apart, and two waiting messages are never that far apart. So <code>number &amp; 7</code> gives each waiting message a slot of its own. The hash, the bucket and the pointer all disappear.</p>
+<p>The example has the last kind. The message numbers are consecutive, and all the waiting messages lie within 8 numbers in a row, such as 41 to 48. Two numbers can only share the same low 3 bits if they are a multiple of 8 apart, and two waiting messages are never that far apart. So <code>number &amp; 7</code> gives each waiting message a slot of its own. The hash, the bucket and the pointer all disappear.</p>
 <div class="anim" data-anim="hp-d-index"></div>
 
 <h3 id="sec-edges">Step 6: Check the Edges</h3>

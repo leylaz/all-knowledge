@@ -717,17 +717,17 @@ const hpHops = (x0, w, y, cells) => cells.slice(1).map((c, k) => {
 
 Object.assign(ANIMS, {
   "hp-d-shape": {
-    kind: "figure", title: "Step 1: Two Shapes That Don't Match", height: 178, names: { rbp: "given to the caller", spill: "left over", pad: "" },
-    cap: "The call underneath always hands over 8 items, and the caller wants 5. The other 3 have already left the source, so they must be kept, and the next call starts with them.",
+    kind: "figure", title: "Step 1: Two Shapes That Don't Match", height: 178, names: { rbp: "returned by the source", canary: "given to the caller", spill: "left over" },
+    cap: "The top row is what one call to the source returns, always 8 items. The bottom row is how our function splits them. Its caller asked for 5, so it gives items 0 to 4 to the caller. Items 5 to 7 have already left the source, so our function must keep them, and its next call starts with them.",
     svg: () => { const X = 100, W = 60, c = (k, n, from) => Array.from({ length: n }, (_, i) => [k, "[" + (from + i) + "]"]);
-      return mfText(X, 18, "One call to the source: always 8 items", "hd") + mfCells(X, 28, W, c("rbp", 5, 0).concat(c("spill", 3, 5)), 30) +
+      return mfText(X, 18, "One call to the source returns 8 items", "hd") + mfCells(X, 28, W, c("rbp", 8, 0), 30) +
         mfTo(`M${X + 2.5 * W},60 V91`) + mfTo(`M${X + 6.5 * W},60 V91`) +
-        mfCells(X, 94, W, c("rbp", 5, 0), 30) + mfCells(X + 5 * W, 94, W, c("spill", 3, 5), 30) +
+        mfCells(X, 94, W, c("canary", 5, 0), 30) + mfCells(X + 5 * W, 94, W, c("spill", 3, 5), 30) +
         hpMid(X + 2.5 * W, 140, "this call's answer") + hpMid(X + 6.5 * W, 140, "carried over to the next call"); }
   },
   "hp-d-state": {
-    kind: "figure", title: "Step 2: What Must Be Remembered", height: 154, names: { spill: "remembered", local: "arrives with the call", rbp: "answer" },
-    cap: "The ack brings a number and a time. The answer also needs the time at which that message was sent, and that was known only during an earlier call. So every message that is still waiting needs its number and its send time.",
+    kind: "figure", title: "Step 2: What Must Be Remembered", height: 154, names: { spill: "remembered", local: "passed to ack", rbp: "returned by ack" },
+    cap: "Our program calls ack with the message number, 42, and the time at which the ack arrived, 45 µs. The send time, 14 µs, was passed to an earlier call of send, which stored it. So for every message that is still waiting, the structure stores the number and the send time.",
     svg: () => mfText(16, 18, "Sent and not yet acknowledged", "hd") + HP_SENT.map(([m, t], i) => mfRow(16, 28 + i * 28, 210, "spill", "msg " + m, `sent ${t} µs`, 28)).join("") +
       mfText(290, 18, "ack(42) at 45 µs", "hd") + mfRow(290, 56, 130, "local", "msg 42", "45 µs", 28) + mfTo("M229,70 H287") + mfTo("M423,70 H477") + mfRow(480, 56, 184, "rbp", "45 − 14", "31 µs", 28)
   },
