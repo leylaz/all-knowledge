@@ -5,9 +5,8 @@
    Code and measurements are for GCC 15, libstdc++ 15 and glibc 2.43 on x86-64
    Linux unless a page says otherwise. Writing rules: tools/STYLE.md.
    Planned pages, each of which adds a row to the table and a paragraph to the
-   page list, and a row to the table on hot-design: a bounded
-   queue, k smallest, local minimum, interval sweep, longest common prefix, and
-   a full order book. */
+   page list, and a row to the table on hot-design: local minimum, longest
+   common prefix, and a full order book. */
 
 section({
   id: "hotds",
@@ -32,6 +31,9 @@ section({
 <tr><td><a href="#/hot-packed/set">A random order from a set</a></td><td><code>unordered_set</code></td><td>no O(1) way to reach a random element, one <code>malloc</code> per insert</td><td>packed array plus a table from ID to index</td><td>O(1) pick, O(1) expected insert and delete</td></tr>
 <tr><td><a href="#/hot-weighted">A random order, weighted by quantity</a></td><td>running totals in an array</td><td>each weight change rewrites every later total, O(n)</td><td>packed array plus a Fenwick tree</td><td>O(log n) pick and update</td></tr>
 <tr><td><a href="#/hot-chunk">Any number of bytes from 4,096 B chunks</a></td><td><code>vector</code> with every byte so far</td><td>grows with the stream, every byte copied twice</td><td>one chunk of buffer, with whole chunks going straight to the caller</td><td>at most 8,190 B copied per call</td></tr>
+<tr><td><a href="#/hot-queue">When the last sample finishes, with a full line rejecting</a></td><td><code>deque</code> of finish times</td><td>stores up to 11 times that all follow from the newest one</td><td>one number, the last finish time</td><td>O(1) per arrival, no array at all</td></tr>
+<tr><td><a href="#/hot-k-smallest">The K smallest of n values</a></td><td>copy and sort everything</td><td>orders n values when K are wanted</td><td>max heap of K values in one array</td><td>one compare per value, O(log K) when it replaces the top</td></tr>
+<tr><td><a href="#/hot-sweep">The point covered by the most ranges</a></td><td>one counter per point</td><td>4 GB of counters, almost all of them never used</td><td>starts and ends in two sorted arrays, walked like a merge</td><td>O(n log n) for the sorts, then one pass</td></tr>
 </tbody>
 </table></div>
 
@@ -44,6 +46,7 @@ section({
 <p><a href="#/hot-packed">Two Packed Arrays</a> covers two short problems where choosing the right layout leaves almost no code: a ring buffer, and a set with a random pick.</p>
 <p><a href="#/hot-weighted">Weighted Random Pick with a Fenwick Tree</a> extends the random pick to unequal weights, and explains the Fenwick tree from the beginning.</p>
 <p><a href="#/hot-chunk">Reading Any Size from a Fixed-Size Source</a> is a different kind of problem, a wrapper. It turns a call with one fixed size into a call with any size, and all it has to hold is what was left over.</p>
+<p>The last three pages are about questions that one pass over the input can answer, so what has to be remembered is whatever the next step of the loop needs. <a href="#/hot-queue">When Does the Last Job Finish?</a> has a line with a limited number of places, and ends with a single number in place of the queue. <a href="#/hot-k-smallest">The K Smallest Values with a Max Heap</a> keeps K values out of 500,000, and explains the heap as an array. <a href="#/hot-sweep">The Busiest Point: Sweeping Over Ranges</a> replaces a billion counters with two sorted arrays.</p>
 `,
   practice: {
     guided: [

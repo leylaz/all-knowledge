@@ -1,7 +1,9 @@
 /* Pictures for the region Data Structures for the Hot Path (hotds): fixed
    node arrays, the open-addressing table, the LRU cache, packed arrays, the
-   Fenwick tree, the design framework (hp-d-*) and the chunk reader (hp-c-*). Added to ANIMS (js/visual.js) as hp-*, drawn with the mf*
-   helpers and colors of js/containers.js, which loads first.
+   Fenwick tree, the design framework (hp-d-*), the chunk reader (hp-c-*), the
+   bounded queue (hp-q-*), k smallest (hp-k-*) and the sweep over ranges
+   (hp-i-*). Added to ANIMS (js/visual.js) as hp-*, drawn with the mf* helpers
+   and colors of js/containers.js, which loads first.
    The walk-throughs run the same algorithm as the C++ on the page and draw each
    state it passes through, so a picture can't disagree with the code.
    No DOM access here: tools/check.js loads this file. */
@@ -405,6 +407,208 @@ const hpRefill = (() => {
   return f;
 })();
 
+/* ---------- The bounded queue: 300 s per sample, 11 in the system ----------
+   hpServe runs the page's last_finish and keeps what each arrival did. sys: the
+   finish times still ahead after it, as the simple version's deque holds them. */
+const hpServe = arr => {
+  let finish = 0, q = [];
+  return arr.map(t => {
+    const was = finish, held = q.filter(f => f > t), ok = !(t < finish - 3000), start = Math.max(t, finish);
+    if (ok) finish = start + 300;
+    q = ok ? held.concat(finish) : held;
+    return { t, ok, was, start, finish, held, sys: q };
+  });
+};
+const hpUpTo = (a, b, step) => { const r = []; for (; a <= b; a += step) r.push(a); return r; };
+const hpNeg = v => String(v).replace("-", "−");
+const HP_QKEY = { spill: "in the system", canary: "just accepted", pad: "free place", red: "rejected" };
+/* The 11 places, the machine first. o: { hl: last one just accepted, sub } */
+const HP_QW = 58, HP_QX = 21;
+const hpSys = (y, sys, o) => hpUpTo(0, 10, 1).map(i => { const x = HP_QX + i * HP_QW, f = sys[i], now = o && o.hl && i === sys.length - 1;
+  return hpChg(now, mfCells(x, y, HP_QW, [[f === undefined ? "pad" : now ? "canary" : "spill", f === undefined ? "" : f]], 32)) + hpMid(x + HP_QW / 2, y + 47, i ? "line " + i : "machine"); }).join("");
+/* One row per sample: waiting, then running. */
+function hpGantt(runs, n, y, H, max, mark) {
+  const X = 104, u = 560 / max, at = new Set(), show = runs.slice(0, n);
+  let s = show.map((r, i) => { const yy = y + i * H, a = X + r.t * u, b = X + r.start * u, last = mark && i === n - 1;
+    at.add(r.start); at.add(r.finish);
+    return mfText(16, yy + 17, `arrives ${r.t}`, "mono") + (b > a ? `<rect class="c k-pad" x="${a}" y="${yy}" width="${b - a}" height="24"/>` : "") +
+      hpChg(last, mfCells(b, yy, 300 * u, [["spill", `${r.start}–${r.finish}`]], 24)); }).join("");
+  const end = y + runs.length * H + 2;
+  s += `<path class="bnd" d="M${X},${end} H${X + 560}"/>` + [...at].map(t => hpMid(X + t * u, end + 15, t)).join("");
+  return s;
+}
+const HP_GKEY = { spill: "on the machine", pad: "waiting in line" };
+const hpQTrace2 = (() => {
+  const runs = hpServe([0, 100, 200, 2000, 2100]);
+  return runs.map((r, i) => ({ label: `Arrival at ${r.t}`, svg: () => hpDraw(208, mfText(16, 16, `finish = ${r.finish}`, "hd") + hpGantt(runs, i + 1, 26, 27, 2600, true), HP_GKEY),
+    cap: `max(${r.t}, ${r.was}) + 300 = ${r.finish}. ` + (i === 0 ? "The machine is idle, so the sample starts when it arrives." : r.start > r.t ? `The machine is busy until ${r.was}, so the sample waits ${r.start - r.t} s.`
+      : `The machine has been idle since ${r.was}. The sample starts when it arrives, and the gap costs nothing extra to handle.`) }));
+})();
+const hpQTrace1 = (() => {
+  const arr = hpUpTo(0, 400, 10), runs = hpServe(arr), frames = [], W = 15.8;
+  const cap = {
+    0: () => "The machine is idle, so the sample starts at once and finishes at 300.",
+    1: r => `Each of these starts when the one before it finishes, so finish grows by 300 every time. After the arrival at 100 it is ${r.finish}. Eleven samples are in the system: one on the machine and ten in line.`,
+    11: r => `All of these are earlier than finish − 3000 = ${r.finish - 3000}, so they are rejected. A rejected sample changes nothing, so finish stays at ${r.finish}.`,
+    30: r => `The first sample finishes at exactly 300. 300 is not less than ${r.was} − 3000 = 300, so this sample is accepted. It finishes at ${r.was} + 300 = ${r.finish}.`,
+    31: r => `The next place opens at ${r.finish} − 3000 = ${r.finish - 3000}, and the last arrival is at 400. All are rejected, and the answer is ${r.finish}.`
+  };
+  for (let i = 0; i < runs.length;) {
+    let j = i; while (j + 1 < runs.length && runs[j + 1].ok === runs[i].ok && i > 0) j++;
+    const a = i, b = j, r = runs[b];
+    frames.push({ label: a === b ? `Arrival at ${arr[a]}: accepted` : `${arr[a]} to ${arr[b]}: ${r.ok ? "accepted" : "rejected"}`, cap: cap[a](r),
+      svg: () => hpDraw(226, mfText(16, 16, "The 41 arrivals, from 0 to 400", "hd") + runs.map((q, k) => { const x = 16 + k * W;
+        return hpChg(k >= a && k <= b, `<rect class="c k-${k > b ? "pad" : q.ok ? "spill" : "red"}" x="${x}" y="26" width="${W}" height="24"/>`) + (q.t % 100 ? "" : hpMid(x + W / 2, 65, q.t)); }).join("") +
+        mfRow(16, 82, 200, "local", "finish", r.finish, 28) + mfRow(232, 82, 300, "local", "full before finish − 3000", hpNeg(r.finish - 3000), 28) +
+        mfText(16, 134, `Finish times in the system at ${r.t}`, "hd") + hpSys(144, r.sys), { spill: "accepted, or in the system", red: "rejected", pad: "still to come, or a free place", local: "number" }) });
+    i = j + 1;
+  }
+  return frames;
+})();
+const hpQDeque = (() => {
+  const runs = hpServe(hpUpTo(0, 100, 10).concat(290, 300)), n = runs.length, frames = [];
+  const add = (label, cap, sys, hl) => frames.push({ label, cap, svg: () => hpDraw(106, mfText(HP_QX, 16, "The deque of finish times, oldest first", "hd") + hpSys(26, sys, { hl }), HP_QKEY) });
+  add("After the arrival at 100", "Eleven samples were accepted, and none has finished. The front of the deque is the sample on the machine.", runs[n - 3].sys);
+  add("Arrival at 290", "The front finishes at 300, which is after 290, so nothing is popped. All 11 are still here, and the sample is rejected.", runs[n - 2].sys);
+  add("Arrival at 300: pop", "The front finishes at 300, at or before this arrival, so it is popped. Everybody moves up by one place, and 10 are left.", runs[n - 1].held);
+  add("Arrival at 300: push", `There is room. The new sample starts when the last one finishes, at ${runs[n - 1].start}, and its finish time, ${runs[n - 1].finish}, goes to the back.`, runs[n - 1].sys, true);
+  return frames;
+})();
+/* Service times that vary: the page's last_finish_varied after all arrivals. */
+const hpQVaried = (() => {
+  const ring = Array(11).fill(0), svc = [300, 120, 480, 240, 360, 200, 420, 300, 150, 270, 330, 180, 390];
+  let finish = 0, next = 0;
+  svc.forEach((s, i) => { const t = i < 11 ? i * 10 : ring[next]; finish = Math.max(t, finish) + s; ring[next] = finish; next = (next + 1) % 11; });
+  return { ring, next, finish };
+})();
+
+/* ---------- K smallest: the heap as a tree and as its array ----------
+   o: { k: size of the heap (the rest is output), x: index of the value on the
+   move, hl: outlined indices, idx: no array below } */
+const HP_HKEY = { spill: "in the heap", canary: "the value being moved", rbp: "output, in order", pad: "not in the heap" };
+function hpHeap(h, y, o) {
+  const k = o.k === undefined ? h.length : o.k, deep = Math.floor(Math.log2(Math.max(o.size || h.length, 1))), P = [];
+  let s = "", top = "";
+  for (let i = 0; i < k; i++) {
+    const l = Math.floor(Math.log2(i + 1)), x = 40 + (i + 1 - 2 ** l + 0.5) * 600 / 2 ** l, yy = y + l * 46;
+    P.push([x, yy]);
+    if (i) { const p = P[(i - 1) >> 1]; s += `<path class="chain" d="M${p[0]},${p[1] + 26} L${x},${yy}"/>`; }
+    top += hpChg((o.hl || []).includes(i), mfCells(x - 26, yy, 52, [[i === o.x ? "canary" : "spill", h[i]]], 26)) + mfText(x + 30, yy + 17, `[${i}]`);
+  }
+  const ya = y + deep * 46 + 50, W = Math.min(64, 640 / h.length), X = (680 - W * h.length) / 2;
+  return s + top + h.map((v, i) => hpChg((o.hl || []).includes(i), mfCells(X + i * W, ya, W, [[i >= k ? "rbp" : i === o.x ? "canary" : "spill", v]], 28)) + hpMid(X + i * W + W / 2, ya + 42, `[${i}]`)).join("");
+}
+/* Sift the value at index i down in h[0..k). seen(from, to) after each level. */
+function hpSift(h, k, i, seen) {
+  for (let c; (c = 2 * i + 1) < k; i = c) {
+    if (c + 1 < k && h[c + 1] > h[c]) c++;
+    if (h[c] <= h[i]) break;
+    [h[i], h[c]] = [h[c], h[i]];
+    if (seen) seen(i, c);
+  }
+  return i;
+}
+const hpHeapify = h => { for (let i = (h.length >> 1) - 1; i >= 0; i--) hpSift(h, h.length, i); return h; };
+function hpBuild(start) {
+  const h = start.slice(), n = h.length, frames = [], H = 46 * Math.floor(Math.log2(n)) + 134;
+  const add = (label, cap, o) => { const c = h.slice(); frames.push({ label, cap, svg: () => hpDraw(H, hpHeap(c, 10, o), HP_HKEY) }); };
+  const last = (n >> 1) - 1;
+  add("Start", `The ${n} values as they came, already in the array. The last parent is at index ${n} / 2 − 1 = ${last}. Every index after it is a leaf.`, {});
+  for (let i = last; i >= 0; i--) {
+    const x = h[i], kids = () => [2 * i + 1, 2 * i + 2].filter(c => c < n), was = kids().map(c => h[c]);
+    let m = 0;
+    const end = hpSift(h, n, i, (a, b) => { m++;
+      add(`Sift ${x}: one level down`, m === 1 ? `Index ${i} holds ${x}, and its larger child is ${h[a]}. ${h[a]} moves up, and ${x} moves down to index ${b}.` : `The larger child here is ${h[a]}, still more than ${x}. They change places too.` + (2 * b + 1 >= n ? ` Index ${b} has no children, so the sift ends.` : ""), { x: b, hl: [a, b] }); });
+    if (!m) add(`Sift ${x}: it stays`, `Index ${i} holds ${x}, and its children are ${was.join(" and ")}. Neither is larger, so nothing moves.`, { x: end, hl: [i] });
+  }
+  add("A heap", `No value is smaller than its children, and the largest of all, ${h[0]}, is at index 0.`, {});
+  return frames;
+}
+const hpKReplace = (() => {
+  const h = hpHeapify([12, 17, 3, 9, 21, 5, 8]), x = 6, frames = [], old = h[0];
+  const add = (label, cap, o) => { const c = h.slice(); frames.push({ label, cap, svg: () => hpDraw(226, hpHeap(c, 10, o), HP_HKEY) }); };
+  add("The value 6 arrives", `The seven smallest values so far. 6 is less than the top, ${old}, so 6 belongs to them and ${old} doesn't any more.`, { hl: [0] });
+  h[0] = x;
+  add("6 takes the place of the top", `${old} is overwritten. The array is still full and has no gap. Only the top may be out of order now.`, { x: 0, hl: [0] });
+  const end = hpSift(h, 7, 0, (a, b) => add("One level down", `The larger child is ${h[a]}. It moves up, because it has to be at least as large as its sibling.` + (2 * b + 1 >= 7 ? ` 6 is at index ${b}, a leaf, and the sift ends. The new top is ${h[0]}, the value to beat from now on.` : ""), { x: b, hl: [a, b] }));
+  if (2 * end + 1 < 7) add("6 stays here", `Its children are not larger. The new top is ${h[0]}, the value to beat from now on.`, { x: end });
+  return frames;
+})();
+const hpKOut = (() => {
+  const h = hpHeapify([3, 9, 2, 7, 5]), frames = [];
+  const add = (label, cap, o) => { const c = h.slice(); frames.push({ label, cap, svg: () => hpDraw(226, hpHeap(c, 10, Object.assign({ size: 5 }, o)), HP_HKEY) }); };
+  add("The heap after the scan", "All five belong to the answer. Only the largest has a known place, and that place is the last one.", { hl: [0] });
+  for (let k = 5; k > 1;) { const m = h[0], x = h[--k]; h[0] = x; h[k] = m; const e = hpSift(h, k, 0);
+    add(`${m} goes to index ${k}`, `The top, ${m}, and the last value of the heap, ${x}, change places. The heap is now one shorter, and ${x} is sifted down in what is left.` + (k === 1 ? " One value remains, the smallest, and it is already in place. The array is in ascending order." : ""), { k, x: e, hl: [k] }); }
+  return frames;
+})();
+const hpKTrace = (() => {
+  const a = [7, 2, 9, 4, 8, 3, 9, 1, 3, 6], K = 4, frames = [];
+  let h = a.slice(0, K);
+  const add = (label, cap, i, o) => { const c = h.slice(); frames.push({ label, cap, svg: () => hpDraw(292, mfText(16, 16, "The input", "hd") +
+    a.map((v, j) => hpChg(i[0] <= j && j <= i[1], mfCells(20 + j * 64, 24, 64, [[j <= i[1] ? "local" : "pad", v]], 26))).join("") + mfText(16, 74, `The ${K} smallest so far`, "hd") + hpHeap(c, 82, o), Object.assign({}, HP_HKEY, { local: "already read", pad: "still to come" })) }); };
+  add("Copy the first four", "They are the four smallest of the four values seen so far, whatever they are.", [0, 3], {});
+  hpHeapify(h);
+  add("Heapify", `Now the largest of them, ${h[0]}, is at index 0.`, [0, 3], { hl: [0] });
+  for (let i = K; i < a.length; i++) {
+    const x = a[i], t = h[0];
+    if (x < t) { h[0] = x; const e = hpSift(h, K, 0); add(`${x} replaces ${t}`, `${x} &lt; ${t}, so ${x} takes the place of the top` + (e ? ` and is sifted down to index ${e}. The new top is ${h[0]}.` : ". Both children are smaller, so it stays there and is the new top."), [i, i], { x: e, hl: [0] }); }
+    else add(`${x} is skipped`, `${x} is not less than the top, ${t}. At least four values are as small or smaller, so ${x} isn't needed. One compare, and nothing is written.`, [i, i], { hl: [0] });
+  }
+  h = h.slice().sort((p, q) => p - q);
+  add("Sort the heap", "The top goes to the back again and again, and the four values come out in ascending order. The 3 that came twice is there twice.", [0, 9], { k: 0 });
+  return frames;
+})();
+
+/* ---------- Ranges: lamps, their edges, and the walk over both arrays ---------- */
+const HP_LAMPS = [[3, 5], [4, 5], [5, 8]], HP_SEVEN = HP_LAMPS.concat([[7, 7], [7, 7], [7, 7], [7, 7]]);
+const hpLit = (lamps, p) => lamps.filter(([l, r]) => l <= p && p <= r).length;
+/* Lamps over the points a to b. o: { change: show the edges, best } */
+function hpBars(lamps, a, b, o) {
+  const n = b - a + 1, W = 560 / n, X = 104, H = 20, y = 8, e = y + lamps.length * H, x = p => X + (p - a) * W, pts = hpUpTo(a, b, 1);
+  let s = lamps.map(([l, r], i) => mfText(16, y + i * H + 13, `lamp ${l}–${r}`, "mono") + `<rect class="c k-canary" x="${x(l) + 3}" y="${y + i * H}" width="${(r - l + 1) * W - 6}" height="${H - 4}" rx="3"/>`).join("");
+  s += mfText(16, e + 15, "point") + pts.map(p => hpMid(x(p) + W / 2, e + 15, p)).join("");
+  let yy = e + 24;
+  if (o.change) {
+    s += mfText(16, yy + 18, "change") + pts.map(p => { const up = lamps.filter(l => l[0] === p).length, dn = lamps.filter(l => l[1] + 1 === p).length, t = [up && "+" + up, dn && "−" + dn].filter(Boolean).join(" ");
+      return mfCells(x(p), yy, W, [[t ? "local" : "pad", t]], 28); }).join("");
+    yy += 38;
+  }
+  return s + mfText(16, yy + 18, "lamps on") + pts.map(p => hpChg(p === o.best, mfCells(x(p), yy, W, [["spill", hpLit(lamps, p)]], 28))).join("");
+}
+/* The page's busiest_point, with the state after every step. */
+function hpWalk(lamps, startFirst) {
+  const on = lamps.map(l => l[0]).sort((a, b) => a - b), off = lamps.map(l => l[1] + 1).sort((a, b) => a - b), n = on.length, st = [];
+  let i = 0, j = 0, count = 0, best = 0, at = 0;
+  const snap = (took, v, more) => st.push(Object.assign({ i, j, count, best, at, took, v }, more));
+  snap("");
+  while (i < n) {
+    const a = on[i], b = off[j];
+    if (a < b || (startFirst && a === b)) { const up = ++count > best; if (up) { best = count; at = a; } i++; snap("on", a, { b, up }); }
+    else { --count; j++; snap("off", b, { b: a }); }
+  }
+  return { on, off, st };
+}
+const HP_IKEY = { spill: "start still to come", canary: "end still to come", pad: "taken", local: "number" };
+function hpTwo(w, s, o) {
+  const X = 104, W = Math.min(72, 480 / w.on.length);
+  const row = (y, name, a, at, k, t) => mfText(16, y + 19, name, "mono") + a.map((v, q) => hpChg(s.took === t && q === at - 1, mfCells(X + q * W, y, W, [[q < at ? "pad" : k, v]], 30))).join("") +
+    hpMid(X + at * W + W / 2, y + 45, `▲ ${t === "on" ? "i" : "j"} = ${at}`, "ptr");
+  return row(8, "on", w.on, s.i, "spill", "on") + row(68, "off", w.off, s.j, "canary", "off") +
+    ["count", "best", "at"].map((k, q) => mfRow(X + q * 136, 130, 126, "local", k, k === "at" && !s.best ? "–" : s[k], 28)).join("");
+}
+const hpTwoFrames = (w, first) => w.st.map(s => ({
+  label: !s.took ? "Start" : s.took === "on" ? `Start at ${s.v}` : `End at ${s.v}`, svg: () => hpDraw(188, hpTwo(w, s), HP_IKEY),
+  cap: !s.took ? first : s.took === "on" ? `${s.v} &lt; ${s.b}, so the start comes first. The count goes up to ${s.count}. ` + (s.up ? `That is the highest so far, so point ${s.v} is the best.` : `That is not more than the best, ${s.best}, so point ${s.at} stays.`) + (s.i === w.on.length ? " The starts have run out, so the walk is over." : "")
+    : `${s.b} is not less than ${s.v}, so the end comes first. The count goes down to ${s.count}, and only j moves.` }));
+const hpITrace = hpTwoFrames(hpWalk(HP_SEVEN), "Both arrays are sorted. i points to the next start and j to the next end, and no lamp is on.");
+const hpITie = (() => {
+  const two = [[3, 5], [6, 9]], f = hpTwoFrames(hpWalk(two), "The first lamp is off from point 6 on, and the second one starts there."), w = hpWalk(two, true), s = w.st[2];
+  f[2].cap = `Both pointers show 6. ${f[2].cap} Point 6 is not lit by the first lamp.`;
+  f.push({ label: "If the start went first", cap: `The count would reach ${s.count} at point ${s.v}, and point ${s.at} would be reported. But no point is lit by both lamps.`, svg: () => hpDraw(188, hpTwo(w, s), HP_IKEY) });
+  return f;
+})();
+
 /* Three values a list visits, drawn as arcs over a strip of memory. */
 const hpHops = (x0, w, y, cells) => cells.slice(1).map((c, k) => {
   const a = x0 + cells[k] * w + w / 2, b = x0 + c * w + w / 2, up = 14 + Math.abs(a - b) * 0.09;
@@ -476,6 +680,122 @@ Object.assign(ANIMS, {
   },
   "hp-c-trace1": { kind: "steps", title: "Trace 1: Four Reads on a 10,000-Byte Stream", height: 272, frames: hpTrace1, intro: "The chunks have 4096, 4096 and 1808 bytes. Each picture shows the state after the call, and a chunk fetched by the call is outlined." },
   "hp-c-trace2": { kind: "steps", title: "Trace 2: read(10000) on a Fresh Reader", height: 272, frames: hpTrace2, intro: "A stream of 20,000 bytes. One call, with one picture for each chunk it fetches." },
+
+  "hp-q-shape": {
+    kind: "figure", title: "Step 1: Times Come In, One Time Goes Out", height: 184, names: { local: "arrival time", spill: "sample", canary: "the answer" },
+    cap: "The arrivals are known from the start, in order. Between them and the answer there is one machine and a line with 10 places. A sample that finds all of them taken is gone.",
+    svg: () => { const W = 30, X = 196;
+      return mfText(16, 18, "The arrival times, sorted", "hd") + mfCells(16, 28, 54, ["0", "10", "20", "30", "…", "400"].map(t => ["local", t]), 30) + mfTo("M70,60 V125 H190") + mfText(82, 84, "no place left: rejected") +
+        mfText(X, 102, "The line, 10 places", "hd") + mfCells(X, 112, W, Array(10).fill(["spill", ""]), 30) + mfTo(`M${X + 10 * W + 3},127 H523`) + hpMid(570, 157, "machine") + mfCells(526, 112, 88, [["spill", "300 s"]], 30) +
+        mfTo("M570,110 V62") + mfCells(506, 28, 128, [["canary", "last finish"]], 30); }
+  },
+  "hp-q-start": {
+    kind: "figure", title: "Step 2: When Does a Sample Start?", height: 138, names: HP_GKEY,
+    cap: "The second sample arrives at 200, but the machine is busy until 300. It runs from 300 to 600, and not from 200 to 500. The third arrives at 900, long after the machine became idle, and starts at once.",
+    svg: () => hpGantt(hpServe([0, 200, 900]), 3, 8, 28, 1200)
+  },
+  "hp-q-deque": { kind: "steps", title: "Step 3: A Deque of Finish Times", height: 106, frames: hpQDeque, intro: "Samples arrived every 10 s, from 0 to 100. Each box holds the time at which that sample finishes." },
+  "hp-q-bound": {
+    kind: "figure", title: "Step 4: Ten in Line, Eleven in the System", height: 126, names: { spill: "waiting", rbp: "on the machine" },
+    cap: "The moment after the arrival at 100. Each box shows when its sample arrived. The line is full with ten samples, and the one on the machine took none of its places.",
+    svg: () => hpServe(hpUpTo(0, 100, 10)).map((r, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i ? "spill" : "rbp", r.t]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, i ? "line " + i : "machine")).join("") +
+      mfText(HP_QX + HP_QW, 18, "the line: 10", "hd") + mfText(HP_QX, 102, "1 + 10 = 11 in the system", "ptr")
+  },
+  "hp-q-gaps": {
+    kind: "figure", title: "Step 5: The Newest One Gives All the Others", height: 130, names: { spill: "can be computed", canary: "kept" },
+    cap: "Eleven finish times with ten gaps between them, each exactly 300. From the newest one, 3300, going back ten gaps gives the oldest: 3300 − 10 × 300 = 300. That is the moment at which the next place opens.",
+    svg: () => { const r = hpServe(hpUpTo(0, 100, 10)).pop().sys, mid = i => HP_QX + (i + 0.5) * HP_QW;
+      return r.map((f, i) => mfCells(HP_QX + i * HP_QW, 46, HP_QW, [[i === 10 ? "canary" : "spill", f]], 32)).join("") +
+        r.slice(1).map((f, i) => mfTo(`M${mid(i + 1) - 5},43 C${mid(i + 1) - 10},26 ${mid(i) + 10},26 ${mid(i) + 5},43`) + hpMid((mid(i) + mid(i + 1)) / 2, 22, "−" + (f - r[i]))).join("") +
+        mfText(HP_QX, 98, "▲ oldest = finish − 3000", "ptr") + mfText(HP_QX + 11 * HP_QW, 98, "newest = finish ▲", "ptr", "end"); }
+  },
+  "hp-q-tie": {
+    kind: "figure", title: "Step 6: One Second Makes the Difference", height: 184, names: HP_QKEY,
+    cap: "At 299 the first sample is still on the machine, and all 11 places are taken. At 300 it has finished, everyone has moved up, and the last place is free for the sample that arrives at this moment.",
+    svg: () => { const a = hpUpTo(0, 100, 10), one = t => hpServe(a.concat(t)).pop();
+      return [299, 300].map((t, k) => { const r = one(t), y = 26 + k * 82; return mfText(HP_QX, y - 8, `Arrival at ${t}: ${t} < ${r.was} − 3000 is ${!r.ok}, so it is ${r.ok ? "accepted" : "rejected"}`, "hd") + hpSys(y, r.sys, { hl: r.ok }); }).join(""); }
+  },
+  "hp-q-ring": {
+    kind: "figure", title: "Finish Times That Are Not Evenly Spaced", height: 126, names: { spill: "finish time", canary: "the newest", rbp: "the oldest of the 11" },
+    cap: "Thirteen samples have been accepted, with different service times, and two of them have overwritten the oldest entries. The slot to be written next always holds the finish time from 11 places back. If that one is over at the time of an arrival, there is room.",
+    svg: () => mfText(HP_QX, 18, "ring, 11 slots", "hd") + hpQVaried.ring.map((f, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i === hpQVaried.next ? "rbp" : f === hpQVaried.finish ? "canary" : "spill", f]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, `[${i}]`)).join("") +
+      hpMid(HP_QX + (hpQVaried.next + 0.5) * HP_QW, 93, "▲ next", "ptr")
+  },
+  "hp-q-trace1": { kind: "steps", title: "Trace 1: An Arrival Every 10 Seconds", height: 226, frames: hpQTrace1, intro: "Each picture covers the arrivals outlined in the top row. The program only keeps finish. The places at the bottom are drawn to show what that number stands for." },
+  "hp-q-trace2": { kind: "steps", title: "Trace 2: A Gap", height: 208, frames: hpQTrace2, intro: "Arrivals at 0, 100, 200, 2000 and 2100. Nobody is rejected here." },
+
+  "hp-k-shape": {
+    kind: "figure", title: "Step 1: Many Values In, K Values Out", height: 152, names: { spill: "in the answer", pad: "not in the answer" },
+    cap: "K = 3. Both 1s are in the answer, because each value counts on its own. The order of the input says nothing about where the small values are.",
+    svg: () => { const a = [5, 1, 5, 2, 1], W = 64, X = 180, r = a.map((v, i) => [v, i]).sort((p, q) => p[0] - q[0] || p[1] - q[1]).slice(0, 3);
+      return mfText(X, 18, "The input, in any order", "hd") + mfCells(X, 28, W, a.map((v, i) => [r.some(q => q[1] === i) ? "spill" : "pad", v]), 30) + r.map((q, k) => mfTo(`M${X + (q[1] + 0.5) * W},60 L${X + (k + 0.5) * W},89`)).join("") +
+        mfCells(X, 92, W, r.map(q => ["spill", q[0]]), 30) + mfText(X + 3 * W + 12, 112, "ascending"); }
+  },
+  "hp-k-sort": {
+    kind: "figure", title: "Step 2: What a Full Sort Also Does", height: 138, names: { spill: "the answer", pad: "sorted for nothing" },
+    cap: "500,000 values and K = 10. Ten slots are the answer. The other 499,990 were put in exact order too, and then thrown away.",
+    svg: () => mfText(16, 18, "all, after the sort", "hd") + mfCells(16, 28, 72, [["spill", "1st"], ["spill", "…"], ["spill", "10th"], ["pad", "11th"], ["pad", "…"], ["pad", "400,000th"], ["pad", "400,001st"], ["pad", "…"], ["pad", "last"]], 32) +
+      hpMid(16 + 1.5 * 72, 78, "10 values returned", "ptr") + hpMid(16 + 6 * 72, 78, "which of these is smaller? nobody asked", "ptr")
+  },
+  "hp-k-top": {
+    kind: "figure", title: "Step 3: The Largest of the Small Ones Decides", height: 156, names: { spill: "the 4 smallest so far", rbp: "the largest of them", canary: "new value" },
+    cap: "K = 4, and 8 arrives. It is more than 2, and that tells us nothing. It is less than 9, and that settles it: 8 is among the four smallest now, and 9 is the one that has to go.",
+    svg: () => { const X = 110, W = 64, x = 500; return mfText(X, 50, "Kept", "hd") + mfCells(X, 60, W, [["spill", 2], ["spill", 4], ["spill", 7], ["rbp", 9]], 32) + mfText(x, 50, "New", "hd") + mfCells(x, 60, W, [["canary", 8]], 32) +
+      mfTo(`M${x - 3},76 H${X + 4 * W + 3}`) + hpMid((x + X + 4 * W) / 2, 68, "8 < 9: replace it", "ptr") + mfTo(`M${x + W / 2},95 V112 H${X + W / 2} V95`) + hpMid((x + X + W) / 2, 126, "8 > 2: no use"); }
+  },
+  "hp-k-tree": {
+    kind: "figure", title: "Step 4: A Tree Without Pointers", height: 226, names: HP_HKEY,
+    cap: "The same seven values twice. The tree is how we think about them, and the array is all that exists. The value at index 1 has its children at indices 3 and 4, and its parent at index 0.",
+    svg: () => hpHeap(hpHeapify([12, 17, 3, 9, 21, 5, 8]), 10, { hl: [1, 3, 4] })
+  },
+  "hp-k-replace": { kind: "steps", title: "Step 5: Replace the Top", height: 226, frames: hpKReplace, intro: "K = 7. The pictures move 6 down level by level. The code holds it in x and writes it once, at the end." },
+  "hp-k-levels": {
+    kind: "figure", title: "Step 6: How Far Can Each Slot Sink?", height: 214, names: { spill: "parent", pad: "leaf, never sifted" },
+    cap: "15 slots, and in each one the most levels that a sift starting there can go down. 4 × 1 + 2 × 2 + 1 × 3 = 11 levels in all, less than the number of slots.",
+    svg: () => [0, 1, 2, 3].map(l => hpUpTo(0, 2 ** l - 1, 1).map(p => { const X = q => 150 + q * 520, x = X((p + 0.5) / 2 ** l), y = 10 + l * 46;
+      return (l ? `<path class="chain" d="M${X((Math.floor(p / 2) + 0.5) / 2 ** (l - 1))},${y - 20} L${x},${y}"/>` : "") + mfCells(x - 15, y, 30, [[l === 3 ? "pad" : "spill", 3 - l]], 26); }).join("") +
+      mfText(16, 27 + l * 46, `${2 ** l} slot${l ? "s" : ""}, ${l === 3 ? "no sift" : `${3 - l} level${l === 2 ? "" : "s"} at most`}`)).join("")
+  },
+  "hp-k-build1": { kind: "steps", title: "Heapify 3 9 2 7 5", height: 226, frames: hpBuild([3, 9, 2, 7, 5]), intro: "Backward from the last parent. The value being sifted has its own color." },
+  "hp-k-build2": { kind: "steps", title: "Heapify 3 9 2 7 11: A Leaf Climbs to the Top", height: 226, frames: hpBuild([3, 9, 2, 7, 11]), intro: "The largest value starts in the last leaf." },
+  "hp-k-out": { kind: "steps", title: "Step 7: Ascending Order in the Same Array", height: 226, frames: hpKOut, intro: "The heap 9 7 2 3 5. The heap shrinks from the back, and the output grows into the space." },
+  "hp-k-trace": { kind: "steps", title: "Trace: The 4 Smallest of 10 Values", height: 292, frames: hpKTrace, intro: "The top row is the input, and below it is the only memory the algorithm has." },
+
+  "hp-i-shape": {
+    kind: "figure", title: "Step 1: Ranges In, One Point Out", height: 236, names: { canary: "lamp", spill: "number of lamps that light the point" },
+    cap: "Seven lamps, and four of them light only point 7. Together with lamp 5–8 that makes five, more than anywhere else. The answer is 7.",
+    svg: () => hpBars(HP_SEVEN, 2, 10, { best: 7 })
+  },
+  "hp-i-counters": {
+    kind: "figure", title: "Step 2: A Counter for Every Point", height: 104, names: { spill: "touched", pad: "no lamp lights it" },
+    cap: "Lamps 3–5, 4–5 and 5–8. They need 6 counters, and the array has 1,000,000,001. The program must still clear it and search all of it for the maximum.",
+    svg: () => { const W = 54, a = hpUpTo(0, 9, 1).map(p => hpLit(HP_LAMPS, p)); return mfText(16, 18, "lit, one int per point", "hd") + mfCells(16, 28, W, a.map(v => [v ? "spill" : "pad", v]).concat([["pad", "…"], ["pad", 0]]), 30) +
+      a.map((v, i) => hpMid(16 + (i + 0.5) * W, 73, `[${i}]`)).join("") + mfText(664, 73, "[1,000,000,000]", "note", "end"); }
+  },
+  "hp-i-edges": {
+    kind: "figure", title: "Step 3: The Count Changes Only at the Edges", height: 192, names: { canary: "lamp", local: "event", spill: "lamps on", pad: "no change" },
+    cap: "Every lamp makes two events: +1 where it starts, and −1 one point after its last lit point. Lamps 3–5 and 4–5 still light point 5, so their −1 is at 6. Each count is the sum of all the changes up to that point.",
+    svg: () => hpBars(HP_LAMPS, 2, 10, { change: true })
+  },
+  "hp-i-room": {
+    kind: "figure", title: "Step 4: Count the Door, Not the People", height: 118, names: { spill: "walked in", canary: "walked out", pad: "later" },
+    cap: "How many are inside just after 6? Three walked in and two walked out, so one is left. Nobody had to write down which of them it is.",
+    svg: () => { const w = hpWalk(HP_LAMPS), X = 104, W = 72, row = (y, n, a, k) => mfText(16, y + 19, n) + mfCells(X, y, W, a.map(v => [v <= 6 ? k : "pad", v]), 30), a = w.on.filter(v => v <= 6).length, b = w.off.filter(v => v <= 6).length;
+      return row(10, "in at", w.on, "spill") + row(50, "out at", w.off, "canary") + mfText(350, 29, `${a} so far`, "ptr") + mfText(350, 69, `${b} so far`, "ptr") + mfTo("M420,45 H467") + mfText(476, 49, `${a} − ${b} = ${a - b} inside`, "hd"); }
+  },
+  "hp-i-apart": {
+    kind: "figure", title: "Step 5: Take the Pairs Apart", height: 148, names: { spill: "left", canary: "right + 1" },
+    cap: "Three lamps in the order they were given. Each array is sorted on its own, so on[0] and off[0] don't have to come from the same lamp.",
+    svg: () => { const l = [[5, 8], [3, 5], [4, 5]], w = hpWalk(l), W = 62; return mfText(16, 18, "The lamps", "hd") + l.map(([a, b], i) => mfText(16, 48 + i * 32, `${a}–${b}`, "mono") + mfCells(60, 28 + i * 32, W, [["spill", a], ["canary", b + 1]], 28)).join("") +
+      mfTo("M200,74 H297") + hpMid(248, 66, "split, sort") + [["on", w.on, "spill"], ["off", w.off, "canary"]].map(([n, a, k], q) => mfText(312, 62 + q * 42, n, "mono") + mfCells(346, 42 + q * 42, W, a.map(v => [k, v]), 30)).join(""); }
+  },
+  "hp-i-merge": {
+    kind: "figure", title: "Step 6: The Next Start Against the Next End", height: 188, names: Object.assign({}, HP_IKEY),
+    cap: "Lamps A 1–9, B 2–3 and C 6–7. A and B are on. Now C's start at 6 is compared with B's end at 4. The end comes first, so B goes off before C goes on. The letters are only for us, the program doesn't store them.",
+    svg: () => { const w = hpWalk([[1, 9], [2, 3], [6, 7]]), s = w.st[2], own = { on: ["A", "B", "C"], off: ["B", "C", "A"] }; return hpTwo({ on: w.on.map((v, i) => `${v} (${own.on[i]})`), off: w.off.map((v, i) => `${v} (${own.off[i]})`) }, Object.assign({}, s, { took: "" })); }
+  },
+  "hp-i-tie": { kind: "steps", title: "Step 7: An End and a Start at the Same Point", height: 188, frames: hpITie, intro: "Lamps 3–5 and 6–9. They touch and never overlap, so the count must not reach 2." },
+  "hp-i-trace": { kind: "steps", title: "Trace: Seven Lamps", height: 188, frames: hpITrace, intro: "Lamps 3–5, 4–5, 5–8 and four times 7–7. Each picture shows the state after the step, and the value just taken is outlined." },
 
   "hp-list-array": {
     kind: "figure", title: "The Same List, Twice", height: 262, names: Object.assign({}, HP_KEY, { rbp: "next link", pad: "other data or a free slot" }),
