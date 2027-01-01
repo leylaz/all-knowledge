@@ -14,7 +14,7 @@ addPages("hotds", [
     { id: "simple", label: "The Simple Version: Keep Everything" },
     { id: "bound", label: "One Chunk Is Enough" },
     { id: "direct", label: "Skip the Buffer for Whole Chunks" },
-    { id: "tail", label: "The Tail Goes Through the Buffer" },
+    { id: "tail", label: "The Last Piece Goes Through the Buffer" },
     { id: "end", label: "The End of the Stream" },
     { id: "final", label: "The Final Design" },
     { id: "trace1", label: "Trace 1: Small and Large Reads" },
@@ -46,20 +46,20 @@ addPages("hotds", [
 <h3 id="sec-bound">One Chunk Is Enough</h3>
 <p>What is the most that we could ever have to hold? It depends on when we fetch. If a chunk were fetched while 100 bytes are still unread, we would need room for both, 4196 bytes. If chunks were fetched earlier still, we would need even more.</p>
 <p>But nothing forces us to fetch early. The leftovers come first in the stream, so they have to be delivered first anyway. So <strong>call <code>read_chunk</code> only when the leftovers are used up</strong>. At that moment nothing unread is held, every slot is free, and a chunk is at most 4096 bytes. One buffer of 4096 bytes is always enough, for a stream of any length.</p>
-<p>Two numbers describe what is in it. <code>pos</code> is the index of the next unread byte, and <code>len</code> is the number of valid bytes. The unread bytes are the ones from <code>pos</code> up to <code>len</code>, and when the two are equal, there are none.</p>
+<p>Two indices describe what is in it. <code>head</code> is the index of the next unread byte, and <code>tail</code> is the index just past the last valid one. The unread bytes are the ones from <code>head</code> up to but not including <code>tail</code>, and when the two are equal, there are none. Delivering bytes moves only <code>head</code>. A refill sets both: <code>head</code> goes back to 0, and since the chunk starts at index 0, <code>tail</code> is simply the number of bytes that <code>read_chunk</code> returned.</p>
 <div class="anim" data-anim="hp-c-refill"></div>
 <p>At first sight this looks like a job for a <a href="#/hot-packed/ring">ring buffer</a>, since bytes go in at one end and come out at the other. A ring is for the case where new elements arrive while old ones are still waiting, so that the free slots are split between the two ends. Here that never happens. Each refill finds the buffer completely free and starts at index 0, so nothing ever wraps around.</p>
 <pre><code>size_t read(char* out, size_t n) {
   size_t got = 0;
   while (got &lt; n) {
-    if (pos == len) {                            <span class="cm">// used up: refill from index 0</span>
-      len = read_chunk(buf);
-      pos = 0;
-      if (len == 0) break;                       <span class="cm">// stream ended</span>
+    if (head == tail) {                          <span class="cm">// used up: refill from index 0</span>
+      tail = read_chunk(buf);
+      head = 0;
+      if (tail == 0) break;                      <span class="cm">// stream ended</span>
     }
-    size_t k = std::min(n - got, len - pos);
-    std::memcpy(out + got, buf + pos, k);
-    pos += k;
+    size_t k = std::min(n - got, tail - head);
+    std::memcpy(out + got, buf + head, k);
+    head += k;
     got += k;
   }
   return got;
@@ -73,7 +73,7 @@ addPages("hotds", [
 <p>This puts a limit on the copying. A call now copies only leftovers and the last partial piece. Each of them is at most 4095 bytes, so a call never copies more than 8190 bytes, even if it reads a gigabyte.</p>
 <p>The C library does the same. With a 4096 B buffer, <code>fread</code> of 10,000 bytes from a file made two system calls: one that read 8192 bytes straight into the caller's memory, and one that filled the buffer for the rest.</p>
 
-<h3 id="sec-tail">The Tail Goes Through the Buffer</h3>
+<h3 id="sec-tail">The Last Piece Goes Through the Buffer</h3>
 <p>Why does the direct path stop when fewer than 4096 bytes are missing? Because <code>read_chunk</code> can't be told to write less. The caller promised room for n bytes and no more. If 1808 bytes are missing and the chunk has 4096, the last 2288 would be written past the end of <code>out</code>, over memory that belongs to something else.</p>
 <p>The buffer is exactly the place for this chunk. It has room for all of it, and part of it is going to be left over. So read into the buffer, copy what is needed, and keep the rest.</p>
 <div class="anim" data-anim="hp-c-tail"></div>
@@ -88,14 +88,14 @@ addPages("hotds", [
 <pre><code>struct ChunkReader {
     static constexpr size_t kChunk = 4096;
     alignas(64) char buf[kChunk];
-    size_t pos = 0;   <span class="cm">// next unread byte</span>
-    size_t len = 0;   <span class="cm">// valid bytes in buf</span>
+    size_t head = 0;   <span class="cm">// next unread byte</span>
+    size_t tail = 0;   <span class="cm">// one past the last valid byte</span>
 
     size_t read(char* out, size_t n) {
         <span class="cm">// 1. Leftovers first</span>
-        size_t got = std::min(n, len - pos);
-        std::memcpy(out, buf + pos, got);
-        pos += got;
+        size_t got = std::min(n, tail - head);
+        std::memcpy(out, buf + head, got);
+        head += got;
 
         <span class="cm">// 2. Whole chunks go straight into out</span>
         while (n - got &gt;= kChunk) {
@@ -104,12 +104,12 @@ addPages("hotds", [
             if (r &lt; kChunk) return got;   <span class="cm">// stream ended</span>
         }
 
-        <span class="cm">// 3. The tail goes through the buffer</span>
+        <span class="cm">// 3. The last piece goes through the buffer</span>
         if (got &lt; n) {
-            len = read_chunk(buf);
-            pos = std::min(n - got, len);
-            std::memcpy(out + got, buf, pos);
-            got += pos;
+            tail = read_chunk(buf);
+            head = std::min(n - got, tail);
+            std::memcpy(out + got, buf, head);
+            got += head;
         }
         return got;
     }
@@ -126,14 +126,14 @@ std::memset(reader.buf, 0, sizeof reader.buf);   <span class="cm">// at startup<
 <tr><td>n = 4096, nothing left over</td><td>One chunk goes straight into <code>out</code>. Nothing is missing after it, so the buffer isn't used.</td></tr>
 <tr><td>Empty stream</td><td>The first <code>read_chunk</code> returns 0, and so does the call.</td></tr>
 <tr><td>Stream length is a multiple of 4096</td><td>The last chunk is full, so nothing shows yet that it was the last. The next call that needs a chunk gets 0 bytes and returns what it has.</td></tr>
-<tr><td>Calls after the end</td><td><code>pos</code> equals <code>len</code>, <code>read_chunk</code> returns 0 again, and the call returns 0.</td></tr>
+<tr><td>Calls after the end</td><td><code>head</code> equals <code>tail</code>, <code>read_chunk</code> returns 0 again, and the call returns 0.</td></tr>
 </tbody>
 </table></div>
 <p>What we gave up, or rely on:</p>
 <ul>
 <li>A pointer into the buffer is never handed out, so the caller always pays for a copy of small reads. Returning a pointer would avoid that, but it would only be good until the next refill, and it couldn't cover bytes from two chunks.</li>
 <li>The code trusts that a short chunk means the end. A network socket makes no such promise. It returns whatever has arrived, and then both places that stop on a short chunk would stop too early.</li>
-<li>It is for one thread, because <code>pos</code> and <code>len</code> change on every call.</li>
+<li>It is for one thread, because <code>head</code> and <code>tail</code> change on every call.</li>
 </ul>
 
 <h3 id="sec-trace1">Trace 1: Small and Large Reads</h3>
@@ -147,7 +147,7 @@ std::memset(reader.buf, 0, sizeof reader.buf);   <span class="cm">// at startup<
 <p>Of the 10,000 bytes, 8192 were written once, by <code>read_chunk</code>, and only the last 1808 were copied. Without the direct path all 10,000 would have been.</p>
 
 <h3 id="sec-interview">The Short Answer</h3>
-<div class="callout"><strong>Say It in an Interview.</strong> "I keep one pre-allocated 4096-byte buffer, plus where I am in it and how many valid bytes it holds. On a read, I first copy out whatever is left. Then, while at least 4096 bytes are still wanted, I call read_chunk straight into out, so there's no extra copy. For the last partial piece, I read into the buffer, copy what's needed, and keep the rest for next time. If read_chunk comes back short or zero, I stop and return what I delivered."</div>
+<div class="callout"><strong>Say It in an Interview.</strong> "I keep one pre-allocated 4096-byte buffer, plus two indices: head, the next unread byte, and tail, where the valid bytes end. On a read, I first copy out whatever is left. Then, while at least 4096 bytes are still wanted, I call read_chunk straight into out, so there's no extra copy. For the last partial piece, I read into the buffer, copy what's needed, and keep the rest for next time. If read_chunk comes back short or zero, I stop and return what I delivered."</div>
 
 <p class="refs">References: all three versions were tested on both traces, on the edges in the table and on 4,000 random streams with 36,347 reads in all, comparing every byte, GCC 15.2, <code>-std=c++20 -O2</code> and again with AddressSanitizer and UndefinedBehaviorSanitizer · the <code>fread</code> system calls were counted with <code>/proc/self/io</code> on glibc 2.43 · Linux man page <code>read(2)</code> (short reads) · ISO C23, section 7.26.1 (pointer arguments of the string functions must be valid even for a size of 0)</p>
 `,
@@ -169,30 +169,30 @@ std::memset(reader.buf, 0, sizeof reader.buf);   <span class="cm">// at startup<
         q: String.raw`<p>A colleague reuses this page's <code>ChunkReader</code> on a TCP connection, by making <code>read_chunk</code> a wrapper around <code>recv</code>. Messages now arrive cut off. Explain which lines are wrong and whether any bytes are lost, and fix the code. Then trace <code>read(out, 10000)</code> on a new reader, before and after the fix.</p><p>Given:</p><ul><li><code>read_chunk(dst)</code> now calls <code>recv</code> with a limit of 4096 B, on a blocking socket. It returns between 1 B and 4096 B while the connection is open, and 0 only after the other side has closed it. Ignore errors</li><li>In the trace, each call to <code>recv</code> returns exactly one segment of 1448 B, and the connection stays open</li><li><code>read</code> should return less than n only if the connection was closed</li></ul><p>For the trace, give the return value, the number of calls to <code>read_chunk</code>, and after the fix also the bytes copied by <code>memcpy</code> and the bytes left in the buffer.</p>`,
         a: String.raw`<ol class="steps">
 <li><strong>What changed.</strong> The class relies on "a short chunk means the end". A socket returns what has arrived so far, so a short chunk is normal, and only 0 means the end.</li>
-<li><strong>The wrong lines.</strong> Two places use the old rule. The direct loop has <code>if (r &lt; kChunk) return got;</code>. The tail has a single refill, which was enough only because a chunk that isn't full was the last one.</li>
-<li><strong>Is anything lost?</strong> No. Every byte that was received is either in <code>out</code> and counted in the return value, or still in the buffer between <code>pos</code> and <code>len</code>. The next call continues at the right byte. The bug is only the early return, which the caller takes for the end of the stream.</li>
+<li><strong>The wrong lines.</strong> Two places use the old rule. The direct loop has <code>if (r &lt; kChunk) return got;</code>. The last piece has a single refill, which was enough only because a chunk that isn't full was the last one.</li>
+<li><strong>Is anything lost?</strong> No. Every byte that was received is either in <code>out</code> and counted in the return value, or still in the buffer between <code>head</code> and <code>tail</code>. The next call continues at the right byte. The bug is only the early return, which the caller takes for the end of the stream.</li>
 <li><strong>The fix.</strong> Put both parts into one loop, and stop only on 0:
-<pre><code>size_t got = std::min(n, len - pos);
-std::memcpy(out, buf + pos, got);
-pos += got;
+<pre><code>size_t got = std::min(n, tail - head);
+std::memcpy(out, buf + head, got);
+head += got;
 while (got &lt; n) {
   if (n - got &gt;= kChunk) {
     size_t r = read_chunk(out + got);
     if (r == 0) break;                     <span class="cm">// closed</span>
     got += r;
   } else {
-    len = read_chunk(buf);
-    pos = std::min(n - got, len);
-    if (len == 0) break;                   <span class="cm">// closed</span>
-    std::memcpy(out + got, buf, pos);
-    got += pos;
+    tail = read_chunk(buf);
+    head = std::min(n - got, tail);
+    if (tail == 0) break;                  <span class="cm">// closed</span>
+    std::memcpy(out + got, buf, head);
+    got += head;
   }
 }
 return got;</code></pre>
-The buffer is still used up whenever a chunk is fetched. If the tail leaves something in it, then <code>got</code> has reached n and the loop ends. The direct path still can't overrun <code>out</code>, because it only runs when there is room for 4096 B, whatever <code>recv</code> returns.</li>
+The buffer is still used up whenever a chunk is fetched. If the last piece leaves something in it, then <code>got</code> has reached n and the loop ends. The direct path still can't overrun <code>out</code>, because it only runs when there is room for 4096 B, whatever <code>recv</code> returns.</li>
 <li><strong>Trace before the fix.</strong> 10,000 B are wanted, so the first chunk goes straight into <code>out</code>. It has 1448 B, less than 4096 B, and the call returns <strong>1448 B</strong> after <strong>1 call</strong> to <code>read_chunk</code>.</li>
 <li><strong>Trace after the fix, direct part.</strong> Chunks go straight into <code>out</code> as long as at least 4096 B are missing. After 4 segments that is still true, and after 5 it isn't.<div class="math chain"><span>\(\displaystyle 10{,}000\ \text{B} - 4\ \text{segments} \times \frac{1448\ \text{B}}{1\ \text{segment}} \)</span><span>\(\displaystyle = 4208\ \text{B missing} \)</span></div><div class="math chain"><span>\(\displaystyle 10{,}000\ \text{B} - 5\ \text{segments} \times \frac{1448\ \text{B}}{1\ \text{segment}} \)</span><span>\(\displaystyle = 2760\ \text{B missing} \)</span></div></li>
-<li><strong>Trace after the fix, tail.</strong> Segment 6 goes through the buffer and is used completely, and 2760 B − 1448 B = 1312 B are still missing. Segment 7 delivers those, and the rest stays.<div class="math chain"><span>\(\displaystyle L = 7\ \text{segments} \times \frac{1448\ \text{B}}{1\ \text{segment}} - 10{,}000\ \text{B} \)</span><span>\(\displaystyle = \mathbf{136}\ \textbf{B left} \)</span></div>The call returns <strong>10,000 B</strong> after <strong>7 calls</strong> to <code>read_chunk</code>, and <code>memcpy</code> copied 1448 B + 1312 B = <strong>2760 B</strong>.</li>
+<li><strong>Trace after the fix, last piece.</strong> Segment 6 goes through the buffer and is used completely, and 2760 B − 1448 B = 1312 B are still missing. Segment 7 delivers those, and the rest stays.<div class="math chain"><span>\(\displaystyle L = 7\ \text{segments} \times \frac{1448\ \text{B}}{1\ \text{segment}} - 10{,}000\ \text{B} \)</span><span>\(\displaystyle = \mathbf{136}\ \textbf{B left} \)</span></div>The call returns <strong>10,000 B</strong> after <strong>7 calls</strong> to <code>read_chunk</code>, and <code>memcpy</code> copied 1448 B + 1312 B = <strong>2760 B</strong>.</li>
 <li><strong>What the fix costs.</strong> <code>read</code> now waits until all n bytes have arrived. If the caller could use part of a message earlier, or must never block, it needs a different interface: one that returns what is there and lets the caller come back. That is a decision about the program, and a loop inside <code>read</code> hides it.</li>
 </ol>`
       }

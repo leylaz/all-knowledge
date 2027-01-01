@@ -315,29 +315,29 @@ const hpAckEdges = (() => {
 const HP_CK = 4096;
 const hpChunks = total => { const a = []; for (; total > 0; total -= HP_CK) a.push(Math.min(HP_CK, total)); return a; };
 function hpReader(total) {
-  const r = { chunks: hpChunks(total), next: 0, pos: 0, len: 0 };
+  const r = { chunks: hpChunks(total), next: 0, head: 0, tail: 0 };
   const chunk = () => r.next < r.chunks.length ? r.chunks[r.next++] : 0;
   r.read = (n, seen) => {
     const ev = [], did = (how, k) => { ev.push({ how, n: k, chunk: how === "left" ? 0 : r.next }); if (seen) seen(ev.slice()); };
-    let got = Math.min(n, r.len - r.pos);
-    r.pos += got;
+    let got = Math.min(n, r.tail - r.head);
+    r.head += got;
     if (got) did("left", got);
     while (n - got >= HP_CK) { const k = chunk(); got += k; did("direct", k); if (k < HP_CK) return { got, ev }; }
-    if (got < n) { r.len = chunk(); r.pos = Math.min(n - got, r.len); got += r.pos; did("tail", r.pos); }
+    if (got < n) { r.tail = chunk(); r.head = Math.min(n - got, r.tail); got += r.head; did("buffer", r.head); }
     return { got, ev };
   };
   return r;
 }
 const HP_CKEY = { rbp: "copied", canary: "direct", spill: "unread", local: "still in the source", pad: "used or unfilled", red: "not valid" };
 /* The buffer, one box per slot, leaving out the slots between the interesting ones. */
-function hpBuf(y, pos, len, chg) {
-  const at = [...new Set([0, 1, pos - 1, pos, len - 1, len, HP_CK - 1])].filter(i => i >= 0 && i < HP_CK).sort((a, b) => a - b), cells = [];
+function hpBuf(y, head, tail, chg) {
+  const at = [...new Set([0, 1, head - 1, head, tail - 1, tail, HP_CK - 1])].filter(i => i >= 0 && i < HP_CK).sort((a, b) => a - b), cells = [];
   at.forEach((i, k) => { if (k && i - at[k - 1] > 1) cells.push([at[k - 1] + 1, true]); cells.push([i, false]); });
-  const w = Math.min(92, 648 / cells.length), kind = i => i >= len ? "red" : i < pos ? "pad" : "spill";
+  const w = Math.min(92, 648 / cells.length), kind = i => i >= tail ? "red" : i < head ? "pad" : "spill";
   let s = hpChg(chg, mfCells(16, y, w, cells.map(([i, gap]) => [kind(i), gap ? "…" : { red: "–", pad: "used", spill: "unread" }[kind(i)]]), 30));
   s += cells.map(([i, gap], k) => gap ? "" : hpMid(16 + k * w + w / 2, y + 44, "[" + i + "]")).join("");
   const mark = (i, t) => { const k = cells.findIndex(c => c[0] === i); return k < 0 ? mfText(16 + cells.length * w, y + 60, t + " ▲", "ptr", "end") : hpMid(16 + k * w + w / 2, y + 60, "▲ " + t, "ptr"); };
-  return s + (pos === len ? mark(pos, "pos = len") : mark(pos, "pos") + mark(len, "len"));
+  return s + (head === tail ? mark(head, "head = tail") : mark(head, "head") + mark(tail, "tail"));
 }
 function hpSrc(y, r, from) {
   const all = r.chunks.reduce((a, b) => a + b, 0); let x = 16;
@@ -345,7 +345,7 @@ function hpSrc(y, r, from) {
 }
 /* out after some events. Widths follow the sizes, with a minimum for the text. */
 function hpOut(y, n, ev) {
-  const got = ev.reduce((a, e) => a + e.n, 0), parts = ev.filter(e => e.n).map(e => [e.how === "direct" ? "canary" : "rbp", e.n, `${e.n} ${e.how === "left" ? "leftovers" : e.how === "tail" ? "via buffer" : "direct"}`]);
+  const got = ev.reduce((a, e) => a + e.n, 0), parts = ev.filter(e => e.n).map(e => [e.how === "direct" ? "canary" : "rbp", e.n, `${e.n} ${e.how === "left" ? "leftovers" : e.how === "buffer" ? "via buffer" : "direct"}`]);
   if (got < n) parts.push(["pad", n - got, `${n - got} unfilled`]);
   const W = Math.min(648, Math.max(150, 648 * n / 5000)), raw = parts.map(p => Math.max(118, W * p[1] / n)), f = Math.max(W, 118 * parts.length) / raw.reduce((a, b) => a + b, 0);
   let x = 16, i = 0, s = "";
@@ -354,16 +354,16 @@ function hpOut(y, n, ev) {
 }
 const hpChunkSvg = (r, from, n, ev) => hpDraw(272,
   mfText(16, 16, "The stream, in chunks of up to 4096 bytes", "hd") + hpSrc(24, r, from) +
-  mfText(16, 76, "buf, 4096 slots", "hd") + mfText(664, 76, `pos = ${r.pos}, len = ${r.len}, unread = ${r.len - r.pos}`, "mono", "end") + hpBuf(84, r.pos, r.len, r.next > from && ev.some(e => e.how === "tail")) +
+  mfText(16, 76, "buf, 4096 slots", "hd") + mfText(664, 76, `head = ${r.head}, tail = ${r.tail}, unread = ${r.tail - r.head}`, "mono", "end") + hpBuf(84, r.head, r.tail, r.next > from && ev.some(e => e.how === "buffer")) +
   mfText(16, 174, `out, ${n} bytes wanted`, "hd") + hpOut(182, n, ev), HP_CKEY);
 const hpSnap = (r, from, n, ev) => { const c = Object.assign({}, r); return () => hpChunkSvg(c, from, n, ev); };
 
 const hpTrace1 = (() => {
   const r = hpReader(10000), cap = [
-    o => `The buffer is empty, so chunk 1 is fetched into it. ${o.got} bytes go to the caller, and ${r.len - r.pos} stay for later.`,
-    o => `The leftovers are enough. No chunk is fetched, and the call is one short copy. ${r.len - r.pos} bytes are left.`,
-    o => `First the ${o.ev[0].n} leftovers. That uses up the buffer, and ${o.ev[1].n} bytes are still wanted, fewer than a chunk. So chunk 2 is fetched into the buffer from index 0, and its first ${o.ev[1].n} bytes complete the call. ${r.len - r.pos} bytes are left.`,
-    o => `First the ${o.ev[0].n} leftovers. Then ${6000 - o.ev[0].n} bytes are still wanted, but chunk 3 has only ${r.len}, because the stream is ending. All of them are delivered, and the call returns ${o.got}, less than it was asked for. The valid part of the buffer now ends at index ${r.len - 1}, and the slots after it still hold old bytes from chunk 2.`];
+    o => `The buffer is empty, so chunk 1 is fetched into it. ${o.got} bytes go to the caller, and ${r.tail - r.head} stay for later.`,
+    o => `The leftovers are enough. No chunk is fetched, and the call is one short copy. ${r.tail - r.head} bytes are left.`,
+    o => `First the ${o.ev[0].n} leftovers. That uses up the buffer, and ${o.ev[1].n} bytes are still wanted, fewer than a chunk. So chunk 2 is fetched into the buffer from index 0, and its first ${o.ev[1].n} bytes complete the call. ${r.tail - r.head} bytes are left.`,
+    o => `First the ${o.ev[0].n} leftovers. Then ${6000 - o.ev[0].n} bytes are still wanted, but chunk 3 has only ${r.tail}, because the stream is ending. All of them are delivered, and the call returns ${o.got}, less than it was asked for. The valid part of the buffer now ends at index ${r.tail - 1}, and the slots after it still hold old bytes from chunk 2.`];
   return [20, 36, 5000, 6000].map((n, i) => { const from = r.next, o = r.read(n);
     return { label: `read(${n}) returns ${o.got}`, cap: cap[i](o), svg: hpSnap(r, from, n, o.ev) }; });
 })();
@@ -373,17 +373,17 @@ const hpTrace2 = (() => {
     "5904 bytes are still wanted, again at least a chunk. Chunk 2 goes to out[4096]. Two calls have delivered 8192 bytes, and our code has copied none of them.",
     "1808 bytes are still wanted, fewer than a chunk. Chunk 3 goes into the buffer, 1808 bytes are copied to out[8192], and 2288 stay for the next call."];
   let from = 0;
-  r.read(n, ev => { const k = frames.length; frames.push({ label: k < 2 ? `Chunk ${k + 1}, direct` : "The tail", cap: cap[k], svg: hpSnap(r, from, n, ev) }); from = r.next; });
+  r.read(n, ev => { const k = frames.length; frames.push({ label: k < 2 ? `Chunk ${k + 1}, direct` : "The last piece", cap: cap[k], svg: hpSnap(r, from, n, ev) }); from = r.next; });
   return frames;
 })();
 /* The simple version: one region that keeps every byte. */
 const hpGrow = (() => {
-  const total = 10000, sz = hpChunks(total), frames = []; let held = 0, pos = 0, k = 0;
+  const total = 10000, sz = hpChunks(total), frames = []; let held = 0, head = 0, k = 0;
   for (const n of [20, 36, 5000, 6000]) {
     const old = k;
-    while (held - pos < n && k < sz.length) held += sz[k++];
-    pos = Math.min(pos + n, held);
-    const h = held, p = pos, c = k;
+    while (held - head < n && k < sz.length) held += sz[k++];
+    head = Math.min(head + n, held);
+    const h = held, p = head, c = k;
     frames.push({ label: `read(${n})`, cap: (c > old ? `Chunk ${c} is appended. ` : "Nothing is fetched. ") + (h > p ? `The region holds ${h} bytes. The first ${p} were delivered and will never be read again, and only ${h - p} are still needed.` : `The region holds all ${h} bytes of the stream, and none of them is needed any more.`),
       svg: () => { const u = 648 / total; let x = 16, s = mfText(16, 18, "One region with every byte so far", "hd");
         for (let i = 0, at = 0; i < c; at += sz[i], x += sz[i] * u, i++) {
@@ -391,19 +391,31 @@ const hpGrow = (() => {
           s += box("pad", x, w) + box("spill", x + w, sz[i] * u - w) + hpMid(x + sz[i] * u / 2, 49, `chunk ${i + 1}: ${sz[i]}`, "mono");
         }
         const px = 16 + p * u;
-        s += mfText(px, 78, p * u > 560 ? `pos = ${p} ▲` : `▲ pos = ${p}`, "ptr", p * u > 560 ? "end" : "start");
+        s += mfText(px, 78, p * u > 560 ? `head = ${p} ▲` : `▲ head = ${p}`, "ptr", p * u > 560 ? "end" : "start");
         return hpDraw(112, s, { spill: "unread", pad: "delivered, and still held" }); } });
   }
   return frames;
 })();
+/* The loop of One Chunk Is Enough on a new reader, one frame per action. */
 const hpRefill = (() => {
-  const r = hpReader(8192), f = [];
-  r.read(4090);
-  f.push({ label: "Six bytes left", svg: hpSnap(r, 1, 10, []), cap: "The caller has taken 4090 bytes of chunk 1, and now asks for 10. Six bytes are unread, and they go first." });
-  r.pos = r.len;
-  f.push({ label: "Used up", svg: hpSnap(r, 1, 10, [{ how: "left", n: 6 }]), cap: "pos has reached len. Every byte in the buffer has been delivered, so all 4096 slots are free. This is the only moment at which a chunk is fetched." });
-  r.len = r.chunks[r.next++]; r.pos = 4;
-  f.push({ label: "Refilled from index 0", svg: hpSnap(r, 1, 10, [{ how: "left", n: 6 }, { how: "tail", n: 4 }]), cap: "Chunk 2 fills the same buffer from index 0. Four bytes complete the call, and pos is 4. The leftovers and the new chunk never have to be in the buffer together." });
+  const r = hpReader(8192), f = [], text = [
+    ["read(20) arrives", "The reader is new. head and tail are both 0, so nothing is unread, and the 20 bytes can't come from the buffer."],
+    ["Chunk 1 comes in", "read_chunk fills the buffer from index 0 and returns 4096. head is 0, the first unread byte, and tail is 4096, just past the last one."],
+    ["20 bytes go to out", "The call is complete. head moves to 20, and tail stays where it is. The 4076 bytes between them wait for the next call."],
+    ["read(4096) arrives", "4076 bytes are unread, 20 too few. They come first in the stream, so they have to go out before anything is fetched."],
+    ["The leftovers go to out", "All 4076 are copied, and head reaches tail. Every byte in the buffer has been delivered, so all 4096 slots are free. This is the only situation in which a chunk is fetched."],
+    ["Chunk 2 comes in", "It overwrites the same buffer from index 0. head goes back to 0, and tail is 4096 again. The leftovers and the new chunk never have to be in the buffer together."],
+    ["The missing 20 go to out", "The first 20 bytes of chunk 2 complete the call. head is 20, and 4076 bytes wait for the next one."]];
+  const add = (from, n, ev) => { const [label, cap] = text[f.length]; f.push({ label, cap, svg: hpSnap(r, from, n, ev.slice()) }); };
+  for (const n of [20, 4096]) {
+    const ev = []; let got = 0, how = "left";
+    add(r.next, n, ev);
+    while (got < n) {
+      if (r.head === r.tail) { const from = r.next; r.tail = r.chunks[r.next++]; r.head = 0; how = "buffer"; add(from, n, ev.concat({ how, n: 0 })); }
+      const k = Math.min(n - got, r.tail - r.head);
+      r.head += k; got += k; ev.push({ how, n: k }); add(r.next, n, ev);
+    }
+  }
   return f;
 })();
 
@@ -757,7 +769,7 @@ Object.assign(ANIMS, {
         mfCells(16, 94, W, a, 30) + mfCells(x, 94, W, b, 30) + hpMid(16 + 2 * W, 140, "out: 20 bytes") + hpMid(x + 1.5 * W, 140, "4076 bytes, and no way to fetch them again"); }
   },
   "hp-c-grow": { kind: "steps", title: "Step 2: Keep Everything", height: 112, frames: hpGrow, intro: "A stream of 10000 bytes, and four reads. The region is drawn to scale." },
-  "hp-c-refill": { kind: "steps", title: "Step 3: Refill Only When Nothing Is Left", height: 272, frames: hpRefill, intro: "A stream of 8192 bytes, close to the end of chunk 1. Slots between the ones drawn are left out (…)." },
+  "hp-c-refill": { kind: "steps", title: "Step 3: Refill Only When Nothing Is Left", height: 272, frames: hpRefill, intro: "A stream of 8192 bytes and a new reader, which gets read(20) and then read(4096). Slots between the ones drawn are left out (…)." },
   "hp-c-direct": {
     kind: "figure", title: "Step 4: Skip the Buffer for Whole Chunks", height: 196, names: { spill: "chunk in the buffer", rbp: "copied by us", canary: "written by read_chunk itself" },
     cap: "The caller wants at least 4096 more bytes, so the whole chunk belongs in out. Through the buffer, its bytes are written twice. Straight into out, they are written once, in the place where they have to end up.",
@@ -776,7 +788,7 @@ Object.assign(ANIMS, {
   },
   "hp-c-end": {
     kind: "figure", title: "Step 6: The Stream Ends First", height: 150, names: HP_CKEY,
-    cap: "2864 bytes are wanted and the last chunk has 1808. Copy the smaller number. Slots 1808 and up still hold bytes of the chunk before, which were already delivered, so len must stop anyone from reading them.",
+    cap: "2864 bytes are wanted and the last chunk has 1808. Copy the smaller number. Slots 1808 and up still hold bytes of the chunk before, which were already delivered, so tail must stop anyone from reading them.",
     svg: () => mfText(16, 18, "buf after the last chunk arrived", "hd") + mfText(664, 18, "min(2864 wanted, 1808 held) = 1808", "mono", "end") + hpBuf(30, 0, 1808)
   },
   "hp-c-trace1": { kind: "steps", title: "Trace 1: Four Reads on a 10,000-Byte Stream", height: 272, frames: hpTrace1, intro: "The chunks have 4096, 4096 and 1808 bytes. Each picture shows the state after the call, and a chunk fetched by the call is outlined." },
