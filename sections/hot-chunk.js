@@ -38,24 +38,7 @@ addPages("hotds", [
 <div class="anim" data-anim="hp-c-shape"></div>
 
 <h3 id="sec-simple">The Simple Version: Keep Everything</h3>
-<p>The easiest way to lose nothing is to throw nothing away. Append every chunk to one big region, remember how far the caller has read, and copy from there:</p>
-<pre><code>struct SimpleReader {
-  std::vector&lt;char&gt; all;                         <span class="cm">// every byte received so far</span>
-  size_t pos = 0;                                <span class="cm">// next unread byte</span>
-
-  size_t read(char* out, size_t n) {
-    while (all.size() - pos &lt; n) {
-      char chunk[4096];
-      size_t r = read_chunk(chunk);
-      all.insert(all.end(), chunk, chunk + r);   <span class="cm">// copy 1</span>
-      if (r &lt; 4096) break;                       <span class="cm">// stream ended</span>
-    }
-    size_t got = std::min(n, all.size() - pos);
-    std::copy_n(all.data() + pos, got, out);     <span class="cm">// copy 2</span>
-    pos += got;
-    return got;
-  }
-};</code></pre>
+<p>The easiest way to lose nothing is to throw nothing away. Append every chunk to one big region, a <code>std::vector</code>, remember how far the caller has read, and copy from there.</p>
 <p>It is correct, and it is what the later versions are tested against. But look at what it holds:</p>
 <div class="anim" data-anim="hp-c-grow"></div>
 <p>The region grows with the stream. A day of market data would all end up in memory, although nobody will ever read the delivered part again. Growing also means that the <code>vector</code> <a href="#/cpp-heap-growth">reallocates</a> now and then, and copies everything it has so far. And even without that, every byte is copied twice, once into the region and once into <code>out</code>.</p>
