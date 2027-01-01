@@ -34,7 +34,7 @@ addPages("hotds", [
 <p>There are two questions to answer, and both have to be O(1):</p>
 <ul>
 <li><strong>Is this symbol in the cache, and where?</strong> That is a hash table. But a hash table puts its elements in an order that has nothing to do with time, so finding the oldest would mean scanning all of it.</li>
-<li><strong>Which one was used longest ago?</strong> That is a list in order of use, the same "most recent at the front" list as on <a href="#/hot-method/simple">page 1</a>. But finding a symbol in a list means walking it.</li>
+<li><strong>Which one was used longest ago?</strong> That is a list in order of use, the same "most recent at the front" list as in <a href="#/hot-method/simple">the list of open orders</a>. But finding a symbol in a list means walking it.</li>
 </ul>
 <p>Each structure is good at exactly what the other can't do. So use both on the same elements, with the table telling us where in the list an element is.</p>
 
@@ -49,12 +49,12 @@ std::unordered_map&lt;uint64_t, decltype(order)::iterator&gt; where;</code></pre
 <p>A hit doesn't allocate, but it is slow for its own reason. It goes from the bucket array to a map node to a list node, each at an unrelated address, and then to the two neighbors in the list.</p>
 
 <h3 id="sec-nodes">The List: Nodes from One Array</h3>
-<p>There is nothing wrong with the list as an idea. It gives us both operations we need, unlink and insert at the front, in a few writes. What allocates is only the source of its nodes, and that is the problem page 1 solved. A cache has a maximum size by definition. So allocate all the nodes at startup in one array, link them with 32-bit indices, and use node 0 as the sentinel. The sentinel's <code>next</code> is the most recently used instrument, and its <code>prev</code> is the next one to evict.</p>
+<p>There is nothing wrong with the list as an idea. It gives us both operations we need, unlink and insert at the front, in a few writes. What allocates is only the source of its nodes, and that is the problem <a href="#/hot-method/array">the node array</a> solved. A cache has a maximum size by definition. So allocate all the nodes at startup in one array, link them with 32-bit indices, and use node 0 as the sentinel. The sentinel's <code>next</code> is the most recently used instrument, and its <code>prev</code> is the next one to evict.</p>
 
 <h3 id="sec-table">The Table: From Symbol to Node Index</h3>
-<p>The map becomes the table from page 2: open addressing, linear probing, twice as many slots as elements. Two things change.</p>
+<p>The map becomes the <a href="#/hot-table">order table</a>: open addressing, linear probing, twice as many slots as elements. Two things change.</p>
 <p><strong>The key is a symbol.</strong> A general string would need a slow hash and a <code>memcmp</code> for every probe. But stock symbols are at most 8 characters, and market data feeds already send them in a fixed field of 8 bytes, padded with spaces. Copy those 8 bytes into a <code>uint64_t</code>, and a symbol is an integer: one multiply to hash it, and one compare to check it. No symbol packs to 0, so 0 can still mean an empty slot. Longer names, such as those of options, need a wider key or the exchange's own numeric ID.</p>
-<p><strong>The value is a node index.</strong> Page 2 kept the data in the slot because every message needed it right away. Here the data is bigger, 48 B, and the node has to exist anyway for its links. So the slot holds the key and the 4 B index, and the data is in the node, next to the links that every hit has to read and write.</p>
+<p><strong>The value is a node index.</strong> The order table kept the data in the slot because every message needed it right away. Here the data is bigger, 48 B, and the node has to exist anyway for its links. So the slot holds the key and the 4 B index, and the data is in the node, next to the links that every hit has to read and write.</p>
 <div class="anim" data-anim="hp-lru"></div>
 
 <h3 id="sec-moves">Entries Move, Nodes Don't</h3>
@@ -116,7 +116,7 @@ class LruCache {
     t[find(k)] = {k, x};                        <span class="cm">// search again: erase moved entries</span>
   }
 };</code></pre>
-<p>For the last 4,096 instruments, use an <code>LruCache&lt;13&gt;</code>: 8,192 slots of 16 B are 128 KiB, and 4,097 nodes of 64 B are just over 256 KiB. Both together fit in a 1 MiB L2 cache, so a hit is usually a few L2 hits. This is a different situation from page 2, where the table alone was 32 MiB. A node is exactly one cache line, so the key, the links and the data arrive together.</p>
+<p>For the last 4,096 instruments, use an <code>LruCache&lt;13&gt;</code>: 8,192 slots of 16 B are 128 KiB, and 4,097 nodes of 64 B are just over 256 KiB. Both together fit in a 1 MiB L2 cache, so a hit is usually a few L2 hits. This is a different situation from the order table, where the table alone was 32 MiB. A node is exactly one cache line, so the key, the links and the data arrive together.</p>
 <div class="tbl"><table>
 <thead><tr><th>Operation</th><th>Table work</th><th>List work</th><th>Cost</th><th>Allocations</th></tr></thead>
 <tbody>

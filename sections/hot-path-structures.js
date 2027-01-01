@@ -5,7 +5,7 @@
    Code and measurements are for GCC 15, libstdc++ 15 and glibc 2.43 on x86-64
    Linux unless a page says otherwise. Writing rules: tools/STYLE.md.
    Planned pages, each of which adds a row to the table and a paragraph to the
-   page list: reading any number of bytes from a fixed-chunk stream, a bounded
+   page list, and a row to the table on hot-design: a bounded
    queue, k smallest, local minimum, interval sweep, longest common prefix, and
    a full order book. */
 
@@ -13,19 +13,12 @@ section({
   id: "hotds",
   name: "Data Structures for the Hot Path",
   cap: "From the obvious container to one that never calls malloc, one reason at a time",
-  sections: [{ id: "method", label: "The Method in Six Steps" }, { id: "table", label: "The Designs Side by Side" }, { id: "pages", label: "How the Pages Fit Together" }],
+  sections: [{ id: "method", label: "The Method" }, { id: "table", label: "The Designs Side by Side" }, { id: "pages", label: "How the Pages Fit Together" }],
   body: String.raw`
 <p>The standard containers are correct for everyone, so they keep promises that your program may never use. Each promise has a price, and on a hot path the price is usually a <code>malloc</code> and a cache miss. These pages take real problems from trading systems and remove the unused promises one at a time, until what is left is an array or two and some index arithmetic. The goal is not to remember the final designs. It is to be able to reach them again from the problem.</p>
 
-<h3 id="sec-method">The Method in Six Steps</h3>
-<ol>
-<li><strong>Write down the operations.</strong> List exactly what the problem does (insert, find by key, take the oldest) and how often, because every later decision is checked against this list.</li>
-<li><strong>Start with the simple version.</strong> A standard container that is obviously correct gives you something to improve, and something to test the fast version against.</li>
-<li><strong>Find what is slow in it.</strong> Ask what allocates, what follows a pointer to an unrelated address, and what is O(n).</li>
-<li><strong>Ask what you really need.</strong> The simple version is slow because of a promise, such as unlimited growth or elements that never move. If the problem doesn't use the promise, drop it.</li>
-<li><strong>Fix one thing at a time.</strong> Each change should answer one problem you just named, so you can say why every part of the design is there.</li>
-<li><strong>Say what it costs and what you gave up.</strong> A fixed capacity needs a plan for when it is full, and that plan is part of the design.</li>
-</ol>
+<h3 id="sec-method">The Method</h3>
+<p>Every page works in the same order. Pin down what comes in and what goes out, ask what must be remembered between calls, and write the simple version. Then find the most it can ever hold, remove what is wasted one piece at a time, and check the edges. <a href="#/hot-design">How to Design a Hot-Path Structure</a> explains each step and why it comes where it does, and then shows what the steps found for every structure in this region.</p>
 <p>The most useful question is usually "what is the largest number of elements there can ever be?". Once that number is known, all memory can be allocated at startup, the structure never grows, and most of the reasons for separate heap nodes disappear.</p>
 
 <h3 id="sec-table">The Designs Side by Side</h3>
@@ -38,16 +31,19 @@ section({
 <tr><td><a href="#/hot-packed/ring">The last N trades</a></td><td><code>vector</code></td><td>removing the front shifts every element, O(n)</td><td>ring buffer with a power-of-two capacity</td><td>O(1) push and index</td></tr>
 <tr><td><a href="#/hot-packed/set">A random order from a set</a></td><td><code>unordered_set</code></td><td>no O(1) way to reach a random element, one <code>malloc</code> per insert</td><td>packed array plus a table from ID to index</td><td>O(1) pick, O(1) expected insert and delete</td></tr>
 <tr><td><a href="#/hot-weighted">A random order, weighted by quantity</a></td><td>running totals in an array</td><td>each weight change rewrites every later total, O(n)</td><td>packed array plus a Fenwick tree</td><td>O(log n) pick and update</td></tr>
+<tr><td><a href="#/hot-chunk">Any number of bytes from 4,096 B chunks</a></td><td><code>vector</code> with every byte so far</td><td>grows with the stream, every byte copied twice</td><td>one chunk of buffer, with whole chunks going straight to the caller</td><td>at most 8,190 B copied per call</td></tr>
 </tbody>
 </table></div>
 
 <h3 id="sec-pages">How the Pages Fit Together</h3>
 <p>This region starts where <a href="#/r/cppc">C++ Containers Under the Hood</a> ends. That region shows why the standard containers allocate, and <a href="#/cpp-heap-growth/hotpath">Keeping malloc off the Hot Path</a> measures what an allocation costs when it goes wrong.</p>
+<p><a href="#/hot-design">How to Design a Hot-Path Structure</a> comes first. It explains the six steps on a small example, and its table applies them to all the pages below.</p>
 <p><a href="#/hot-method">From the Simple Version to the Hot Path</a> works through the method on a linked list. Its result, a fixed array of nodes linked by index, is used again later.</p>
 <p><a href="#/hot-table">An Order Table with Open Addressing</a> does the same for a hash table, and spends most of its time on the hard part, deleting.</p>
 <p><a href="#/hot-lru">An LRU Cache Without Malloc</a> needs both a lookup and an order of use, so it puts the first two designs together.</p>
 <p><a href="#/hot-packed">Two Packed Arrays</a> covers two short problems where choosing the right layout leaves almost no code: a ring buffer, and a set with a random pick.</p>
 <p><a href="#/hot-weighted">Weighted Random Pick with a Fenwick Tree</a> extends the random pick to unequal weights, and explains the Fenwick tree from the beginning.</p>
+<p><a href="#/hot-chunk">Reading Any Size from a Fixed-Size Source</a> is a different kind of problem, a wrapper. It turns a call with one fixed size into a call with any size, and all it has to hold is what was left over.</p>
 `,
   practice: {
     guided: [
