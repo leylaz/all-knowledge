@@ -419,24 +419,26 @@ const hpRefill = (() => {
   return f;
 })();
 
-/* ---------- The bounded queue: 300 s per sample, 11 in the system ----------
+/* ---------- The bounded queue: T = 100 s per sample, N = 4 places in line ----------
    hpServe runs the page's last_finish and keeps what each arrival did. sys: the
-   finish times still ahead after it, as the simple version's deque holds them. */
+   finish times still ahead after it, oldest first. */
+const HP_T = 100, HP_N = 4;
 const hpServe = arr => {
   let finish = 0, q = [];
   return arr.map(t => {
-    const was = finish, held = q.filter(f => f > t), ok = !(t < finish - 3000), start = Math.max(t, finish);
-    if (ok) finish = start + 300;
+    const was = finish, held = q.filter(f => f > t), ok = !(t < finish - HP_N * HP_T), start = Math.max(t, finish);
+    if (ok) finish = start + HP_T;
     q = ok ? held.concat(finish) : held;
     return { t, ok, was, start, finish, held, sys: q };
   });
 };
 const hpUpTo = (a, b, step) => { const r = []; for (; a <= b; a += step) r.push(a); return r; };
+const HP_FILL = hpUpTo(0, HP_N * 10, 10); /* arrivals that fill the system */
 const hpNeg = v => String(v).replace("-", "−");
 const HP_QKEY = { spill: "in the system", canary: "just accepted", pad: "free place", red: "rejected" };
-/* The 11 places, the machine first. o: { hl: last one just accepted, sub } */
-const HP_QW = 58, HP_QX = 21;
-const hpSys = (y, sys, o) => hpUpTo(0, 10, 1).map(i => { const x = HP_QX + i * HP_QW, f = sys[i], now = o && o.hl && i === sys.length - 1;
+/* The N + 1 places, the machine first. o: { hl: last one just accepted, sub } */
+const HP_QW = 128, HP_QX = 20;
+const hpSys = (y, sys, o) => hpUpTo(0, HP_N, 1).map(i => { const x = HP_QX + i * HP_QW, f = sys[i], now = o && o.hl && i === sys.length - 1;
   return hpChg(now, mfCells(x, y, HP_QW, [[f === undefined ? "pad" : now ? "canary" : "spill", f === undefined ? "" : f]], 32)) + hpMid(x + HP_QW / 2, y + 47, i ? "line " + i : "machine"); }).join("");
 /* One row per sample: waiting, then running. */
 function hpGantt(runs, n, y, H, max, mark) {
@@ -444,53 +446,44 @@ function hpGantt(runs, n, y, H, max, mark) {
   let s = show.map((r, i) => { const yy = y + i * H, a = X + r.t * u, b = X + r.start * u, last = mark && i === n - 1;
     at.add(r.start); at.add(r.finish);
     return mfText(16, yy + 17, `arrives ${r.t}`, "mono") + (b > a ? `<rect class="c k-pad" x="${a}" y="${yy}" width="${b - a}" height="24"/>` : "") +
-      hpChg(last, mfCells(b, yy, 300 * u, [["spill", `${r.start}–${r.finish}`]], 24)); }).join("");
+      hpChg(last, mfCells(b, yy, HP_T * u, [["spill", `${r.start}–${r.finish}`]], 24)); }).join("");
   const end = y + runs.length * H + 2;
   s += `<path class="bnd" d="M${X},${end} H${X + 560}"/>` + [...at].map(t => hpMid(X + t * u, end + 15, t)).join("");
   return s;
 }
 const HP_GKEY = { spill: "on the machine", pad: "waiting in line" };
 const hpQTrace2 = (() => {
-  const runs = hpServe([0, 100, 200, 2000, 2100]);
-  return runs.map((r, i) => ({ label: `Arrival at ${r.t}`, svg: () => hpDraw(208, mfText(16, 16, `finish = ${r.finish}`, "hd") + hpGantt(runs, i + 1, 26, 27, 2600, true), HP_GKEY),
-    cap: `max(${r.t}, ${r.was}) + 300 = ${r.finish}. ` + (i === 0 ? "The machine is idle, so the sample starts when it arrives." : r.start > r.t ? `The machine is busy until ${r.was}, so the sample waits ${r.start - r.t} s.`
+  const runs = hpServe([0, 30, 60, 600, 650]);
+  return runs.map((r, i) => ({ label: `Arrival at ${r.t}`, svg: () => hpDraw(208, mfText(16, 16, `finish = ${r.finish}`, "hd") + hpGantt(runs, i + 1, 26, 27, 900, true), HP_GKEY),
+    cap: `max(${r.t}, ${r.was}) + ${HP_T} = ${r.finish}. ` + (i === 0 ? "The machine is idle, so the sample starts when it arrives." : r.start > r.t ? `The machine is busy until ${r.was}, so the sample waits ${r.start - r.t} s.`
       : `The machine has been idle since ${r.was}. The sample starts when it arrives, and the gap costs nothing extra to handle.`) }));
 })();
 const hpQTrace1 = (() => {
-  const arr = hpUpTo(0, 400, 10), runs = hpServe(arr), frames = [], W = 15.8;
+  const arr = hpUpTo(0, 150, 10), runs = hpServe(arr), frames = [], W = 40;
   const cap = {
-    0: () => "The machine is idle, so the sample starts at once and finishes at 300.",
-    1: r => `Each of these starts when the one before it finishes, so finish grows by 300 every time. After the arrival at 100 it is ${r.finish}. Eleven samples are in the system: one on the machine and ten in line.`,
-    11: r => `All of these are earlier than finish − 3000 = ${r.finish - 3000}, so they are rejected. A rejected sample changes nothing, so finish stays at ${r.finish}.`,
-    30: r => `The first sample finishes at exactly 300. 300 is not less than ${r.was} − 3000 = 300, so this sample is accepted. It finishes at ${r.was} + 300 = ${r.finish}.`,
-    31: r => `The next place opens at ${r.finish} − 3000 = ${r.finish - 3000}, and the last arrival is at 400. All are rejected, and the answer is ${r.finish}.`
+    0: () => "The machine is idle, so the sample starts at once and finishes at T = 100.",
+    1: r => `Each of these starts when the one before it finishes, so finish grows by T = 100 every time. After the arrival at 40 it is ${r.finish}. Now N + 1 = 5 samples are in the system: one on the machine and four in line.`,
+    5: r => `All of these are earlier than finish − N × T = ${r.finish} − 400 = ${r.finish - 400}, so they are rejected. A rejected sample changes nothing, so finish stays at ${r.finish}.`,
+    10: r => `The first sample finishes at exactly 100. 100 is not less than ${r.was} − 400 = 100, so this sample is accepted. It finishes at ${r.was} + 100 = ${r.finish}.`,
+    11: r => `The next place opens at ${r.finish} − 400 = ${r.finish - 400}, and the last arrival is at 150. All are rejected, and the answer is ${r.finish}.`
   };
   for (let i = 0; i < runs.length;) {
     let j = i; while (j + 1 < runs.length && runs[j + 1].ok === runs[i].ok && i > 0) j++;
     const a = i, b = j, r = runs[b];
     frames.push({ label: a === b ? `Arrival at ${arr[a]}: accepted` : `${arr[a]} to ${arr[b]}: ${r.ok ? "accepted" : "rejected"}`, cap: cap[a](r),
-      svg: () => hpDraw(226, mfText(16, 16, "The 41 arrivals, from 0 to 400", "hd") + runs.map((q, k) => { const x = 16 + k * W;
-        return hpChg(k >= a && k <= b, `<rect class="c k-${k > b ? "pad" : q.ok ? "spill" : "red"}" x="${x}" y="26" width="${W}" height="24"/>`) + (q.t % 100 ? "" : hpMid(x + W / 2, 65, q.t)); }).join("") +
-        mfRow(16, 82, 200, "local", "finish", r.finish, 28) + mfRow(232, 82, 300, "local", "full before finish − 3000", hpNeg(r.finish - 3000), 28) +
+      svg: () => hpDraw(226, mfText(16, 16, "The 16 arrivals, from 0 to 150", "hd") + runs.map((q, k) => { const x = 16 + k * W;
+        return hpChg(k >= a && k <= b, `<rect class="c k-${k > b ? "pad" : q.ok ? "spill" : "red"}" x="${x}" y="26" width="${W}" height="24"/>`) + hpMid(x + W / 2, 65, q.t); }).join("") +
+        mfRow(16, 82, 200, "local", "finish", r.finish, 28) + mfRow(232, 82, 300, "local", "full before finish − N × T", hpNeg(r.finish - HP_N * HP_T), 28) +
         mfText(16, 134, `Finish times in the system at ${r.t}`, "hd") + hpSys(144, r.sys), { spill: "accepted, or in the system", red: "rejected", pad: "still to come, or a free place", local: "number" }) });
     i = j + 1;
   }
   return frames;
 })();
-const hpQDeque = (() => {
-  const runs = hpServe(hpUpTo(0, 100, 10).concat(290, 300)), n = runs.length, frames = [];
-  const add = (label, cap, sys, hl) => frames.push({ label, cap, svg: () => hpDraw(106, mfText(HP_QX, 16, "The deque of finish times, oldest first", "hd") + hpSys(26, sys, { hl }), HP_QKEY) });
-  add("After the arrival at 100", "Eleven samples were accepted, and none has finished. The front of the deque is the sample on the machine.", runs[n - 3].sys);
-  add("Arrival at 290", "The front finishes at 300, which is after 290, so nothing is popped. All 11 are still here, and the sample is rejected.", runs[n - 2].sys);
-  add("Arrival at 300: pop", "The front finishes at 300, at or before this arrival, so it is popped. Everybody moves up by one place, and 10 are left.", runs[n - 1].held);
-  add("Arrival at 300: push", `There is room. The new sample starts when the last one finishes, at ${runs[n - 1].start}, and its finish time, ${runs[n - 1].finish}, goes to the back.`, runs[n - 1].sys, true);
-  return frames;
-})();
 /* Service times that vary: the page's last_finish_varied after all arrivals. */
 const hpQVaried = (() => {
-  const ring = Array(11).fill(0), svc = [300, 120, 480, 240, 360, 200, 420, 300, 150, 270, 330, 180, 390];
+  const ring = Array(HP_N + 1).fill(0), svc = [100, 40, 160, 80, 120, 60, 140];
   let finish = 0, next = 0;
-  svc.forEach((s, i) => { const t = i < 11 ? i * 10 : ring[next]; finish = Math.max(t, finish) + s; ring[next] = finish; next = (next + 1) % 11; });
+  svc.forEach((s, i) => { const t = i <= HP_N ? i * 10 : ring[next]; finish = Math.max(t, finish) + s; ring[next] = finish; next = (next + 1) % ring.length; });
   return { ring, next, finish };
 })();
 
@@ -796,46 +789,44 @@ Object.assign(ANIMS, {
 
   "hp-q-shape": {
     kind: "figure", title: "Step 1: Times Come In, One Time Goes Out", height: 184, names: { local: "arrival time", spill: "sample", canary: "the answer" },
-    cap: "The arrivals are known from the start, in order. Between them and the answer there is one machine and a line with 10 places. A sample that finds all of them taken is gone.",
-    svg: () => { const W = 30, X = 196;
-      return mfText(16, 18, "The arrival times, sorted", "hd") + mfCells(16, 28, 54, ["0", "10", "20", "30", "…", "400"].map(t => ["local", t]), 30) + mfTo("M70,60 V125 H190") + mfText(82, 84, "no place left: rejected") +
-        mfText(X, 102, "The line, 10 places", "hd") + mfCells(X, 112, W, Array(10).fill(["spill", ""]), 30) + mfTo(`M${X + 10 * W + 3},127 H523`) + hpMid(570, 157, "machine") + mfCells(526, 112, 88, [["spill", "300 s"]], 30) +
+    cap: "The arrivals are known from the start, in order. Between them and the answer there is one machine and a line with N places, here N = 4. A sample that finds all of them taken is gone.",
+    svg: () => { const W = 75, X = 196;
+      return mfText(16, 18, "The arrival times, sorted", "hd") + mfCells(16, 28, 54, ["0", "10", "20", "30", "…", "150"].map(t => ["local", t]), 30) + mfTo("M70,60 V125 H190") + mfText(82, 84, "no place left: rejected") +
+        mfText(X, 102, "The line, N = 4 places", "hd") + mfCells(X, 112, W, Array(HP_N).fill(["spill", ""]), 30) + mfTo(`M${X + HP_N * W + 3},127 H523`) + hpMid(570, 157, "machine") + mfCells(526, 112, 88, [["spill", "T = 100 s"]], 30) +
         mfTo("M570,110 V62") + mfCells(506, 28, 128, [["canary", "last finish"]], 30); }
   },
   "hp-q-start": {
     kind: "figure", title: "Step 2: When Does a Sample Start?", height: 138, names: HP_GKEY,
-    cap: "The second sample arrives at 200, but the machine is busy until 300. It runs from 300 to 600, and not from 200 to 500. The third arrives at 900, long after the machine became idle, and starts at once.",
-    svg: () => hpGantt(hpServe([0, 200, 900]), 3, 8, 28, 1200)
+    cap: "T = 100 s. The second sample arrives at 50, but the machine is busy until 100. It runs from 100 to 200, and not from 50 to 150. The third arrives at 300, when the machine has been idle since 200, and starts at once.",
+    svg: () => hpGantt(hpServe([0, 50, 300]), 3, 8, 28, 450)
   },
-  "hp-q-deque": { kind: "steps", title: "Step 3: A Deque of Finish Times", height: 106, frames: hpQDeque, intro: "Samples arrived every 10 s, from 0 to 100. Each box holds the time at which that sample finishes." },
   "hp-q-bound": {
-    kind: "figure", title: "Step 4: Ten in Line, Eleven in the System", height: 126, names: { spill: "waiting", rbp: "on the machine" },
-    cap: "The moment after the arrival at 100. Each box shows when its sample arrived. The line is full with ten samples, and the one on the machine took none of its places.",
-    svg: () => hpServe(hpUpTo(0, 100, 10)).map((r, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i ? "spill" : "rbp", r.t]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, i ? "line " + i : "machine")).join("") +
-      mfText(HP_QX + HP_QW, 18, "the line: 10", "hd") + mfText(HP_QX, 102, "1 + 10 = 11 in the system", "ptr")
+    kind: "figure", title: "Step 3: N in Line, N + 1 in the System", height: 126, names: { spill: "waiting", rbp: "on the machine" },
+    cap: "N = 4, and samples arrived at 0, 10, 20, 30 and 40. Each box shows when its sample arrived. The line is full with four samples, and the one on the machine took none of its places.",
+    svg: () => hpServe(HP_FILL).map((r, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i ? "spill" : "rbp", r.t]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, i ? "line " + i : "machine")).join("") +
+      mfText(HP_QX + HP_QW, 18, "the line: N = 4", "hd") + mfText(HP_QX, 102, "N + 1 = 5 in the system", "ptr")
   },
   "hp-q-gaps": {
-    kind: "figure", title: "Step 5: The Newest One Gives All the Others", height: 130, names: { spill: "can be computed", canary: "kept" },
-    cap: "Eleven finish times with ten gaps between them, each exactly 300. From the newest one, 3300, going back ten gaps gives the oldest: 3300 − 10 × 300 = 300. That is the moment at which the next place opens.",
-    svg: () => { const r = hpServe(hpUpTo(0, 100, 10)).pop().sys, mid = i => HP_QX + (i + 0.5) * HP_QW;
-      return r.map((f, i) => mfCells(HP_QX + i * HP_QW, 46, HP_QW, [[i === 10 ? "canary" : "spill", f]], 32)).join("") +
-        r.slice(1).map((f, i) => mfTo(`M${mid(i + 1) - 5},43 C${mid(i + 1) - 10},26 ${mid(i) + 10},26 ${mid(i) + 5},43`) + hpMid((mid(i) + mid(i + 1)) / 2, 22, "−" + (f - r[i]))).join("") +
-        mfText(HP_QX, 98, "▲ oldest = finish − 3000", "ptr") + mfText(HP_QX + 11 * HP_QW, 98, "newest = finish ▲", "ptr", "end"); }
+    kind: "figure", title: "Step 4: The Newest One Gives All the Others", height: 130, names: { spill: "can be computed", canary: "kept" },
+    cap: "The finish times of the same five samples. Between them are N = 4 gaps, each exactly T = 100 s. From the newest one, 500, going back four gaps gives the oldest: 500 − 4 × 100 = 100. That is the moment at which the next place opens.",
+    svg: () => { const r = hpServe(HP_FILL).pop().sys, mid = i => HP_QX + (i + 0.5) * HP_QW;
+      return r.map((f, i) => mfCells(HP_QX + i * HP_QW, 46, HP_QW, [[i === HP_N ? "canary" : "spill", f]], 32)).join("") +
+        r.slice(1).map((f, i) => mfTo(`M${mid(i + 1) - 5},43 C${mid(i + 1) - 20},26 ${mid(i) + 20},26 ${mid(i) + 5},43`) + hpMid((mid(i) + mid(i + 1)) / 2, 22, "−" + (f - r[i]))).join("") +
+        mfText(HP_QX, 98, "▲ oldest = finish − N × T", "ptr") + mfText(HP_QX + (HP_N + 1) * HP_QW, 98, "newest = finish ▲", "ptr", "end"); }
   },
   "hp-q-tie": {
-    kind: "figure", title: "Step 6: One Second Makes the Difference", height: 184, names: HP_QKEY,
-    cap: "At 299 the first sample is still on the machine, and all 11 places are taken. At 300 it has finished, everyone has moved up, and the last place is free for the sample that arrives at this moment.",
-    svg: () => { const a = hpUpTo(0, 100, 10), one = t => hpServe(a.concat(t)).pop();
-      return [299, 300].map((t, k) => { const r = one(t), y = 26 + k * 82; return mfText(HP_QX, y - 8, `Arrival at ${t}: ${t} < ${r.was} − 3000 is ${!r.ok}, so it is ${r.ok ? "accepted" : "rejected"}`, "hd") + hpSys(y, r.sys, { hl: r.ok }); }).join(""); }
+    kind: "figure", title: "Step 5: One Second Makes the Difference", height: 184, names: HP_QKEY,
+    cap: "Each box holds the time at which that sample finishes. At 99 the first sample is still on the machine, and all N + 1 = 5 places are taken. At 100 it has finished, everyone has moved up, and the last place is free for the sample that arrives at this moment.",
+    svg: () => [99, 100].map((t, k) => { const r = hpServe(HP_FILL.concat(t)).pop(), y = 26 + k * 82; return mfText(HP_QX, y - 8, `Arrival at ${t}: ${t} < ${r.was} − ${HP_N} × ${HP_T} is ${!r.ok}, so it is ${r.ok ? "accepted" : "rejected"}`, "hd") + hpSys(y, r.sys, { hl: r.ok }); }).join("")
   },
   "hp-q-ring": {
-    kind: "figure", title: "Finish Times That Are Not Evenly Spaced", height: 126, names: { spill: "finish time", canary: "the newest", rbp: "the oldest of the 11" },
-    cap: "Thirteen samples have been accepted, with different service times, and two of them have overwritten the oldest entries. The slot to be written next always holds the finish time from 11 places back. If that one is over at the time of an arrival, there is room.",
-    svg: () => mfText(HP_QX, 18, "ring, 11 slots", "hd") + hpQVaried.ring.map((f, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i === hpQVaried.next ? "rbp" : f === hpQVaried.finish ? "canary" : "spill", f]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, `[${i}]`)).join("") +
+    kind: "figure", title: "Finish Times That Are Not Evenly Spaced", height: 126, names: { spill: "finish time", canary: "the newest", rbp: "the oldest of the N + 1" },
+    cap: "N = 4. Seven samples have been accepted, with different service times, and two of them have overwritten the oldest entries. The slot to be written next always holds the finish time from N + 1 = 5 places back. If that one is over at the time of an arrival, there is room.",
+    svg: () => mfText(HP_QX, 18, "ring, N + 1 = 5 slots", "hd") + hpQVaried.ring.map((f, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i === hpQVaried.next ? "rbp" : f === hpQVaried.finish ? "canary" : "spill", f]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, `[${i}]`)).join("") +
       hpMid(HP_QX + (hpQVaried.next + 0.5) * HP_QW, 93, "▲ next", "ptr")
   },
-  "hp-q-trace1": { kind: "steps", title: "Trace 1: An Arrival Every 10 Seconds", height: 226, frames: hpQTrace1, intro: "Each picture covers the arrivals outlined in the top row. The program only keeps finish. The places at the bottom are drawn to show what that number stands for." },
-  "hp-q-trace2": { kind: "steps", title: "Trace 2: A Gap", height: 208, frames: hpQTrace2, intro: "Arrivals at 0, 100, 200, 2000 and 2100. Nobody is rejected here." },
+  "hp-q-trace1": { kind: "steps", title: "Trace 1: An Arrival Every 10 Seconds", height: 226, frames: hpQTrace1, intro: "N = 4 and T = 100 s. Each picture covers the arrivals outlined in the top row. The program only keeps finish. The places at the bottom are drawn to show what that number stands for." },
+  "hp-q-trace2": { kind: "steps", title: "Trace 2: A Gap", height: 208, frames: hpQTrace2, intro: "N = 4 and T = 100 s. Arrivals at 0, 30, 60, 600 and 650. Nobody is rejected here." },
 
   "hp-k-shape": {
     kind: "figure", title: "Step 1: Many Values In, K Values Out", height: 152, names: { spill: "in the answer", pad: "not in the answer" },
