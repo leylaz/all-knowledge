@@ -22,7 +22,7 @@ function section(region, notes) {
   addPages(region.id, notes);
 }
 /* Adds pages to a region that an earlier file created with section(), for
-   regions split into one file per page (cpph, cppm, cppc, cppr) and for a page in its
+   regions split into one file per page (cpph, cppm, cppc, hotds, cppr) and for a page in its
    own file (cpp-orders, cpp-atomics and cpp-condvar in conc). Load order is page order,
    unless `after` names the page that these pages follow. */
 function addPages(regionId, notes, after) {
@@ -66,7 +66,7 @@ const TABS = [
   { id: "cpu", name: "CPU Core", regions: ["isa", "pipe", "fe", "core", "ren", "sched", "mord", "mdep", "ldp", "arith"] },
   { id: "memsys", name: "Memory System", regions: ["mem", "sram", "dram", "ctr", "vm", "coh", "icx"] },
   { id: "perf", name: "Performance Modeling", regions: ["perf", "stall", "prof", "proc"] },
-  { id: "c", name: "C and C++", regions: ["clang", "cpph", "cppm", "cppc", "cppr", "stl", "conc", "avx"] },
+  { id: "c", name: "C and C++", regions: ["clang", "cpph", "cppm", "cppc", "hotds", "cppr", "stl", "conc", "avx"] },
   { id: "gpu", name: "GPUs", regions: ["gk", "gthr", "gvis", "gsm", "gwarp", "gmem", "gai", "gperf"] },
   { id: "os", name: "Operating System", regions: ["os", "task", "osmem", "io", "lowlat"] },
   { id: "sw", name: "Systems Software", regions: ["comp", "stack"] },

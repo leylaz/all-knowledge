@@ -4,7 +4,8 @@
    still drawing, kind "steps" is a walk-through.
    Colors are the .stk classes and --stk-* tokens in index.html, so every theme
    works. Every drawing uses the same five meanings (MF_KEY), and mfDraw()
-   prints the ones it used as a key along the bottom.
+   prints the ones it used as a key along the bottom. js/hotpath.js draws with
+   the same helpers and passes `names` where a color means something narrower.
    No DOM access here: tools/check.js loads this file. */
 
 const MF_KEY = [
@@ -28,10 +29,11 @@ const mfIdx = (x, y, w, labels) => labels.map((t, i) => mfText(x + i * w + w / 2
 const mfTo = (d, both, dead) => `<path class="chain" d="${d}" marker-end="url(#mfArr)"${both ? ` marker-start="url(#mfArr)"` : ""}${dead ? ` style="stroke:var(--pad);stroke-dasharray:5 4"` : ""}/>`;
 /* Right from (x, y), then up or down to (tx, ty), with a rounded corner. */
 const mfTurn = (x, y, tx, ty) => { const s = ty > y ? 8 : -8; return mfTo(`M${x},${y} H${tx - 8} Q${tx},${y} ${tx},${y + s} V${ty}`); };
-function mfDraw(h, s) {
+function mfDraw(h, s, names) {
   let x = 16, key = "";
-  MF_KEY.forEach(([k, name]) => {
+  MF_KEY.forEach(([k, usual]) => {
     if (!s.includes(`k-${k}"`)) return;
+    const name = (names && names[k]) || usual;
     key += `<rect class="c k-${k}" x="${x}" y="${h - 18}" width="12" height="12" rx="2"/>` + mfText(x + 17, h - 8, name);
     x += 34 + name.length * 5.9;
   });

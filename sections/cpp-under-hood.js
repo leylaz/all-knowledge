@@ -34,6 +34,7 @@ section({
 <p><a href="#/cpp-nodes">Lists, Maps and Sets in Memory</a> explains why an element would get its own heap node, and draws the list's ring, the map's tree, and the C++23 <code>flat_map</code> that gives the nodes up again.</p>
 <p><a href="#/cpp-hash">Hash Tables in Memory</a> takes <code>unordered_map</code> apart: nodes, buckets, the one list through all of them, every allocation it makes, and what a lookup costs.</p>
 <p><a href="#/cpp-deque">Deques, Queues and Heaps in Memory</a> covers the chunks of a deque, the adaptors on top of it, and the priority queue's tree without pointers.</p>
+<p>The next region, <a href="#/r/hotds">Data Structures for the Hot Path</a>, starts from these containers and replaces them with ones that never allocate after startup.</p>
 `,
   practice: {
     guided: [

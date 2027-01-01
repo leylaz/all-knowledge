@@ -969,7 +969,7 @@ function animDeque(el, a) {
 function animFigure(el, a) {
   const name = a.title.replace(/</g, "&lt;");
   el.innerHTML = `<p class="calc-title">${name}</p>
-    <div class="anim-fig"><svg viewBox="0 0 680 ${a.height}" role="img" aria-label="${name}" style="font-family:var(--sans)">${mfDraw(a.height, a.svg())}</svg></div><p class="anim-cap">${a.cap}</p>`;
+    <div class="anim-fig"><svg viewBox="0 0 680 ${a.height}" role="img" aria-label="${name}" style="font-family:var(--sans)">${mfDraw(a.height, a.svg(), a.names)}</svg></div><p class="anim-cap">${a.cap}</p>`;
 }
 
 function animSteps(el, a) {

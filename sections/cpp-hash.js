@@ -134,7 +134,7 @@ __node_base_ptr  _M_single_bucket = nullptr;        <span class="cm">// bucket s
 <p>The way out starts from asking whether the feed handler needs that promise. If nothing holds a reference across a growth, or the table never grows because its maximum size is known, the reason for separate nodes is gone.</p>
 
 <h3 id="sec-no-malloc">A Table Without malloc</h3>
-<p><em>To be written: the replacement for this feed handler that doesn't call <code>malloc</code> after startup.</em></p>
+<p>The replacement puts the elements in the array itself, which is the open addressing that this page began with. The array is allocated once, with room for about twice the 1,000,000 orders, so it never grows and no element ever has to move to a new array. A lookup starts at the slot that the hash gives and tries the next ones until it finds the ID or an empty slot. The price and quantity are in the slot next to the ID, so most lookups take one cache miss, and an insert writes into a slot that already exists. The difficult part is deleting, because an emptied slot could end another order's search too early. <a href="#/hot-table">An Order Table with Open Addressing</a> builds this table step by step.</p>
 
 <p class="refs">References: libstdc++ 15 headers <code>bits/hashtable.h</code> (<code>_M_insert_bucket_begin</code>, <code>_M_remove_bucket_begin</code>), <code>bits/hashtable_policy.h</code> · layouts, allocations, timings and assembly checked with GCC 15.2 (<code>-O2</code>, x86-64) and glibc 2.43 on Ubuntu · Agner Fog, Instruction Tables (Skylake and Zen 4 <code>DIV r64</code>) · ISO C++ [unord.req] (references survive a rehash, bucket interface)</p>
 `,

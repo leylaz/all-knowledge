@@ -27,7 +27,7 @@ for (const dir of ["js", "sections", "coding"])
 for (const f of FILES) if (scripts.includes(f)) err("index.html", `${f} loads on demand, so it needs no script tag`);
 
 /* Only data files run here; js/app.js and the widget scripts need a DOM. */
-const DATA = new Set(["js/site.js", "js/diagrams.js", "js/glossary.js", "js/calc.js", "js/trace.js", "js/visual.js", "js/containers.js"]);
+const DATA = new Set(["js/site.js", "js/diagrams.js", "js/glossary.js", "js/calc.js", "js/trace.js", "js/visual.js", "js/containers.js", "js/hotpath.js"]);
 /* Top-level consts aren't properties of the context, so copy them out. */
 const EXPOSE = "\n;" + ["REGIONS", "NOTES", "TABS", "GLOSSARY", "CALCS", "TRACES", "ANIMS"].map(k => `if (typeof ${k} !== "undefined") globalThis.${k} = ${k};`).join(" ");
 const ctx = vm.createContext({ console, window: {}, document: undefined });
@@ -127,7 +127,7 @@ for (const p of [...REGIONS.map(r => ["r/" + r.id, r]), ...NOTES.map(n => [n.id,
     if (!ctx.TRACES || !ctx.TRACES[m[1]]) err(p[0], `trace "${m[1]}" is not defined in js/trace.js`);
 for (const p of [...REGIONS.map(r => ["r/" + r.id, r]), ...NOTES.map(n => [n.id, n])])
   for (const m of String(p[1].body || "").matchAll(/data-anim="([^"]+)"/g))
-    if (!ctx.ANIMS || !ctx.ANIMS[m[1]]) err(p[0], `animation "${m[1]}" is not defined in js/visual.js or js/containers.js`);
+    if (!ctx.ANIMS || !ctx.ANIMS[m[1]]) err(p[0], `animation "${m[1]}" is not defined in js/visual.js, js/containers.js or js/hotpath.js`);
 
 /* ---------- Practice problems ---------- */
 for (const p of [...REGIONS.map(r => ["r/" + r.id, r]), ...NOTES.map(n => [n.id, n])]) {
