@@ -247,7 +247,7 @@ const hpBin = i => i.toString(2).padStart(4, "0");
 const hpSum = (() => {
   const t = hpTree(HP_W), frames = [], seen = [];
   let r = 0;
-  for (let i = 6; i; i -= i & -i) {
+  for (let i = 7; i; i -= i & -i) {
     r += t[i]; seen.push(i);
     const z = i & -i, next = i - z, hl = seen.slice(), tot = seen.map(k => t[k]).join(" + ");
     frames.push({ label: `Add slot ${i}`, svg: () => hpFen(t, HP_W, { hl, notes: [`sum = ${tot}${hl.length > 1 ? " = " + hl.reduce((a, k) => a + t[k], 0) : ""}`] }),
@@ -1061,7 +1061,7 @@ Object.assign(ANIMS, {
     cap: "Each bar is one number in the tree's array, drawn over the elements that it sums. A slot's bar always ends at its own number. Its length is the value of the lowest set bit: slot 6 is 110 in binary, its lowest set bit is worth 2, so it covers elements 5 and 6.",
     svg: () => hpFen(hpTree(HP_W), HP_W, { raw: true })
   },
-  "hp-sum": { kind: "steps", title: "Walk-Through: Sum of Elements 1 to 6", height: 282, frames: hpSum, intro: "Start at slot 6, and clear the lowest set bit after each step." },
+  "hp-sum": { kind: "steps", title: "Walk-Through: Sum of Elements 1 to 7", height: 282, frames: hpSum, intro: "Start at slot 7, and clear the lowest set bit after each step." },
   "hp-update": { kind: "steps", title: "Walk-Through: Set Element 5's Weight to 0", height: 282, frames: hpUpd, intro: "The weight was 6, so −6 goes into every slot whose block contains element 5." },
   "hp-find": { kind: "steps", title: "Walk-Through: Who Owns Roll 20?", height: 282, frames: hpFind, intro: "The running totals are 5, 8, 15, 17, 23, 27, 28 and 36, so the answer must be element 5. The search finds it without computing them." }
 });

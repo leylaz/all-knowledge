@@ -96,7 +96,7 @@ addPages("hotds", [
 <p>The code needs the value of the lowest set bit, and <code>i &amp; -i</code> gives it. Negating a number in binary flips all the bits and adds 1. The zeros below the lowest set bit become ones, and the added 1 carries through them and back into that bit's place. So <code>-i</code> has the same lowest set bit as <code>i</code>, and above it every bit is flipped. The AND keeps only the one bit that they share. For 6, that is <code>0110 &amp; 1010 = 0010</code>, which is 2.</p>
 
 <h3 id="sec-sum">Adding Up the First i Elements</h3>
-<p>To add up elements 1 to 6, begin at the end. Slot 6 is the block that ends at element 6, and it covers 2 elements, 5 and 6. Elements 1 to 4 are still missing, and 4 is 6 − 2. Slot 4 covers exactly those. Then nothing is missing.</p>
+<p>To add up elements 1 to 7, begin at the end. Slot 7 is the block that ends at element 7, and it covers 1 element, 7 itself. Elements 1 to 6 are still missing, and 6 is 7 − 1. Slot 6 is the block that ends at element 6, and it covers 2 elements, 5 and 6. Now elements 1 to 4 are missing, and 4 is 6 − 2. Slot 4 covers exactly those. Then nothing is missing.</p>
 <p>In general, slot i covers the last (i &amp; −i) elements of the ones we want. What is missing is elements 1 to i − (i &amp; −i), and subtracting the lowest set bit is the same as clearing it. So: <strong>add slot i, clear the lowest set bit, and repeat until i is 0.</strong></p>
 <div class="anim" data-anim="hp-sum"></div>
 <p>Each step clears one set bit, and a number up to n has at most log<sub>2</sub>(n) + 1 bits. So a sum over a million elements reads at most 20 slots.</p>
