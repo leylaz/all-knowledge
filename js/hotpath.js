@@ -750,10 +750,10 @@ Object.assign(ANIMS, {
   "hp-d-edges": { kind: "steps", title: "Step 6: The Edges", height: 150, frames: hpAckEdges, intro: "The same eight slots at their limits. Each picture shows the slots after the call, and outlines the slot that the call looked at." },
 
   "hp-c-shape": {
-    kind: "figure", title: "Step 1: 4096 Come, 20 Are Wanted", height: 176, names: { rbp: "delivered", spill: "left over, must be kept" },
+    kind: "figure", title: "Step 1: 4096 Come, 20 Are Wanted", height: 176, names: { canary: "one chunk, arrives together", rbp: "delivered", spill: "left over, must be kept" },
     cap: "The caller asks for 20 bytes, and read_chunk can only give 4096. The other 4076 are gone from the source, so the only copy of them is ours.",
     svg: () => { const W = 92, a = ["[0]", "[1]", "…", "[19]"].map(t => ["rbp", t]), b = ["[20]", "…", "[4095]"].map(t => ["spill", t]), x = 16 + 4 * W;
-      return mfText(16, 18, "One call to read_chunk", "hd") + mfCells(16, 28, W, a.concat(b), 30) + mfTo(`M${16 + 2 * W},60 V91`) + mfTo(`M${x + 1.5 * W},60 V91`) +
+      return mfText(16, 18, "One call to read_chunk", "hd") + mfCells(16, 28, W, a.concat(b).map(([, t]) => ["canary", t]), 30) + mfTo(`M${16 + 2 * W},60 V91`) + mfTo(`M${x + 1.5 * W},60 V91`) +
         mfCells(16, 94, W, a, 30) + mfCells(x, 94, W, b, 30) + hpMid(16 + 2 * W, 140, "out: 20 bytes") + hpMid(x + 1.5 * W, 140, "4076 bytes, and no way to fetch them again"); }
   },
   "hp-c-grow": { kind: "steps", title: "Step 2: Keep Everything", height: 112, frames: hpGrow, intro: "A stream of 10000 bytes, and four reads. The region is drawn to scale." },
