@@ -1045,6 +1045,17 @@ Object.assign(ANIMS, {
       return mfRow(X, 50, 90 * u, "spill", "A", "90", 32) + mfRow(X + 90 * u, 50, 10 * u, "local", "B", "10", 32) +
         [[0, "0"], [90, "90"], [100, "100"]].map(([v, t]) => hpMid(X + v * u, 100, t)).join("") + mfTo(`M${X + 72.5 * u},24 V47`) + hpMid(X + 72.5 * u, 18, "roll 72", "ptr"); }
   },
+  "hp-words": {
+    kind: "figure", title: "Elements, Blocks and Slots", height: 250, names: { spill: "element: one weight", canary: "block: neighboring elements", local: "slot: the sum of one block", pad: "slot not shown yet" },
+    cap: "Each block adds up the elements directly above it, and the arrow shows the slot that stores its sum. The sum goes to the slot with the same number as the block's last element. The other six slots have blocks of their own, which come further down.",
+    svg: () => { const X = 76, W = 72, t = hpTree(HP_W), on = [4, 6], n = [1, 2, 3, 4, 5, 6, 7, 8];
+      return [["elements", 54], ["blocks", 112], ["slots", 182]].map(([r, y]) => mfText(68, y, r, "note", "end")).join("") +
+        mfIdx(X, 24, W, n.map(i => "element " + i)) + mfCells(X, 34, W, n.map(i => ["spill", HP_W[i]]), 32) +
+        on.map(i => { const z = i & -i, x = X + (i - z) * W;
+          return `<rect class="c k-canary" x="${x + 2}" y="92" width="${z * W - 4}" height="32" rx="3"/>` +
+            hpMid(x + z * W / 2, 112, `${HP_W.slice(i - z + 1, i + 1).join(" + ")} = ${t[i]}`, "mono") + mfTo(`M${X + (i - 0.5) * W},124 V160`); }).join("") +
+        mfCells(X, 162, W, n.map(i => on.includes(i) ? ["local", t[i]] : ["pad", ""]), 32) + mfIdx(X, 210, W, n.map(i => "slot " + i)); }
+  },
   "hp-blocks": {
     kind: "figure", title: "Which Elements Each Slot Covers", height: 254, names: { local: "slot: the sum of the elements below it", spill: "weight" },
     cap: "Each bar is one number in the tree's array, drawn over the elements that it sums. A slot's bar always ends at its own number. Its length is the value of the lowest set bit: slot 6 is 110 in binary, its lowest set bit is worth 2, so it covers elements 5 and 6.",

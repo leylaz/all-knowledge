@@ -56,11 +56,8 @@ addPages("hotds", [
 <li><strong>Block:</strong> a group of elements next to each other, such as elements 5 and 6. What we store for a block is one number, the sum of its elements.</li>
 <li><strong>Slot:</strong> one position in a second array, the array of sums. Each slot holds the sum of one block.</li>
 </ul>
-<p>So there are two arrays of the same length. Element 6 is the weight of one order. Slot 6 is a place in the other array, and it holds a sum of several weights. For the rest of the page, take eight orders with these weights:</p>
-<div class="tbl"><table>
-<thead><tr><th>Element</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr></thead>
-<tbody><tr><td>Weight in lots</td><td>5</td><td>3</td><td>7</td><td>2</td><td>6</td><td>4</td><td>1</td><td>8</td></tr></tbody>
-</table></div>
+<p>So there are two arrays of the same length. Element 6 is the weight of one order. Slot 6 is a place in the other array, and it holds a sum of several weights. For the rest of the page, take eight orders with the weights 5, 3, 7, 2, 6, 4, 1 and 8 lots. The picture shows them with two of the blocks:</p>
+<div class="anim" data-anim="hp-words"></div>
 <p>Which blocks should we store? We want two things from them:</p>
 <ul>
 <li>Any running total can be put together from a few blocks.</li>
