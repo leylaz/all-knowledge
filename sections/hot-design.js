@@ -111,7 +111,7 @@ addPages("hotds", [
 <tr><td><a href="#/hot-window">Everything except a window</a></td><td>the min and max of every suffix, and the running min and max of the prefix</td><td>one pair per price, and one for the empty suffix</td><td><ul><li>reading all the remaining prices again for every cut</li></ul></td></tr>
 </tbody>
 </table></div>
-<p>The third column is the one to practice. In every row the bound was already in the problem, and nobody had called it a data structure decision.</p>
+<p>The third column is the one to practice. In almost every row the bound was already in the problem, and nobody had called it a data structure decision. For the batches, it had to be counted from the input first.</p>
 
 <p class="refs">References: the code on this page was compiled and tested with GCC 15.2 (<code>-std=c++20 -O2</code>, and again with AddressSanitizer and UndefinedBehaviorSanitizer) on Ubuntu under WSL2 · the facts in the table come from the linked pages, which name their own sources</p>
 `,

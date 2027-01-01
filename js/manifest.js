@@ -50,7 +50,7 @@ loadManifest({
     "sections/cpp-hash.js": {"v":"736b6f87"},
     "sections/cpp-deque.js": {"v":"1adc68b9"},
     "sections/hot-path-structures.js": {"v":"cde0d4ae"},
-    "sections/hot-design.js": {"v":"f55a7dd6"},
+    "sections/hot-design.js": {"v":"939d0364"},
     "sections/hot-method.js": {"v":"ece15dd4"},
     "sections/hot-table.js": {"v":"07d0e57a"},
     "sections/hot-lru.js": {"v":"69214a79"},
