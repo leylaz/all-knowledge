@@ -70,7 +70,6 @@ addPages("hotds", [
 </ul>
 <p>The running total is 17 + 10 = 27. Each block is stored in the slot with the same number as the block's <em>last</em> element. The block of 4 ends at element 4, so its sum is in slot 4. The block of 2 ends at element 6, so its sum is in slot 6.</p>
 <p>That is why slot 6 covers elements 5 and 6 and not all six: elements 1 to 4 are already in slot 4. The slot number says where the block ends, and the block reaches <em>back</em> from there. Slot 6 has a block of length 2, so count two elements back, beginning with element 6 itself: 6, then 5. The order doesn't matter for the sum, so we write it as "5 to 6".</p>
-<div class="anim" data-anim="hp-back"></div>
 <p>How long is the block in a given slot? The longer pieces are laid down first, so the piece that ends at element 6 is the smallest power of two in 4 + 2, which is 2. In binary, 6 is <code>110</code>, and its smallest power of two is its lowest set bit. The same holds for every slot, which gives the rule for slot number i:</p>
 <ul>
 <li><strong>Where the block ends:</strong> at element i.</li>
