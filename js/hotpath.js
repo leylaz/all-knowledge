@@ -458,24 +458,33 @@ const hpQTrace2 = (() => {
     cap: `max(${r.t}, ${r.was}) + ${HP_T} = ${r.finish}. ` + (i === 0 ? "The machine is idle, so the sample starts when it arrives." : r.start > r.t ? `The machine is busy until ${r.was}, so the sample waits ${r.start - r.t} s.`
       : `The machine has been idle since ${r.was}. The sample starts when it arrives, and the gap costs nothing extra to handle.`) }));
 })();
+/* The slots never shift: an accepted sample's finish time overwrites slot next,
+   the oldest of the N + 1, and then next moves on. */
 const hpQTrace1 = (() => {
-  const arr = hpUpTo(0, 150, 10), runs = hpServe(arr), frames = [], W = 40;
-  const cap = {
-    0: () => "The machine is idle, so the sample starts at once and finishes at T = 100.",
-    1: r => `Each of these starts when the one before it finishes, so finish grows by T = 100 every time. After the arrival at 40 it is ${r.finish}. Now N + 1 = 5 samples are in the system: one on the machine and four in line.`,
-    5: r => `All of these are earlier than finish − N × T = ${r.finish} − 400 = ${r.finish - 400}, so they are rejected. A rejected sample changes nothing, so finish stays at ${r.finish}.`,
-    10: r => `The first sample finishes at exactly 100. 100 is not less than ${r.was} − 400 = 100, so this sample is accepted. It finishes at ${r.was} + 100 = ${r.finish}.`,
-    11: r => `The next place opens at ${r.finish} − 400 = ${r.finish - 400}, and the last arrival is at 150. All are rejected, and the answer is ${r.finish}.`
-  };
+  const arr = hpUpTo(0, 150, 10), runs = hpServe(arr), M = HP_N + 1, frames = [], W = 40, ring = Array(M).fill("");
+  let next = 0;
+  /* Arrivals a to b are outlined, those up to `done` are decided. hl: slot outlined, was: the value it held. */
+  const add = (label, cap, a, b, done, finish, o) => { const now = ring.slice(), at = next;
+    frames.push({ label, cap, svg: () => hpDraw(246, mfText(16, 16, "The 16 arrivals, from 0 to 150", "hd") + runs.map((q, k) => { const x = 16 + k * W;
+      return hpChg(k >= a && k <= b, `<rect class="c k-${k > done ? "pad" : q.ok ? "spill" : "red"}" x="${x}" y="26" width="${W}" height="24"/>`) + hpMid(x + W / 2, 65, q.t); }).join("") +
+      mfRow(16, 82, 200, "local", "finish", finish, 28) + mfRow(232, 82, 300, "local", "full before finish − N × T", hpNeg(finish - HP_N * HP_T), 28) +
+      mfText(16, 134, "The last N + 1 = 5 finish times", "hd") + now.map((f, i) => { const x = HP_QX + i * HP_QW, hl = o.hl === i;
+        return hpChg(hl, mfCells(x, 144, HP_QW, [[f === "" ? "pad" : hl && o.over ? "canary" : "spill", hl && o.was ? `${o.was} → ${f}` : f]], 32)) + hpMid(x + HP_QW / 2, 191, `[${i}]`); }).join("") +
+      hpMid(HP_QX + (at + 0.5) * HP_QW, 209, "▲ next", "ptr"), { spill: "accepted, or its finish time", canary: "being overwritten", red: "rejected", pad: "still to come, or empty", local: "number" }) }); };
   for (let i = 0; i < runs.length;) {
-    let j = i; while (j + 1 < runs.length && runs[j + 1].ok === runs[i].ok && i > 0) j++;
-    const a = i, b = j, r = runs[b];
-    frames.push({ label: a === b ? `Arrival at ${arr[a]}: accepted` : `${arr[a]} to ${arr[b]}: ${r.ok ? "accepted" : "rejected"}`, cap: cap[a](r),
-      svg: () => hpDraw(226, mfText(16, 16, "The 16 arrivals, from 0 to 150", "hd") + runs.map((q, k) => { const x = 16 + k * W;
-        return hpChg(k >= a && k <= b, `<rect class="c k-${k > b ? "pad" : q.ok ? "spill" : "red"}" x="${x}" y="26" width="${W}" height="24"/>`) + hpMid(x + W / 2, 65, q.t); }).join("") +
-        mfRow(16, 82, 200, "local", "finish", r.finish, 28) + mfRow(232, 82, 300, "local", "full before finish − N × T", hpNeg(r.finish - HP_N * HP_T), 28) +
-        mfText(16, 134, `Finish times in the system at ${r.t}`, "hd") + hpSys(144, r.sys), { spill: "accepted, or in the system", red: "rejected", pad: "still to come, or a free place", local: "number" }) });
-    i = j + 1;
+    const r = runs[i], t = r.t;
+    if (!r.ok) {
+      let j = i; while (j + 1 < runs.length && !runs[j + 1].ok) j++;
+      add(`${t} to ${arr[j]}: rejected`, `next points to slot ${next}, the oldest finish time: ${ring[next]}. It is also finish − N × T = ${r.finish} − 400 = ${r.finish - 400}. All of these arrive before ${ring[next]}, so that sample is still on the machine and the line is full. Nothing is written, and next stays where it is.` +
+        (j === runs.length - 1 ? ` There are no more arrivals, and the answer is ${r.finish}.` : ""), i, j, j, r.finish, {});
+      i = j + 1; continue;
+    }
+    const s = next, was = ring[s];
+    if (was !== "") add(`Arrival at ${t}: is the oldest one over?`, `next points to slot ${s}, which holds ${was}. ${t} is not less than ${was}, so that sample has finished and there is a place. Its finish time isn't needed any more, so this is the slot to overwrite.`, i, i, i, r.was, { hl: s, over: true });
+    ring[s] = r.finish; next = (s + 1) % M;
+    add(`Arrival at ${t}: accepted`, was !== "" ? `The new sample finishes at max(${t}, ${r.was}) + 100 = ${r.finish}. ${r.finish} overwrites ${was} in slot ${s}, and the other four slots don't change. next moves to slot ${next}, which now holds the oldest finish time, ${ring[next]}.`
+      : `It finishes at max(${t}, ${r.was}) + 100 = ${r.finish}. ${r.finish} goes into slot ${s}, and next moves ` + (next ? `to slot ${next}.` : `past the end, back to slot 0. All five slots are used: one sample is on the machine and four are in line.`), i, i, i, r.finish, { hl: s, over: was !== "", was });
+    i++;
   }
   return frames;
 })();
@@ -825,7 +834,7 @@ Object.assign(ANIMS, {
     svg: () => mfText(HP_QX, 18, "ring, N + 1 = 5 slots", "hd") + hpQVaried.ring.map((f, i) => mfCells(HP_QX + i * HP_QW, 28, HP_QW, [[i === hpQVaried.next ? "rbp" : f === hpQVaried.finish ? "canary" : "spill", f]], 32) + hpMid(HP_QX + (i + 0.5) * HP_QW, 75, `[${i}]`)).join("") +
       hpMid(HP_QX + (hpQVaried.next + 0.5) * HP_QW, 93, "▲ next", "ptr")
   },
-  "hp-q-trace1": { kind: "steps", title: "Trace 1: An Arrival Every 10 Seconds", height: 226, frames: hpQTrace1, intro: "N = 4 and T = 100 s. Each picture covers the arrivals outlined in the top row. The program only keeps finish. The places at the bottom are drawn to show what that number stands for." },
+  "hp-q-trace1": { kind: "steps", title: "Trace 1: An Arrival Every 10 Seconds", height: 246, frames: hpQTrace1, intro: "N = 4 and T = 100 s. Each picture covers the arrivals outlined in the top row. The five slots at the bottom never shift. An accepted sample overwrites the slot at next, and next moves on by one." },
   "hp-q-trace2": { kind: "steps", title: "Trace 2: A Gap", height: 208, frames: hpQTrace2, intro: "N = 4 and T = 100 s. Arrivals at 0, 30, 60, 600 and 650. Nobody is rejected here." },
 
   "hp-k-shape": {

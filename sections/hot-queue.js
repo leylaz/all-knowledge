@@ -117,7 +117,7 @@ long last_finish(const long* arrival, size_t count, long N, long T);</code></pre
 <p>There is no head, no tail and no count of what is inside, because nothing is ever removed. An old time is overwritten when its turn comes. The zeros at the start stand for samples that finished at time 0, so the first N + 1 arrivals are always accepted. The vector allocates once, before the loop, and never grows.</p>
 
 <h3 id="sec-trace1">Trace 1: An Arrival Every 10 Seconds</h3>
-<p>N = 4 and T = 100 s. Samples arrive at 0, 10, 20 and so on up to 150, much faster than the machine can process them.</p>
+<p>N = 4 and T = 100 s. Samples arrive at 0, 10, 20 and so on up to 150, much faster than the machine can process them. The final design only keeps <code>finish</code>. The pictures also show the last N + 1 finish times in the ring from the section above, so that you can see which sample each arrival is compared with.</p>
 <div class="anim" data-anim="hp-q-trace1"></div>
 <p>Of the 16 samples, 6 were accepted. The answer, 600 s, is 6 × T = 6 × 100 s, because the machine was never idle.</p>
 
