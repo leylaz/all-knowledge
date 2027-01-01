@@ -35,8 +35,14 @@ addPages("hotds", [
 <div class="anim" data-anim="hp-line"></div>
 
 <h3 id="sec-totals">The Simple Version: Running Totals</h3>
-<p>To find the owner we have to know where each order begins and ends on the line. Storing the end is enough, because each order begins where the one before it ends. The ends are the running totals of the weights: 90 and 100.</p>
-<p>Weights are never negative, so the running totals never go down. They are a sorted array, and a sorted array can be searched by halving. The owner of a roll is the <strong>first order whose running total is greater than the roll</strong>. Roll 89 belongs to A, since 90 is greater than 89. Roll 90 belongs to B, since 90 is not greater than 90 and 100 is. In C++ that is <code>std::upper_bound</code>. With a million orders it takes about 20 steps.</p>
+<p>To find the owner we have to know where each order begins and ends on the line. Storing the end is enough, because each order begins where the one before it ends. The end of an order is its <strong>running total</strong>: its own quantity plus the quantities of all the orders before it. A's running total is 90. B's running total is 90 + 10 = 100.</p>
+<p>A running total is the first number that the order <em>doesn't</em> own. A's running total is 90, and A owns 0 to 89. B's running total is 100, and B owns 90 to 99. So an order's numbers are all less than its own running total.</p>
+<p>Weights are never negative, so the running totals never go down. They are a sorted array, and a sorted array can be searched by halving. The owner of a roll is the <strong>first order whose running total is greater than the roll</strong>. Here are the two rolls on either side of the border between A and B:</p>
+<ul>
+<li><strong>Roll 89:</strong> A's running total, 90, is greater than 89. A is the first order, so A owns the roll.</li>
+<li><strong>Roll 90:</strong> A's running total, 90, is equal to the roll and not greater, so A doesn't own it. B comes next. B's running total, 100, is greater than 90, so B owns the roll.</li>
+</ul>
+<p>In C++, <code>std::upper_bound</code> does this search: it finds the first element of a sorted array that is greater than a given value. With a million orders it takes about 20 steps.</p>
 
 <h3 id="sec-wrong">What Is Wrong: One Change Moves Everything After It</h3>
 <p>The pick is O(log n), and the array can be allocated at startup, so this is a good design as long as nothing changes. But suppose the first order is executed for 5 lots. Every order after it now begins and ends 5 earlier, so every running total has to be rewritten. With a million orders, that is up to a million writes for one execution.</p>
